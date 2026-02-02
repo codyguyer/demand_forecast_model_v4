@@ -8,9 +8,12 @@ import pandas as pd
 
 INPUT_PATTERN = re.compile(r"^stats_model_forecasts_(\d{4})-([A-Za-z]{3})\.xlsx$")
 FORECAST_SHEET = "Forecast_Library"
-ARCHIVE_DIR = "Forecast Archive"
+ARCHIVE_DIR = os.path.join("Archive", "Forecast Archive")
 OUTPUT_PREFIX = "compiled_stats_model_forecasts_"
 USE_REGRESSOR_IN_KEY = False
+KEY_COLUMN = "product_bu_forecast_month_model_type"
+RECOMMENDED_COL = "recommended_model"
+MODEL_TYPE_COL = "model_type"
 
 
 def _parse_run_label(filename: str) -> datetime:
@@ -43,6 +46,8 @@ def _normalize_forecast_month(series: pd.Series) -> pd.Series:
 
 
 def _build_key(df: pd.DataFrame, use_regressor: bool) -> pd.Series:
+    if KEY_COLUMN in df.columns:
+        return df[KEY_COLUMN].astype(str)
     cols = ["product_id", "bu_id", "forecast_month", "model_type"]
     if use_regressor and "regressor_names" in df.columns:
         cols.append("regressor_names")
@@ -50,6 +55,21 @@ def _build_key(df: pd.DataFrame, use_regressor: bool) -> pd.Series:
         if col not in df.columns:
             raise ValueError(f"Required column missing: {col}")
     return df[cols].astype(str).agg("|".join, axis=1)
+
+
+def _is_recommended(value) -> bool:
+    if pd.isna(value):
+        return False
+    if isinstance(value, (bool, int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    return text in {"true", "yes", "y", "1", "recommended"}
+
+
+def _blended_mask(series: pd.Series) -> pd.Series:
+    if series is None:
+        return pd.Series(False, index=pd.RangeIndex(0))
+    return series.astype(str).str.contains("blend", case=False, na=False)
 
 
 def _load_forecast_sheet(path: str) -> pd.DataFrame:
@@ -117,6 +137,13 @@ def compile_forecasts(
             if col not in month_df.columns:
                 month_df[col] = pd.NA
         month_df = month_df[base_columns]
+
+        if RECOMMENDED_COL in month_df.columns and MODEL_TYPE_COL in month_df.columns:
+            recommended_mask = month_df[RECOMMENDED_COL].apply(_is_recommended)
+            blended_mask = _blended_mask(month_df[MODEL_TYPE_COL])
+            month_df = month_df.loc[recommended_mask | blended_mask]
+            if month_df.empty:
+                continue
 
         month_key = _build_key(month_df, use_regressor_key)
         keep_mask = ~month_key.isin(current_key_set)

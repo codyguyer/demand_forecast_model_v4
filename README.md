@@ -32,6 +32,10 @@ Minimum required columns in `all_products_actuals_and_bookings.xlsx`:
   - `New_Opportunities`
   - `Open_Opportunities`
   - `Bookings`
+  - `Median_Months_Since_Last_Activity`
+  - `Open_Not_Modified_90_Days`
+  - `Pct_Open_Not_Modified_90_Days`
+  - `Early_to_Late_Ratio`
   - `New_Quotes` (only used by the ML challenger).
 
 ## Setup
@@ -96,7 +100,14 @@ Guardrails:
 - Any order that fails to converge is treated as invalid.
 
 Exogenous regressors in order search:
-- If present, `Open_Opportunities`, `New_Opportunities`, and `Bookings` are passed into SARIMAX.
+- If present, these Salesforce summary signals are passed into SARIMAX:
+  - `Open_Opportunities`
+  - `New_Opportunities`
+  - `Bookings`
+  - `Median_Months_Since_Last_Activity`
+  - `Open_Not_Modified_90_Days`
+  - `Pct_Open_Not_Modified_90_Days`
+  - `Early_to_Late_Ratio`
 - Regressor lagging is not handled here; raw columns are used.
 
 ### 2) Multi-SKU model evaluation (`sarima_multi_sku_engine.py`)
@@ -130,6 +141,10 @@ Regressor candidates (SARIMAX):
   - `New_Opportunities` lag 1-3
   - `Open_Opportunities` lag 1-3
   - `Bookings` lag 1-2
+  - `Median_Months_Since_Last_Activity` lag 1-2
+  - `Open_Not_Modified_90_Days` lag 1
+  - `Pct_Open_Not_Modified_90_Days` lag 1-2
+  - `Early_to_Late_Ratio` lag 1-2
 - Regressor series are forward/back filled for ROCV, and a regressor is considered invalid if it is all-NaN or constant.
 
 Metrics and evaluation windows:
@@ -251,6 +266,10 @@ Regressor selection for forecasting:
   - `New_Opportunities` lag 1-3
   - `Open_Opportunities` lag 1-3
   - `Bookings` lag 1-2
+  - `Median_Months_Since_Last_Activity` lag 1-2
+  - `Open_Not_Modified_90_Days` lag 1
+  - `Pct_Open_Not_Modified_90_Days` lag 1-2
+  - `Early_to_Late_Ratio` lag 1-2
 - Any lag-0 regressor is dropped and the SARIMAX variant is skipped.
 
 Future exogenous handling:
@@ -292,7 +311,7 @@ Edit these at the top of each script to change behavior:
 - `sarima_forecast.py`: forecast horizon, history thresholds for SARIMA/SARIMAX, ETS stability limits, exogenous filling behavior, ML/Prophet toggles, quiet output flags, output filtering.
 
 ## Notes
-- Exogenous candidates include lagged Salesforce signals (`New_Opportunities`, `Open_Opportunities`) and `Bookings`; lag logic is explicitly defined in each script.
+- Exogenous candidates include lagged Salesforce signals (`New_Opportunities`, `Open_Opportunities`, `Bookings`, `Median_Months_Since_Last_Activity`, `Open_Not_Modified_90_Days`, `Pct_Open_Not_Modified_90_Days`, `Early_to_Late_Ratio`); lag logic is explicitly defined in each script.
 - Rolling-origin CV and holdout windows are configured at the top of the scripts; adjust there for different horizons or minimum history.
 - Data files are ignored by Git; share them separately if collaborators need to reproduce runs.
  - Model-selection unit tests are in `tests/test_model_selection.py` and can be run with:

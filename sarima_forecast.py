@@ -91,6 +91,7 @@ BLEND_EPS = 1e-9
 BLEND_MODEL_NAME = "BLENDED_SOFTMAX"
 HOLDOUT_TS_CSV = BASE_DIR / "data_storage" / "holdout_forecast_actuals.csv"
 OUTPUT_ONLY_WINNING_AND_BLEND = True
+BLEND_PARAM_CAP = 1e3
 
 # Labels for outward-facing model descriptions
 MODEL_LABELS = {
@@ -2291,7 +2292,8 @@ def _fit_variant(y_train: pd.Series,
                  seasonal_order: Tuple[int, int, int, int],
                  forecast_index: pd.DatetimeIndex,
                  exog_train: Optional[pd.DataFrame] = None,
-                 exog_future: Optional[pd.DataFrame] = None):
+                 exog_future: Optional[pd.DataFrame] = None,
+                 return_result: bool = False):
     """Fit one SARIMA/X variant and return mean + CI DataFrames aligned to forecast_index."""
     model = SARIMAX(
         y_train,
@@ -2308,6 +2310,8 @@ def _fit_variant(y_train: pd.Series,
     ci = forecast.conf_int(alpha=0.05)
     mean.index = forecast_index
     ci.index = forecast_index
+    if return_result:
+        return mean, ci, res
     return mean, ci
 
 
@@ -2863,14 +2867,16 @@ def generate_forecast_variants(
                 y_train = aligned.iloc[:, 0]
                 exog_train = aligned.iloc[:, 1:]
                 try:
-                    mean, ci = _fit_variant(
+                    mean, ci, res = _fit_variant(
                         y_train=y_train,
                         order=sarima_order,
                         seasonal_order=seasonal_order,
                         forecast_index=forecast_index,
                         exog_train=exog_train,
                         exog_future=X_future,
+                        return_result=True,
                     )
+                    max_abs_param = _max_abs_param(res.params)
                     regressor_cols = list(exog_train.columns)
                     regressor_name_str = ", ".join(regressor_cols)
                     reg_label = _natural_model_label("with_regressor", regressor_name, regressor_lag)
@@ -2891,6 +2897,7 @@ def generate_forecast_variants(
                         "s": seasonal_order[3],
                         "regressor_names": [regressor_name_str] * len(mean),
                         "regressor_details": None,
+                        "sarimax_max_abs_param": [max_abs_param] * len(mean),
                     })
                     dfs.append(_attach_status(_apply_forecast_floor(sarimax_df), "ok"))
                 except Exception as exc:
@@ -3140,6 +3147,18 @@ def _apply_forecast_floor(df: pd.DataFrame, floor: float = FORECAST_FLOOR) -> pd
     return df
 
 
+def _max_abs_param(params: pd.Series) -> Optional[float]:
+    if params is None or params.empty:
+        return None
+    params = params.drop(labels=[p for p in params.index if str(p).lower() == "sigma2"], errors="ignore")
+    if params.empty:
+        return None
+    max_abs = float(np.max(np.abs(params.values)))
+    if not np.isfinite(max_abs):
+        return None
+    return max_abs
+
+
 def _attach_status(df: pd.DataFrame, status: str, reason: str = "") -> pd.DataFrame:
     df["model_status"] = status
     df["model_status_reason"] = reason
@@ -3171,6 +3190,20 @@ def _build_forecast_description(row: pd.Series) -> str:
     return MODEL_DESCRIPTIONS.get(model_group, "")
 
 
+def _apply_sarimax_penalty(weights: Dict[str, float], penalty: float) -> Dict[str, float]:
+    if not weights:
+        return weights
+    if penalty >= 1.0 or penalty <= 0.0:
+        return weights
+    adj = dict(weights)
+    if "SARIMAX" in adj:
+        adj["SARIMAX"] = adj["SARIMAX"] * penalty
+    total = sum(adj.values())
+    if total <= BLEND_EPS:
+        return weights
+    return {k: v / total for k, v in adj.items()}
+
+
 def _build_blended_softmax_forecast(
     fc_df: pd.DataFrame,
     product_id: str,
@@ -3178,6 +3211,7 @@ def _build_blended_softmax_forecast(
     weights_by_horizon: Dict[int, Dict[str, float]],
     overall_weights: Dict[str, float],
     weight_rows_holdout: List[dict],
+    sarimax_penalty: float = 1.0,
 ) -> Tuple[pd.DataFrame, List[dict]]:
     if fc_df.empty:
         return pd.DataFrame(), []
@@ -3224,6 +3258,10 @@ def _build_blended_softmax_forecast(
             equal = 1.0 / len(families) if families else 0.0
             weights = {family: equal for family in families}
             source = "equal_fallback"
+
+        weights = _apply_sarimax_penalty(weights, sarimax_penalty)
+        if not weights:
+            continue
 
         total = 0.0
         weight_sum = 0.0
@@ -3546,6 +3584,22 @@ def main():
             tau=BLEND_SOFTMAX_TAU,
         )
         if weights_by_horizon or overall_weights:
+            sarimax_max_abs = None
+            if "sarimax_max_abs_param" in fc_df.columns:
+                sarimax_vals = fc_df.loc[
+                    fc_df["model_type"] == "SARIMAX", "sarimax_max_abs_param"
+                ].dropna()
+                if not sarimax_vals.empty:
+                    sarimax_max_abs = float(sarimax_vals.max())
+            if sarimax_max_abs and np.isfinite(sarimax_max_abs) and sarimax_max_abs > 0:
+                sarimax_penalty = min(1.0, BLEND_PARAM_CAP / sarimax_max_abs)
+            else:
+                sarimax_penalty = 1.0
+            if sarimax_penalty < 1.0:
+                print(
+                    f"  Applying SARIMAX penalty {sarimax_penalty:.2e} "
+                    f"(max abs param {sarimax_max_abs:.3e})."
+                )
             blended_df, weight_rows_used = _build_blended_softmax_forecast(
                 fc_df,
                 prod,
@@ -3553,6 +3607,7 @@ def main():
                 weights_by_horizon,
                 overall_weights,
                 weight_rows,
+                sarimax_penalty=sarimax_penalty,
             )
             if not blended_df.empty:
                 fc_df = pd.concat([fc_df, blended_df], ignore_index=True)
@@ -3575,7 +3630,6 @@ def main():
             (all_forecasts["recommended_model"])
             | (all_forecasts["model_group"] == BLEND_MODEL_NAME)
         ].copy()
-    all_forecasts["forecast_description"] = all_forecasts.apply(_build_forecast_description, axis=1)
     # Format forecast_month for Excel as MM/DD/YYYY to avoid time components
     all_forecasts["forecast_month"] = pd.to_datetime(all_forecasts["forecast_month"]).dt.strftime("%m/%d/%Y")
 
@@ -3592,15 +3646,25 @@ def main():
     )
     all_forecasts.insert(0, "product_bu_forecast_month_model_type", key_col)
 
-    drop_cols = {"lower_ci", "upper_ci", "model_group", "model_label", "blend_top_families"}
+    drop_cols = {
+        "lower_ci",
+        "upper_ci",
+        "model_group",
+        "model_label",
+        "blend_top_families",
+        "sarimax_max_abs_param",
+        "p",
+        "d",
+        "q",
+        "P",
+        "D",
+        "Q",
+        "s",
+        "forecast_description",
+    }
     present_drop_cols = [col for col in drop_cols if col in all_forecasts.columns]
     if present_drop_cols:
         all_forecasts = all_forecasts.drop(columns=present_drop_cols)
-
-    if "forecast_description" in all_forecasts.columns:
-        ordered_cols = [col for col in all_forecasts.columns if col != "forecast_description"]
-        ordered_cols.append("forecast_description")
-        all_forecasts = all_forecasts[ordered_cols]
 
     print("\nWriting combined forecasts...")
     first_fc_dt = pd.to_datetime(all_forecasts["forecast_month"]).min()
