@@ -56,11 +56,11 @@ SALESFORCE_DATA_DIR = BASE_DIR / "salesforce_data"
 INPUT_FILE = BASE_DIR / "all_products_actuals_and_bookings.xlsx"  # <--- change to your file
 REVISED_ACTUALS_FILE = BASE_DIR / "all_products_actuals_and_bookings_revised.xlsx"
 REVISED_ACTUALS_SHEET = "Revised Actuals"
-OUTPUT_FILE = BASE_DIR / "sarima_multi_sku_summary.xlsx"
+OUTPUT_FILE = BASE_DIR / "multi_sku_engine.xlsx"
 OUTPUT_DIR = BASE_DIR / "data_storage"
 HOLDOUT_TS_CSV = OUTPUT_DIR / "holdout_forecast_actuals.csv"
 HOLDOUT_TS_SHEET = "Holdout_Forecast_Actuals"
-ORDER_FILE = BASE_DIR / "sarimax_order_search_summary.xlsx"       # per-SKU SARIMA orders
+ORDER_FILE = BASE_DIR / "order_search_summary.xlsx"       # per-SKU SARIMA orders
 NOTES_FILE = BASE_DIR / "Notes.xlsx"                              # manual order overrides
 ENABLE_ML_CHALLENGER = True
 ENABLE_PROPHET_CHALLENGER = True
@@ -3334,7 +3334,7 @@ def main():
         sku_log(f"\n=== [{idx}/{total_skus}] {prod} / {div} ===")
         order_pair = orders_map.get(normalize_key(prod, div))
         if order_pair is None:
-            sku_log("  -> Skipping: no order/seasonal_order found in sarimax_order_search_summary.")
+            sku_log("  -> Skipping: no order/seasonal_order found in order_search_summary.xlsx.")
             skipped_no_order.append({"Product": prod, "Division": div, "Reason": "No order in order search summary"})
             skipped_products.append(
                 {

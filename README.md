@@ -3,9 +3,9 @@
 Python scripts for selecting SARIMA/SARIMAX orders by SKU, evaluating exogenous regressors, and generating a library of forecast variants from monthly data.
 
 ## Repository contents
-- `sarima_order_selector.py` - grid-searches SARIMA/SARIMAX orders per (Product, Division) with rolling-origin CV and a holdout block; writes `sarimax_order_search_summary.xlsx`.
-- `sarima_multi_sku_engine.py` - uses the chosen orders to compare baseline SARIMA/ETS vs. SARIMAX, plus SBA and optional ML/Prophet challengers; writes `sarima_multi_sku_summary.xlsx`.
-- `sarima_forecast.py` - builds forecast variants per SKU, then keeps only the recommended model and the blended softmax forecast; writes `stats_model_forecasts_YYYY-Mon.xlsx`.
+- `run_order_selector.py` - grid-searches SARIMA/SARIMAX orders per (Product, Division) with rolling-origin CV and a holdout block; writes `order_search_summary.xlsx`.
+- `run_multi_sku_engine.py` - uses the chosen orders to compare baseline SARIMA/ETS vs. SARIMAX, plus SBA and optional ML/Prophet challengers; writes `multi_sku_engine.xlsx`.
+- `run_forecasts.py` - builds forecast variants per SKU, then keeps only the recommended model and the blended softmax forecast; writes `stats_model_forecasts_YYYY-Mon.xlsx`.
 - `generate_forecast_variants.py` - small utility showing how to assemble forecast variants for a given SKU (used as a reference/helper).
 - `compare_model_selection.py` - optional report comparing legacy vs. current selection logic (bias override impacts).
 - `.gitignore` - excludes data files (`*.xlsx`, `*.csv`) and Python build artifacts.
@@ -13,8 +13,8 @@ Python scripts for selecting SARIMA/SARIMAX orders by SKU, evaluating exogenous 
 ## Expected inputs (not committed)
 Place these Excel files in the project root before running:
 - `all_products_actuals_and_bookings.xlsx` - historical monthly actuals and exogenous signals per Product/Division.
-- `sarimax_order_search_summary.xlsx` - produced by `sarima_order_selector.py`.
-- `sarima_multi_sku_summary.xlsx` - produced by `sarima_multi_sku_engine.py`.
+- `order_search_summary.xlsx` - produced by `run_order_selector.py`.
+- `multi_sku_engine.xlsx` - produced by `run_multi_sku_engine.py`.
 If you are sourcing from the raw Essbase exports, generate the combined actuals/bookings file with:
 ```bash
 python build_actuals_bookings_from_raw.py
@@ -48,24 +48,24 @@ pip install -r requirements.txt
 ## Typical workflow
 1) Search SARIMA/SARIMAX orders per SKU:
 ```bash
-python sarima_order_selector.py
+python run_order_selector.py
 ```
    - Reads `all_products_actuals_and_bookings.xlsx`
-   - Outputs `sarimax_order_search_summary.xlsx`
+   - Outputs `order_search_summary.xlsx`
 
 2) Evaluate regressors and pick a model per SKU:
 ```bash
-python sarima_multi_sku_engine.py
+python run_multi_sku_engine.py
 ```
-   - Reads `all_products_actuals_and_bookings.xlsx` and `sarimax_order_search_summary.xlsx`
-   - Outputs `sarima_multi_sku_summary.xlsx`
+   - Reads `all_products_actuals_and_bookings.xlsx` and `order_search_summary.xlsx`
+   - Outputs `multi_sku_engine.xlsx`
    - Optional: add `--compare-model-selection` to generate old vs. new selection comparison CSVs in `data_storage/model_selection_eval/`
 
 3) Generate forecasts:
 ```bash
-python sarima_forecast.py
+python run_forecasts.py
 ```
-   - Reads `all_products_actuals_and_bookings.xlsx`, `sarimax_order_search_summary.xlsx`, and `sarima_multi_sku_summary.xlsx`
+   - Reads `all_products_actuals_and_bookings.xlsx`, `order_search_summary.xlsx`, and `multi_sku_engine.xlsx`
    - Outputs `stats_model_forecasts_YYYY-Mon.xlsx`
 
 ## Model logic and assumptions (new analyst guide)
@@ -79,7 +79,7 @@ This section explains how each script makes decisions, along with thresholds, as
 - If a series has no positive actuals, all actuals are set to NaN and the SKU is effectively skipped downstream.
 - SARIMAX regressors are sourced from `salesforce_data/Salesforce Pipeline Monthly Summary.xlsx` (by `group_key`, `BU`, and Month) instead of the actuals file.
 
-### 1) SARIMA/SARIMAX order search (`sarima_order_selector.py`)
+### 1) SARIMA/SARIMAX order search (`run_order_selector.py`)
 Purpose: choose a stable (p,d,q)(P,D,Q,s) order per SKU using SARIMAX with optional exogenous regressors.
 
 Order grid and seasonality:
@@ -110,12 +110,12 @@ Exogenous regressors in order search:
   - `Early_to_Late_Ratio`
 - Regressor lagging is not handled here; raw columns are used.
 
-### 2) Multi-SKU model evaluation (`sarima_multi_sku_engine.py`)
+### 2) Multi-SKU model evaluation (`run_multi_sku_engine.py`)
 Purpose: compare baseline SARIMA and ETS against SARIMAX regressor candidates, plus optional ML and Prophet challengers, then choose a model per SKU.
 
 Data requirements and skips:
 - Minimum total observations: `MIN_OBS_TOTAL = 30`.
-- If a SKU is missing an order in `sarimax_order_search_summary.xlsx`, it is skipped.
+- If a SKU is missing an order in `order_search_summary.xlsx`, it is skipped.
  - SARIMA baseline is only evaluated when there are at least 12 non-null months and at least 12 months since first non-zero actual.
  - SARIMAX regressors are only evaluated when there are at least 36 non-null months and SARIMA prerequisites are met.
 - A `skipped_products.csv` file is written with reasons for skips (no order, insufficient history, or pipeline ML prerequisites).
@@ -237,7 +237,7 @@ Outputs (summary and debug):
   `qualifies_mae_close`, `qualifies_bias`, `qualifies_rmse_close`, `used_bias_override`
 
 Outputs:
-- `sarima_multi_sku_summary.xlsx` contains the chosen model, baseline metrics, improvement %, and selected regressor name/lag.
+- `multi_sku_engine.xlsx` contains the chosen model, baseline metrics, improvement %, and selected regressor name/lag.
 - `Model_Rankings` sheet includes all candidates and whether each passed the accuracy and ROCV gates.
 - `recommended_model_summary` sheet includes the recommended model, reason, and threshold fields used by the new selection logic.
 - If `--compare-model-selection` is used, CSVs are written to `data_storage/model_selection_eval/`:
@@ -246,7 +246,7 @@ Outputs:
   - `model_selection_flips_mae_worst.csv`
   - `model_selection_detail_all.csv`
 
-### 3) Forecast generation (`sarima_forecast.py`)
+### 3) Forecast generation (`run_forecasts.py`)
 Purpose: generate forecast variants for each SKU and flag the recommended model from the summary file.
 
 History thresholds:
@@ -261,7 +261,7 @@ History thresholds:
  - ML forecasting uses `ML_GBR_PIPELINE` when pipeline data is available; otherwise it falls back to the legacy `ML_GBR` model.
 
 Regressor selection for forecasting:
-- Uses the regressor name/lag in `sarima_multi_sku_summary.xlsx` if present.
+- Uses the regressor name/lag in `multi_sku_engine.xlsx` if present.
 - If the chosen model was not SARIMAX and a regressor is missing, the engine selects a default regressor with the most usable history among:
   - `New_Opportunities` lag 1-3
   - `Open_Opportunities` lag 1-3
@@ -290,7 +290,7 @@ Stability and post-processing:
 - Forecast horizon is 12 months (`FORECAST_HORIZON = 12`).
 - Forecast values and lower bounds are clipped at `FORECAST_FLOOR = 0.0`.
 - ETS forecasts are validated for stability to avoid extreme or negative values for nonnegative series.
-- The output adds a `recommended_model` boolean based on the chosen model in `sarima_multi_sku_summary.xlsx`.
+- The output adds a `recommended_model` boolean based on the chosen model in `multi_sku_engine.xlsx`.
 - The final output keeps only the recommended model and the blended softmax forecast.
 - Columns `lower_ci`, `upper_ci`, `model_group`, and `model_label` are removed.
 - A `forecast_description` column is appended for business-facing context.
@@ -306,9 +306,9 @@ Required columns:
 
 ### Configuration summary (quick reference)
 Edit these at the top of each script to change behavior:
-- `sarima_order_selector.py`: order grid ranges, ROCV horizon/splits, holdout horizon, minimum series length.
-- `sarima_multi_sku_engine.py`: test horizon, ROCV horizon/min obs, acceptance thresholds, ETS seasonal period, ML/Prophet toggles, quiet output flags.
-- `sarima_forecast.py`: forecast horizon, history thresholds for SARIMA/SARIMAX, ETS stability limits, exogenous filling behavior, ML/Prophet toggles, quiet output flags, output filtering.
+- `run_order_selector.py`: order grid ranges, ROCV horizon/splits, holdout horizon, minimum series length.
+- `run_multi_sku_engine.py`: test horizon, ROCV horizon/min obs, acceptance thresholds, ETS seasonal period, ML/Prophet toggles, quiet output flags.
+- `run_forecasts.py`: forecast horizon, history thresholds for SARIMA/SARIMAX, ETS stability limits, exogenous filling behavior, ML/Prophet toggles, quiet output flags, output filtering.
 
 ## Notes
 - Exogenous candidates include lagged Salesforce signals (`New_Opportunities`, `Open_Opportunities`, `Bookings`, `Median_Months_Since_Last_Activity`, `Open_Not_Modified_90_Days`, `Pct_Open_Not_Modified_90_Days`, `Early_to_Late_Ratio`); lag logic is explicitly defined in each script.

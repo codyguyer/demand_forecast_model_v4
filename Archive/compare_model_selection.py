@@ -1,7 +1,7 @@
 import pandas as pd
 import numpy as np
 
-from sarima_multi_sku_engine import (
+from run_multi_sku_engine import (
     choose_recommended_model,
     compute_weighted_holdout_metrics,
     compute_directional_accuracy,

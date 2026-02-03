@@ -1,7 +1,7 @@
 import unittest
 import pandas as pd
 
-from sarima_multi_sku_engine import select_recommended_model
+from run_multi_sku_engine import select_recommended_model
 
 
 def _dates(n=8):

@@ -40,8 +40,8 @@ SALESFORCE_DATA_DIR = BASE_DIR / "salesforce_data"
 INPUT_FILE = BASE_DIR / "all_products_actuals_and_bookings.xlsx"
 REVISED_ACTUALS_FILE = BASE_DIR / "all_products_actuals_and_bookings_revised.xlsx"
 REVISED_ACTUALS_SHEET = "Revised Actuals"
-SUMMARY_FILE = BASE_DIR / "sarima_multi_sku_summary.xlsx"          # chosen model per SKU
-ORDER_FILE = BASE_DIR / "sarimax_order_search_summary.xlsx"        # chosen (p,d,q)(P,D,Q,s) per SKU
+SUMMARY_FILE = BASE_DIR / "multi_sku_engine.xlsx"                  # chosen model per SKU
+ORDER_FILE = BASE_DIR / "order_search_summary.xlsx"                # chosen (p,d,q)(P,D,Q,s) per SKU
 NOTES_FILE = BASE_DIR / "Notes.xlsx"                               # manual order overrides
 OUTPUT_FILE_BASE = BASE_DIR / "stats_model_forecasts.xlsx"
 # If a chosen regressor has lag 0, we fall back to baseline (no exog).

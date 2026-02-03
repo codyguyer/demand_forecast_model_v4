@@ -472,8 +472,8 @@ if __name__ == "__main__":
         target_col="Actuals",
         exog_cols=exog_columns,
     )
-    summary.to_excel("sarimax_order_search_summary.xlsx", index=False)
-    print("Saved sarimax_order_search_summary.xlsx")
+    summary.to_excel("order_search_summary.xlsx", index=False)
+    print("Saved order_search_summary.xlsx")
     elapsed = time.perf_counter() - t0
     minutes = elapsed / 60.0
     print(f"Total runtime: {elapsed:,.2f} seconds ({minutes:,.2f} minutes)")
