@@ -1,5 +1,6 @@
 import warnings
 import time
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -14,6 +15,11 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 # --------------------------------------------------
 # CONFIG
 # --------------------------------------------------
+BASE_DIR = Path(__file__).resolve().parent
+SALESFORCE_DATA_DIR = BASE_DIR / "salesforce_data"
+SUMMARY_REPORT_NAME = "Salesforce Pipeline Monthly Summary.xlsx"
+SUMMARY_PATH = SALESFORCE_DATA_DIR / SUMMARY_REPORT_NAME
+
 SEASONAL_PERIOD = 12  # monthly data with annual seasonality
 DEFAULT_D = 1
 DEFAULT_D_SEASONAL = 1
@@ -68,6 +74,65 @@ def aggregate_monthly_duplicates(
         .sort_values(group_cols)
     )
     return aggregated
+
+
+def normalize_code(value: object) -> str:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        return str(value).strip().upper()
+    raw = str(value).strip()
+    if raw.endswith(".0") and raw.replace(".", "", 1).isdigit():
+        raw = raw[:-2]
+    return raw.upper()
+
+
+def load_summary_report(path: Path) -> pd.DataFrame:
+    df = pd.read_excel(path, dtype={"group_key": str, "BU": str})
+    if "Month" in df.columns:
+        df["Month"] = pd.to_datetime(df["Month"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    df["group_key"] = df["group_key"].apply(normalize_code)
+    df["BU"] = df["BU"].astype(str)
+    return df
+
+
+def merge_summary_regressors(df_all: pd.DataFrame, summary_full: pd.DataFrame) -> pd.DataFrame:
+    if summary_full.empty:
+        return df_all
+
+    summary = summary_full.copy()
+    summary["Product_norm"] = summary["group_key"].apply(normalize_code)
+    summary["Division_str"] = summary["BU"].astype(str).apply(normalize_code)
+    summary = summary.rename(columns={"Month": "Month"})
+
+    summary_cols = [
+        col
+        for col in summary.columns
+        if col not in {"group_key", "BU", "Product_norm", "Division_str", "Month"}
+    ]
+    merge_cols = ["Product_norm", "Division_str", "Month"] + summary_cols
+    summary = summary[merge_cols]
+
+    df_all = df_all.copy()
+    df_all["Product_norm"] = df_all["Product"].apply(normalize_code)
+    df_all["Division_str"] = df_all["Division"].astype(str).apply(normalize_code)
+    df_all = df_all.merge(
+        summary,
+        on=["Product_norm", "Division_str", "Month"],
+        how="left",
+        suffixes=("", "_summary"),
+    )
+
+    for col in summary_cols:
+        summary_col = f"{col}_summary"
+        if summary_col in df_all.columns:
+            df_all[col] = df_all[summary_col]
+            df_all = df_all.drop(columns=[summary_col])
+
+    df_all = df_all.drop(columns=["Product_norm", "Division_str"], errors="ignore")
+    return df_all
 
 
 # --------------------------------------------------
@@ -378,6 +443,10 @@ def run_order_search_for_all_products(
     df = df.copy()
     df[date_col] = pd.to_datetime(df[date_col])
     df = df.sort_values([product_col, division_col, date_col])
+    if exog_cols is not None:
+        exog_cols = [col for col in exog_cols if col in df.columns]
+        if not exog_cols:
+            exog_cols = None
 
     results_summary = []
     for (prod, div), grp in df.groupby([product_col, division_col]):
@@ -453,6 +522,9 @@ if __name__ == "__main__":
         division_col="Division",
         date_col="Month",
     )
+    if SUMMARY_PATH.exists():
+        summary_full = load_summary_report(SUMMARY_PATH)
+        df_all = merge_summary_regressors(df_all, summary_full)
 
     exog_columns = [
         "Open_Opportunities",
