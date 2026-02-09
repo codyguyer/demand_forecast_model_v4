@@ -297,8 +297,8 @@ Stability and post-processing:
 - The `regressor_names` column remains for traceability.
 - The blended softmax weights sheet is not written in the forecast output.
 
-### Manual SARIMA order overrides (`Notes.xlsx`)
-If `Notes.xlsx` is present, the scripts will override SARIMA orders per SKU.
+### Manual SARIMA order overrides (`sarima_order_overrides.xlsx`)
+If `sarima_order_overrides.xlsx` is present, the scripts will override SARIMA orders per SKU.
 Required columns:
 - `Product`, `Division` (or `group_key`, `BU`)
 - `Chosen_Order` (tuple-like, length 3)

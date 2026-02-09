@@ -33,7 +33,7 @@ REVISED_ACTUALS_FILE = "all_products_actuals_and_bookings_revised.xlsx"
 REVISED_ACTUALS_SHEET = "Revised Actuals"
 SUMMARY_FILE = "sarima_multi_sku_summary.xlsx"          # chosen model per SKU
 ORDER_FILE = "sarimax_order_search_summary.xlsx"        # chosen (p,d,q)(P,D,Q,s) per SKU
-NOTES_FILE = "Notes.xlsx"                               # manual order overrides
+NOTES_FILE = "sarima_order_overrides.xlsx"                               # manual order overrides
 OUTPUT_FILE_BASE = "stats_model_forecasts.xlsx"
 # If a chosen regressor has lag 0, we fall back to baseline (no exog).
 # If future exogenous values are missing, we do NOT fill; the SKU will fall back to baseline instead.
@@ -264,7 +264,7 @@ def _parse_order_cell(value, expected_len: int) -> Optional[Tuple[int, ...]]:
 
 
 def _load_manual_order_overrides(path: str) -> Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]]:
-    """Load manual SARIMA order overrides from Notes.xlsx if present."""
+    """Load manual SARIMA order overrides from sarima_order_overrides.xlsx if present."""
     if path is None or not os.path.exists(path):
         return {}
     try:

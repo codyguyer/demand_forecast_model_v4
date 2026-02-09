@@ -1,0 +1,11 @@
+{
+  "actuals_file": "all_products_actuals_and_bookings_revised.xlsx",
+  "product_catalog_file": "product_catalog_master.xlsx",
+  "order_search_file": "order_search_summary.xlsx",
+  "multi_sku_file": "multi_sku_engine.xlsx",
+  "notes_file": "sarima_order_overrides.xlsx",
+  "sf_product_reference_file": "sf_product_reference_key.csv",
+  "skipped_products_file": "skipped_products.csv",
+  "salesforce_monthly_summary_file": "salesforce_data/Salesforce Pipeline Monthly Summary.xlsx",
+  "salesforce_pipeline_glob": "salesforce_data/Merged Salesforce Pipeline *.xlsx"
+}

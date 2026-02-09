@@ -61,7 +61,7 @@ OUTPUT_DIR = BASE_DIR / "data_storage"
 HOLDOUT_TS_CSV = OUTPUT_DIR / "holdout_forecast_actuals.csv"
 HOLDOUT_TS_SHEET = "Holdout_Forecast_Actuals"
 ORDER_FILE = BASE_DIR / "order_search_summary.xlsx"       # per-SKU SARIMA orders
-NOTES_FILE = BASE_DIR / "Notes.xlsx"                              # manual order overrides
+NOTES_FILE = BASE_DIR / "sarima_order_overrides.xlsx"                              # manual order overrides
 ENABLE_ML_CHALLENGER = True
 ENABLE_PROPHET_CHALLENGER = True
 QUIET_MODEL_OUTPUT = True
@@ -3150,7 +3150,7 @@ def _parse_order_cell(value, expected_len):
 
 
 def _load_manual_order_overrides(path=NOTES_FILE):
-    """Load manual SARIMA orders from Notes.xlsx if available."""
+    """Load manual SARIMA orders from sarima_order_overrides.xlsx if available."""
     if path is None or not os.path.exists(path):
         return {}
     try:
@@ -3159,7 +3159,7 @@ def _load_manual_order_overrides(path=NOTES_FILE):
         print(f"Could not read manual overrides from {path}: {exc}")
         return {}
 
-    # Support either the main column names or the Notes.xlsx schema (group_key/BU).
+    # Support either the main column names or the sarima_order_overrides.xlsx schema (group_key/BU).
     product_col = COL_PRODUCT if COL_PRODUCT in df_notes.columns else None
     division_col = COL_DIVISION if COL_DIVISION in df_notes.columns else None
     if product_col is None and "group_key" in df_notes.columns:
