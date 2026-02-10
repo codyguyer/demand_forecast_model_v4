@@ -446,9 +446,9 @@ BEGIN
 END
 GO
 
-IF OBJECT_ID(N'dbo.fact_notes_overrides_raw', N'U') IS NULL
+IF OBJECT_ID(N'dbo.fact_sarima_order_overrides_raw', N'U') IS NULL
 BEGIN
-    CREATE TABLE dbo.fact_notes_overrides_raw (
+    CREATE TABLE dbo.fact_sarima_order_overrides_raw (
         source_file NVARCHAR(260) NOT NULL,
         sheet_name NVARCHAR(128) NOT NULL,
         source_row_number INT NOT NULL,
@@ -460,10 +460,28 @@ BEGIN
         notes NVARCHAR(MAX) NULL,
         row_payload_json NVARCHAR(MAX) NULL,
         load_batch_id UNIQUEIDENTIFIER NULL,
-        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_notes_overrides_raw_load_dtm DEFAULT (SYSUTCDATETIME()),
-        CONSTRAINT PK_fact_notes_overrides_raw PRIMARY KEY (source_file, sheet_name, source_row_number)
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_sarima_order_overrides_raw_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_fact_sarima_order_overrides_raw PRIMARY KEY (source_file, sheet_name, source_row_number)
     );
 END
+GO
+
+CREATE OR ALTER VIEW dbo.vw_notes_overrides_raw
+AS
+SELECT
+    source_file,
+    sheet_name,
+    source_row_number,
+    note_date,
+    group_key,
+    bu_code,
+    chosen_order,
+    chosen_seasonal_order,
+    notes,
+    row_payload_json,
+    load_batch_id,
+    load_dtm
+FROM dbo.fact_sarima_order_overrides_raw;
 GO
 
 CREATE OR ALTER VIEW dbo.vw_compiled_stats_model_forecasts_export

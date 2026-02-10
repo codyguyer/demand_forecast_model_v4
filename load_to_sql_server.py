@@ -69,12 +69,13 @@ def rpath(p):
 
 def load_sources(manifest, compiled, stats, full=True):
     cfg = json.loads(manifest.read_text(encoding="utf-8"))
+    notes_cfg_path = cfg.get("sarima_order_overrides_file") or cfg.get("notes_file") or "sarima_order_overrides.xlsx"
     paths = {
         "actuals": rpath(cfg["actuals_file"]),
         "catalog": rpath(cfg["product_catalog_file"]),
         "order": rpath(cfg["order_search_file"]),
         "multi": rpath(cfg["multi_sku_file"]),
-        "notes": rpath(cfg.get("notes_file", "sarima_order_overrides.xlsx")),
+        "notes": rpath(notes_cfg_path),
         "sf_ref": rpath(cfg["sf_product_reference_file"]),
         "sf_monthly": rpath(cfg["salesforce_monthly_summary_file"]),
         "skipped": rpath(cfg.get("skipped_products_file", "skipped_products.csv")),
@@ -143,6 +144,48 @@ def many(cur, sql, rows):
         return
     cur.fast_executemany = True
     cur.executemany(sql, rows)
+
+
+def table_exists(cur, table_name):
+    cur.execute(
+        """
+        SELECT 1
+        FROM sys.tables t
+        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
+        WHERE s.name = 'dbo' AND t.name = ?
+        """,
+        table_name,
+    )
+    return cur.fetchone() is not None
+
+
+def assert_required_tables(cur):
+    required = [
+        "etl_load_audit",
+        "dim_business_unit",
+        "dim_product",
+        "product_bu_map",
+        "dim_forecast_run",
+        "fact_actuals_monthly",
+        "fact_forecast_monthly",
+        "fact_order_search_summary",
+        "fact_model_summary",
+        "fact_recommended_model_summary",
+        "fact_model_rankings",
+        "fact_holdout_forecast_actuals",
+        "fact_salesforce_monthly_summary_raw",
+        "fact_salesforce_pipeline_snapshot_raw",
+        "fact_sf_product_reference_raw",
+        "fact_skipped_products_raw",
+    ]
+    missing = [t for t in required if not table_exists(cur, t)]
+    if not table_exists(cur, "fact_sarima_order_overrides_raw"):
+        missing.append("fact_sarima_order_overrides_raw")
+    if missing:
+        raise RuntimeError(
+            "Missing required SQL objects. Re-run db_architecture/sql_server_setup.sql.\n"
+            + "\n".join(f"- dbo.{x}" for x in missing)
+        )
 
 
 def load_dimensions(cur, data):
@@ -300,10 +343,13 @@ def replace_raw(cur, table, source_file, rows, sql):
 
 
 def load_raw(cur, data, pipe_files, run_id, batch_id, files):
+    counts = {"sf_monthly": 0, "sf_pipeline": 0, "sf_reference": 0, "skipped_products": 0, "sarima_overrides": 0}
+
     sm = []
     for ix, r in data["sf_monthly"].iterrows():
         sm.append((files["sf_monthly"], int(ix) + 2, d(r.get("Month")), s(r.get("group_key")), s(r.get("BU")), json.dumps({k: (None if pd.isna(v) else v) for k, v in r.items()}, default=str), str(batch_id)))
     replace_raw(cur, "fact_salesforce_monthly_summary_raw", files["sf_monthly"], sm, "INSERT INTO dbo.fact_salesforce_monthly_summary_raw (source_file,source_row_number,month_value,group_key,bu_code,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?)")
+    counts["sf_monthly"] = len(sm)
 
     for fp in pipe_files:
         rows = []
@@ -312,19 +358,22 @@ def load_raw(cur, data, pipe_files, run_id, batch_id, files):
             payload = {k: (None if pd.isna(v) else v) for k, v in r.items() if k != "__source_file"}
             rows.append((fp.name, int(ix) + 2, d(r.get("Month")), s(r.get("Product Code")), s(r.get("Business Unit")), json.dumps(payload, default=str), str(batch_id)))
         replace_raw(cur, "fact_salesforce_pipeline_snapshot_raw", fp.name, rows, "INSERT INTO dbo.fact_salesforce_pipeline_snapshot_raw (source_file,source_row_number,month_value,product_code,business_unit,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?)")
+        counts["sf_pipeline"] += len(rows)
 
     rf = []
     for ix, r in data["sf_ref"].iterrows():
         rf.append((files["sf_ref"], int(ix) + 2, s(r.get("business_unit_code")), s(r.get("salesforce_product_name")), s(r.get("group_key")), s(r.get("Units")), str(batch_id)))
     replace_raw(cur, "fact_sf_product_reference_raw", files["sf_ref"], rf, "INSERT INTO dbo.fact_sf_product_reference_raw (source_file,source_row_number,business_unit_code,salesforce_product_name,group_key,units,load_batch_id) VALUES (?,?,?,?,?,?,?)")
+    counts["sf_reference"] = len(rf)
 
     if not data["skipped"].empty:
         kr = []
         for ix, r in data["skipped"].iterrows():
             kr.append((run_id, files["skipped"], int(ix) + 2, s(r.get("Product")), s(r.get("Division")), s(r.get("Model")), s(r.get("Reason")), str(batch_id)))
         many(cur, "INSERT INTO dbo.fact_skipped_products_raw (run_id,source_file,source_row_number,product_code,bu_code,model_name,reason,load_batch_id) VALUES (?,?,?,?,?,?,?,?)", kr)
+        counts["skipped_products"] = len(kr)
 
-    cur.execute("DELETE FROM dbo.fact_notes_overrides_raw WHERE source_file=?", files["notes"])
+    cur.execute("DELETE FROM dbo.fact_sarima_order_overrides_raw WHERE source_file=?", files["notes"])
     for sheet_name, ndf in data.get("notes_sheets", {}).items():
         nr = []
         for ix, r in ndf.iterrows():
@@ -346,9 +395,11 @@ def load_raw(cur, data, pipe_files, run_id, batch_id, files):
             )
         many(
             cur,
-            "INSERT INTO dbo.fact_notes_overrides_raw (source_file,sheet_name,source_row_number,note_date,group_key,bu_code,chosen_order,chosen_seasonal_order,notes,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO dbo.fact_sarima_order_overrides_raw (source_file,sheet_name,source_row_number,note_date,group_key,bu_code,chosen_order,chosen_seasonal_order,notes,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             nr,
         )
+        counts["sarima_overrides"] += len(nr)
+    return counts
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server")
@@ -407,14 +458,16 @@ def main():
     batch_id = uuid.uuid4()
     conn = connect(args.server, args.database, args.driver)
     rc = {"actuals": 0, "forecast": 0, "order": 0, "model_summary": 0, "recommended_summary": 0, "model_rankings": 0, "holdout": 0}
+    raw_rc = {"sf_monthly": 0, "sf_pipeline": 0, "sf_reference": 0, "skipped_products": 0, "sarima_overrides": 0}
     try:
         cur = conn.cursor()
+        assert_required_tables(cur)
         cur.execute("INSERT INTO dbo.etl_load_audit (load_batch_id,load_status,initiated_by,source_manifest) VALUES (?,'RUNNING',SUSER_SNAME(),?)", str(batch_id), json.dumps(resolved))
         load_dimensions(cur, data)
         rc["actuals"] = load_actuals(cur, data, batch_id, files["actuals"])
         clear_run(cur, run_id)
         rc.update(load_run_tables(cur, data, run_id, batch_id, files))
-        load_raw(cur, data, pipe_files, run_id, batch_id, files)
+        raw_rc.update(load_raw(cur, data, pipe_files, run_id, batch_id, files))
         cur.execute(
             """
             UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS',
@@ -436,7 +489,7 @@ def main():
     finally:
         conn.close()
 
-    print(json.dumps({"load_batch_id": str(batch_id), "run_id": run_id, "rowcounts": rc}, indent=2))
+    print(json.dumps({"load_batch_id": str(batch_id), "run_id": run_id, "rowcounts": rc, "raw_rowcounts": raw_rc}, indent=2))
 
 
 if __name__ == "__main__":

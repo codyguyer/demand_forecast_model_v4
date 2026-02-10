@@ -54,7 +54,8 @@ Acceptance benchmark for first reconciliation:
   - Preserves forecast history by `run_id` (no collapsing across runs).
   - Captures `source_file` + `source_row_number` for exact export ordering.
   - Loads model-evaluation detail from `multi_sku_engine.xlsx` under a run id.
-  - Loads Salesforce raw source rows into raw tables as JSON payloads for full lineage.
+  - Loads Salesforce raw source rows into `dbo.fact_salesforce_monthly_summary_raw`, `dbo.fact_salesforce_pipeline_snapshot_raw`, and `dbo.fact_sf_product_reference_raw` as JSON payloads for full lineage.
+  - Loads SARIMA order override rows into `dbo.fact_sarima_order_overrides_raw`.
   - Writes load status + row counts to `dbo.etl_load_audit`.
 - `demand_forecast_prototype_v3/reconcile_compiled_forecast.py`
   - Compares SQL export vs compiled Excel benchmark row-by-row and column-by-column.
