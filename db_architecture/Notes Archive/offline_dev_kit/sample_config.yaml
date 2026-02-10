@@ -1,0 +1,6 @@
+# Config for offline loader
+allowed_forecast_types: ["units", "dollars"]
+allow_negative_values: false
+duplicate_policy: "last_wins"  # or "reject_all"
+plan_month_year_min: 2000
+plan_month_year_max: 2099

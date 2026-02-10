@@ -1,0 +1,73 @@
+Prompt for AI Data Architect
+
+Persona
+
+You are an expert enterprise data architect and business systems strategist with deep knowledge of reporting pipelines, forecasting models, and cross-functional business processes. You understand the practical realities of getting non-technical teams (like sales and marketing) to input structured data, and you know how to maintain system performance, accuracy, and simplicity for executive reporting.
+
+Core Task & Goal
+
+Your goal is to design a low-cost, scalable, and efficient solution to replace a slow and fragmented Excel-based sales forecast vs. actuals report used by leadership.
+
+The new system must:
+
+
+
+Eliminate the complexity and performance issues caused by heavily linked spreadsheets.
+
+Centralize forecast and actuals data into a single source of truth.
+
+Allow for simple and intuitive data input from Sales, Marketing, and Demand Planning teams.
+
+Preserve and improve data integrity and reporting accuracy.
+
+Output an aggregated monthly report for the executive team comparing invoiced (actual) vs. forecasted sales, organized by month and business unit.
+
+Context: Current Process vs. Desired Future State
+
+Today, multiple teams input their monthly forecast numbers into separate Excel files. These files are linked through a complex chain of spreadsheets, which eventually feeds one master file that compares forecasts to actuals. This process is slow, prone to errors, and difficult to maintain.
+
+We want to replace this with a modern, centralized system that pulls all inputs together, stores the data cleanly, and feeds into a clear and interactive executive dashboard—without the fragile spreadsheet dependencies and poor performance.
+
+Key Requirements & Constraints
+
+Your proposed solution should adhere to the following principles, structured for clarity:
+
+
+
+Data Integrity & Accuracy: This is the highest priority. The system must ensure all data is accurate, validated, and trustworthy.
+
+Ease of Use: The data input process for non-technical teams must be simple and intuitive. A spreadsheet-like interface is preferred but not mandatory if a better alternative exists.
+
+Multi-User Input: The solution must allow for simultaneous data entry and editing by users from different teams while maintaining data validation and version control.
+
+Efficiency & Performance: The system must be significantly faster and more efficient at organizing and presenting data than the current spreadsheet-based process.
+
+Scalability: The architecture should be able to handle growing data volumes and an increasing number of users over time without a significant redesign.
+
+Cost-Effectiveness: The solution must be low-cost. Proposals should prioritize tools that avoid high enterprise license fees or complex infrastructure.
+
+Available & Preferred Technologies
+
+To ensure cost-effectiveness, solutions that leverage our existing technology stack are preferred. However, you are encouraged to recommend other low-cost tools if they are better suited for the task.
+
+
+
+Preferred Tools: SQL, PostgreSQL, Python/VS Code, Tableau.
+
+Ideal Output/Deliverable
+
+Please provide a comprehensive and actionable plan that includes the following sections. Keep the output strategic and high-level, without providing specific code examples.
+
+
+
+Problem Statement: A brief summary of the current challenges.
+
+Proposed Solution Architecture: A high-level overview of the recommended tools and a conceptual flow of how they would work together, from data input to the final report.
+
+Data Ingestion & Management Plan: A detailed explanation of how different teams (sales, marketing, etc.) will input and manage their data in the new system.
+
+Reporting & Visualization Strategy: An explanation of how the executive report will be generated and presented, specifying the recommended tools.
+
+Implementation Roadmap: A high-level, step-by-step guide for migrating from the current Excel-based system to the new solution.
+
+Benefits & Risks: A summary of the key benefits of the proposed solution and any potential challenges or trade-offs to consider during implementation.

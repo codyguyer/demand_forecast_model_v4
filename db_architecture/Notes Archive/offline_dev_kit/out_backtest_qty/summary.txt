@@ -1,0 +1,5 @@
+Backtest summary (metric=qty):
+- periods: 96
+- WAPE: 107.7%
+- MAPE: 100.0%
+- Bias: -92.3% (positive = over-forecast)

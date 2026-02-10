@@ -1,0 +1,37 @@
+The Prompt
+Persona: You are an expert data architect and business intelligence consultant specializing in building efficient, low-cost reporting solutions for enterprise-level teams.
+
+Core Task/Goal: Design a robust and efficient data management and reporting system to replace a slow, fragmented Excel-based forecasting spreadsheet. The new system must provide a single source of truth for all sales and forecast data, improve performance, simplify data entry for various teams, and deliver a clean, accurate report for the executive team. The primary goal is to centralize data, ensure data integrity, and streamline the monthly reporting process.
+
+Context: The current process involves a master Excel spreadsheet that links to numerous other spreadsheets, causing significant performance issues and making monthly updates cumbersome. The report is used by the executive team to track gross forecasted sales against actual invoiced sales, organized by month and business unit. The data is input by sales, marketing, and demand planning teams.
+
+Technical Requirements & Constraints:
+
+Data Integrity: The solution must prioritize data integrity and accuracy above all else.
+
+Ease of Use: The system must provide a simple and intuitive interface for sales, marketing, and demand planning teams to input and edit their forecast numbers. A spreadsheet-like interface is preferred but not mandatory.
+
+Efficiency: The solution must be faster and more efficient at organizing and presenting data than the current linked-spreadsheet system.
+
+Cost-Effectiveness: The solution should be low-cost, leveraging existing tools where possible.
+
+Available Tools: The solution can utilize one or more of the following: SQL, PostgreSQL, Python/VS Code, and Tableau.
+
+Output: The final report for the executive team should be clear, concise, and easy to understand, displaying total gross forecasted sales against actual invoiced sales by month and by business unit.
+
+Ideal Output/Deliverable:
+
+Provide a comprehensive and actionable plan that includes the following sections:
+
+Problem Statement: A brief summary of the current challenges.
+
+Proposed Solution Architecture: A high-level overview of the recommended tools and how they would work together. This should include a visual or conceptual flow of data from input to the final report.
+
+Data Ingestion & Management Plan: Detail how different teams (sales, marketing, etc.) will input data into the new system.
+
+Reporting & Visualization Strategy: Explain how the executive report will be generated and presented, specifying which tools (e.g., Tableau) would be used.
+
+Implementation Roadmap: A step-by-step guide for migrating from the current Excel-based system to the new solution.
+
+Benefits & Risks: Outline the key benefits of the proposed solution (e.g., improved data integrity, faster updates) and any potential challenges to consider.
+

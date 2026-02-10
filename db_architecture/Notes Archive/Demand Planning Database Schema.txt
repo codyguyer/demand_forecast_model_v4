@@ -1,0 +1,154 @@
+-- === Lookups ===
+create table if not exists core_dim_business_unit (
+  bu_key serial primary key, bu_code text unique not null, bu_name text not null
+);
+insert into core_dim_business_unit (bu_code, bu_name) values
+  ('DENTAL','Dental'),('MED','Medical'),('VET','Veterinary')
+on conflict do nothing;
+
+create table if not exists core_dim_market (
+  market_key serial primary key, market_code text unique not null
+);
+insert into core_dim_market (market_code) values ('Americas'),('ROW') on conflict do nothing;
+
+create table if not exists core_dim_month (
+  month_key int primary key, month_start date not null, month_end date not null,
+  fiscal_year int, fiscal_period int, month_name text
+);
+
+-- Products (with forecast_type)
+create table if not exists core_dim_product (
+  product_sk bigserial primary key,
+  product_nk text not null,
+  product_name text, product_code text,
+  product_category text, product_sub_family text, product_family text,
+  lifecycle_status text,
+  forecast_type text not null check (forecast_type in ('UNITS_ONLY','DOLLARS_ONLY','BOTH')),
+  start_date date not null default date '1900-01-01',
+  end_date date, is_current boolean not null default true,
+  unique(product_nk, start_date)
+);
+
+-- Forecast cycles (a.k.a. versions)
+create table if not exists core_dim_forecast_version (
+  version_key bigserial primary key,
+  cycle_code text unique not null,      -- e.g., 2025_8plus4_Americas
+  cycle_label text,                      -- human-friendly
+  cycle_month_key int not null,          -- YYYYMM (the cycle’s month)
+  status text default 'draft',           -- draft|submitted|approved|archived
+  is_official boolean not null default false,
+  created_at timestamptz not null default now(), created_by text
+);
+
+-- === Facts ===
+-- Actuals (optional now; stub if you’re not loading yet)
+create table if not exists core_fact_actuals_monthly (
+  product_sk bigint not null references core_dim_product(product_sk),
+  bu_key int not null references core_dim_business_unit(bu_key),
+  market_key int references core_dim_market(market_key),
+  month_key int not null references core_dim_month(month_key),
+  amount_usd numeric(18,2) not null default 0,
+  qty numeric(18,4),
+  load_run_id bigint not null,
+  primary key (product_sk, bu_key, month_key)
+);
+
+-- Forecasts (plan month + cycle)
+create table if not exists core_fact_forecast_monthly (
+  product_sk bigint not null references core_dim_product(product_sk),
+  bu_key int not null references core_dim_business_unit(bu_key),
+  market_key int references core_dim_market(market_key),
+  month_key int not null references core_dim_month(month_key),   -- plan_month_key
+  version_key bigint not null references core_dim_forecast_version(version_key),
+  snapshot_month_key int not null,  -- set from core_dim_forecast_version.cycle_month_key
+  amount_usd numeric(18,2),
+  qty numeric(18,4),
+  is_override boolean not null default false,
+  note_id bigint,
+  load_run_id bigint not null,
+  primary key (product_sk, bu_key, month_key, version_key)
+);
+
+-- Backlog snapshot tied to cycle month (no as-of in file)
+create table if not exists core_fact_backlog_monthly (
+  snapshot_month_key int not null,  -- from the cycle
+  product_sk bigint not null references core_dim_product(product_sk),
+  bu_key int not null references core_dim_business_unit(bu_key),
+  market_key int references core_dim_market(market_key),
+  booked_month_key int,             -- null => unbooked
+  booked_qty numeric(18,4),
+  booked_dollars numeric(18,2),
+  unbooked_qty numeric(18,4),
+  unbooked_dollars numeric(18,2),
+  load_run_id bigint not null,
+  primary key (snapshot_month_key, product_sk, bu_key, coalesce(booked_month_key,0))
+);
+
+-- Notes (optional, for overrides)
+create table if not exists core_note (
+  note_id bigserial primary key, note_text text not null, author text,
+  created_at timestamptz not null default now()
+);
+
+-- === Staging (mirrors your CSVs) ===
+create table if not exists stage_forecast_upload (
+  cycle_code text not null,
+  plan_month_key int not null,
+  market_code text not null,
+  bu_code text not null,
+  product_nk text not null,
+  forecast_type text not null,         -- UNITS_ONLY|DOLLARS_ONLY|BOTH
+  qty numeric(18,4),
+  dollars_usd numeric(18,2),
+  is_override boolean,
+  note_text text,
+  load_run_id bigint not null
+);
+
+create table if not exists stage_backlog_upload (
+  market_code text not null,
+  bu_code text not null,
+  product_nk text not null,
+  booked_month_key int,                -- null => unbooked
+  booked_qty numeric(18,4),
+  unbooked_qty numeric(18,4),
+  booked_dollars numeric(18,2),
+  unbooked_dollars numeric(18,2),
+  load_run_id bigint not null
+);
+
+-- === Ops & lineage ===
+create table if not exists ops_load_run (
+  load_run_id bigserial primary key, pipeline_name text not null,
+  started_at timestamptz not null default now(), ended_at timestamptz,
+  status text not null default 'running', source_ref text,
+  rows_read int, rows_loaded int, rows_rejected int, error_message text
+);
+create table if not exists ops_rejection (
+  rejection_id bigserial primary key, load_run_id bigint not null,
+  row_payload jsonb not null, reason text not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists ops_official_version_history (
+  event_id bigserial primary key, month_key int not null,
+  version_key bigint not null, changed_by text not null,
+  changed_at timestamptz not null default now()
+);
+
+-- === Certified view: official forecast vs actuals (amounts) ===
+create or replace view mart_forecast_vs_actual_monthly as
+select
+  f.month_key as plan_month_key,
+  p.product_nk, b.bu_code, m.market_code,
+  v.cycle_code, v.cycle_month_key as snapshot_month_key,
+  a.amount_usd as actual_usd,
+  f.amount_usd as forecast_usd,
+  (a.amount_usd - f.amount_usd) as variance_usd,
+  case when f.amount_usd <> 0 then (a.amount_usd - f.amount_usd)/f.amount_usd end as variance_pct
+from core_fact_forecast_monthly f
+join core_dim_forecast_version v on v.version_key = f.version_key and v.is_official
+join core_dim_product p on p.product_sk = f.product_sk and p.is_current
+join core_dim_business_unit b on b.bu_key = f.bu_key
+left join core_dim_market m on m.market_key = f.market_key
+left join core_fact_actuals_monthly a
+  on a.product_sk = f.product_sk and a.bu_key = f.bu_key and a.month_key = f.month_key;

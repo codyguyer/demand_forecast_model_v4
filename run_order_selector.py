@@ -453,6 +453,18 @@ def run_order_search_for_all_products(
         grp = grp.set_index(date_col)
         y_raw = grp[target_col]
         exog_raw = grp[exog_cols] if exog_cols is not None else None
+        if exog_raw is not None:
+            exog_num = exog_raw.apply(pd.to_numeric, errors="coerce")
+            # Drop regressor columns that don't have enough usable history.
+            exog_num = exog_num.loc[:, exog_num.notna().sum() >= MIN_SERIES_LENGTH]
+            if exog_num.shape[1] == 0:
+                exog_raw = None
+            else:
+                # Ensure there are enough rows with all exog present to be useful.
+                if exog_num.dropna().shape[0] < MIN_SERIES_LENGTH:
+                    exog_raw = None
+                else:
+                    exog_raw = exog_num
         y, exog = _clean_series_and_exog(y_raw, exog_raw)
 
         if len(y) < MIN_SERIES_LENGTH:

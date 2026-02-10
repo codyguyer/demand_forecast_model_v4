@@ -1,4 +1,5 @@
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Tuple
@@ -13,6 +14,7 @@ ACTUALS_RAW_PATH = DATA_DIR / "Actuals_raw_data.xlsx"
 BOOKINGS_RAW_PATH = DATA_DIR / "Bookings_raw_data.xlsx"
 PRODUCT_CATALOG_PATH = BASE_DIR / "product_catalog_master.xlsx"
 OUTPUT_PATH = BASE_DIR / "all_products_actuals_and_bookings.xlsx"
+REFRESH_BAT_PATH = DATA_DIR / "run_refresh_actuals_and_bookings.bat"
 
 ACTUALS_SHEETS = (
     ("Essbase_raw_data_qty", 5),
@@ -198,7 +200,16 @@ def load_raw_sheets(
     return combined, invalid_combined
 
 
+def refresh_raw_workbooks() -> None:
+    if not REFRESH_BAT_PATH.exists():
+        raise FileNotFoundError(f"Missing refresh runner: {REFRESH_BAT_PATH}")
+    print(f"Refreshing raw workbooks via {REFRESH_BAT_PATH} ...")
+    subprocess.run([str(REFRESH_BAT_PATH)], cwd=str(DATA_DIR), check=True)
+
+
 def main() -> None:
+    refresh_raw_workbooks()
+
     if not ACTUALS_RAW_PATH.exists():
         raise FileNotFoundError(f"Missing actuals raw file: {ACTUALS_RAW_PATH}")
     if not BOOKINGS_RAW_PATH.exists():

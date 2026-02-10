@@ -1,0 +1,99 @@
+Problem Statement
+The current sales forecasting process, which relies on a complex network of linked Excel spreadsheets, is inefficient, error-prone, and difficult to scale. This fragmented system creates significant operational overhead, compromises data integrity, and delays access to timely insights for leadership. The lack of a centralized data source makes it nearly impossible to maintain a single version of the truth, leading to a lack of confidence in the reported numbers.
+
+Proposed Solution Architecture
+I recommend a centralized, three-tiered architecture that leverages your existing and preferred technologies to create a robust and scalable solution. This approach prioritizes a single source of truth and automates the data pipeline, from input to visualization.
+
+Data Persistence Layer (PostgreSQL): A central PostgreSQL database will serve as the single source of truth for all forecast and actuals data. This eliminates data silos and ensures consistency. We will design a simple, clean schema to store monthly forecast data from each team and the invoiced actuals.
+
+Business Logic & Automation Layer (Python): A set of Python scripts will manage the data flow. These scripts will handle data ingestion from the teams, perform necessary validation and cleaning, and load the structured data into the PostgreSQL database. They will also run the aggregation logic required to prepare the data for reporting, ensuring the process is repeatable and automated.
+
+Presentation Layer (Tableau): An interactive Tableau dashboard will connect directly to the PostgreSQL database. This will provide the executive team with a dynamic, self-service report that is always up-to-date.
+
+Here is a conceptual overview of the data flow:
+
+Data Ingestion & Management Plan
+To ensure high adoption and data quality, the input process must be simple and intuitive for non-technical teams. I suggest moving away from direct spreadsheet inputs and implementing a more controlled method.
+
+Structured CSV/Excel Templates: We will provide each team (Sales, Marketing, Demand Planning) with a standardized CSV or Excel template. The template will have clear columns for Month, Business Unit, and Forecast Amount, with data validation rules built-in (e.g., dropdowns for business units).
+
+Centralized File Drop: Teams will upload their completed templates to a designated shared folder (e.g., on a network drive or a cloud storage solution like SharePoint or Google Drive).
+
+Automated Ingestion: A Python script will run on a schedule (e.g., nightly or weekly) to automatically scan the folder for new files. The script will validate the data against predefined rules, flag any errors, and load the clean data into the PostgreSQL database. An email notification can be sent to the respective team if their file contains errors, specifying what needs to be corrected.
+
+This approach maintains a familiar, spreadsheet-like experience for users while enforcing structure and automating the consolidation process.
+
+Reporting & Visualization Strategy
+The executive report will be delivered via a Tableau dashboard designed for clarity and ease of use. The dashboard will connect live to the PostgreSQL database, ensuring the data is always current.
+
+The main view will feature:
+
+Monthly Performance Overview: A summary table and a bar chart comparing Total Forecasted Sales vs. Total Invoiced Sales for the current month and year-to-date.
+
+Business Unit Drill-Down: A filter will allow executives to drill down into the performance of specific business units. This view will show the forecast vs. actuals trend over the last 12 months for the selected unit.
+
+Variance Analysis: The dashboard will automatically calculate and display the variance (in dollars and percentage) between forecast and actuals, with conditional formatting (red/green) to quickly highlight over-performance or under-performance.
+
+This interactive format empowers leadership to explore the data and get answers to their questions without needing to request new reports.
+
+Implementation Roadmap
+I recommend a phased approach to ensure a smooth transition and minimize disruption.
+
+Phase 1: Foundation & Backend Setup (2-3 Weeks)
+
+Design and create the database schema in PostgreSQL.
+
+Develop and test the Python scripts for data ingestion, validation, and aggregation.
+
+Finalize the structured data input templates for each team.
+
+Phase 2: Initial Data Load & Dashboard Development (2 Weeks)
+
+Perform a one-time historical data load from the old Excel files into the new database.
+
+Build the initial version of the Tableau executive dashboard.
+
+Conduct a pilot run with a small group of users to gather feedback.
+
+Phase 3: Team Training & Rollout (1-2 Weeks)
+
+Train the Sales, Marketing, and Demand Planning teams on the new data input process using the templates.
+
+Go live with the new system for the upcoming forecast cycle.
+
+Run the old and new systems in parallel for one month to validate results and build confidence.
+
+Phase 4: Decommission & Iterate (Ongoing)
+
+Once the new system is validated and stable, formally decommission the old Excel-based process.
+
+Continue to gather feedback from all users and make iterative improvements to the dashboard and processes.
+
+Benefits & Risks
+Benefits:
+
+Data Integrity: A single, centralized database ensures everyone is working from the same numbers.
+
+Efficiency: Automating the data consolidation and reporting process will save significant time and reduce manual effort.
+
+Timely Insights: Leadership will have on-demand access to accurate, up-to-date performance data.
+
+Scalability: The architecture can easily accommodate more data, users, and business units without performance degradation.
+
+Low Cost: The solution primarily uses existing and open-source technologies, avoiding expensive enterprise licensing fees.
+
+Risks & Mitigation:
+
+User Adoption: Non-technical teams may be resistant to changing their workflow.
+
+Mitigation: Involve them early in the process, provide clear training, and emphasize how the new system simplifies their work. The use of familiar templates will ease the transition.
+
+Data Quality Issues During Migration: Historical data from unstructured spreadsheets may be messy.
+
+Mitigation: Dedicate time during Phase 2 for a thorough data cleaning and validation effort before loading it into the new system.
+
+Initial Setup Complexity: While the tools are low-cost, the initial setup requires dedicated technical resources.
+
+Mitigation: Allocate a dedicated project lead and ensure technical staff have the necessary time and support to execute the implementation plan.
+
+This plan provides a clear and low-risk path to transforming your reporting capabilities. Let me know if you'd like to dive deeper into any of these sections.

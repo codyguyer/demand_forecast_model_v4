@@ -1,0 +1,2 @@
+Backtest summary (metric=dollars_usd):
+- No rows after filters. Adjust filters or check keys/months.

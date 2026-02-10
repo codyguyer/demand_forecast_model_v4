@@ -1,0 +1,308 @@
+import argparse
+import os
+import time
+from pathlib import Path
+from typing import Optional
+
+import win32com.client as win32
+from pywinauto import Desktop
+from pywinauto import Application
+
+
+def _pick_workbook(path_arg: Optional[str]) -> Path:
+    if path_arg:
+        p = Path(path_arg).expanduser().resolve()
+        if not p.exists():
+            raise FileNotFoundError(f"Workbook not found: {p}")
+        return p
+
+    here = Path(__file__).resolve().parent
+    candidates = [p for p in here.glob("*.xlsx") if not p.name.startswith("~$")]
+    if not candidates:
+        raise FileNotFoundError("No .xlsx file found in script directory.")
+    return candidates[0]
+
+
+def _find_excel_window(hwnd: int, timeout_sec: int = 30):
+    end = time.time() + timeout_sec
+    last_error = None
+    while time.time() < end:
+        try:
+            w = Desktop(backend="uia").window(handle=hwnd)
+            if w.exists(timeout=1):
+                return w.wrapper_object()
+        except Exception as ex:  # noqa: BLE001
+            last_error = ex
+        time.sleep(0.5)
+    if last_error:
+        raise RuntimeError(f"Excel window not found: {last_error}")
+    raise RuntimeError("Excel window not found.")
+
+
+def _click_essbase_refresh(hwnd: int) -> None:
+    def find_refresh_button(window):
+        preferred_button = None
+        preferred_split = None
+        fallback_button = None
+        fallback_split = None
+        for ctrl in window.descendants():
+            try:
+                text = ctrl.window_text()
+                ctype = ctrl.element_info.control_type
+                if text == "Refresh" and ctype in ("Button", "SplitButton"):
+                    if ctrl.is_visible() and ctrl.is_enabled():
+                        if ctype == "Button" and preferred_button is None:
+                            preferred_button = ctrl
+                        elif ctype == "SplitButton" and preferred_split is None:
+                            preferred_split = ctrl
+                    else:
+                        if ctype == "Button" and fallback_button is None:
+                            fallback_button = ctrl
+                        elif ctype == "SplitButton" and fallback_split is None:
+                            fallback_split = ctrl
+            except Exception:  # noqa: BLE001
+                continue
+        return preferred_button or preferred_split or fallback_button or fallback_split
+
+    refresh_btn = None
+    tab_deadline = time.time() + 45
+    while time.time() < tab_deadline and refresh_btn is None:
+        excel_window = _find_excel_window(hwnd, timeout_sec=5)
+        tabs = []
+        for name in ("Smart View", "Essbase"):
+            for candidate in excel_window.descendants(control_type="TabItem"):
+                try:
+                    if candidate.window_text() == name and candidate.is_visible() and candidate.is_enabled():
+                        tabs.append(candidate)
+                except Exception:  # noqa: BLE001
+                    continue
+
+        for tab in tabs:
+            try:
+                try:
+                    tab.select()
+                except Exception:  # noqa: BLE001
+                    tab.invoke()
+                time.sleep(0.8)
+                excel_window = _find_excel_window(hwnd, timeout_sec=5)
+                try:
+                    excel_window.set_focus()
+                except Exception:  # noqa: BLE001
+                    pass
+                refresh_btn = find_refresh_button(excel_window)
+                if refresh_btn is not None:
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+
+        if refresh_btn is None:
+            time.sleep(0.5)
+
+    if refresh_btn is None:
+        raise RuntimeError("Could not find 'Refresh' button in ribbon.")
+
+    try:
+        refresh_btn.invoke()
+    except Exception:  # noqa: BLE001
+        refresh_btn.click()
+
+
+def _try_handle_login_dialog(username: str, password: str) -> bool:
+    # First pass: Win32 backend is typically more reliable for this Smart View dialog.
+    try:
+        app = Application(backend="win32").connect(title_re=".*Connect to Data Source.*")
+        dlg = app.window(title_re=".*Connect to Data Source.*")
+        if dlg.exists(timeout=0.2):
+            dlg.set_focus()
+            edits = [e for e in dlg.children() if e.friendly_class_name() == "Edit"]
+            if len(edits) >= 2:
+                # Username is usually prefilled; still set if blank.
+                try:
+                    if not edits[0].window_text().strip():
+                        edits[0].set_edit_text(username)
+                except Exception:  # noqa: BLE001
+                    pass
+                edits[1].set_edit_text(password)
+            elif len(edits) == 1:
+                edits[0].set_edit_text(password)
+
+            clicked = False
+            for btn in dlg.children():
+                if btn.friendly_class_name() == "Button":
+                    text = (btn.window_text() or "").strip().lower()
+                    if text in ("connect", "ok", "sign in", "log on", "login"):
+                        btn.click()
+                        clicked = True
+                        break
+            if not clicked:
+                dlg.type_keys("{ENTER}")
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Fallback pass: UIA backend for environments where Win32 matching fails.
+    try:
+        for w in Desktop(backend="uia").windows():
+            title = (w.window_text() or "").lower()
+            if title.endswith(" - excel"):
+                continue
+
+            try:
+                dialog = w.wrapper_object()
+                edits = dialog.descendants(control_type="Edit")
+                if not edits:
+                    continue
+
+                labels = " ".join(
+                    (x.window_text() or "").lower() for x in dialog.descendants(control_type="Text")
+                )
+                has_auth_labels = ("user name" in labels and "password" in labels) or ("authentication" in labels)
+
+                connect_btn = None
+                for btn in dialog.descendants(control_type="Button"):
+                    text = (btn.window_text() or "").strip().lower()
+                    if text in ("connect", "ok", "sign in", "log on", "login"):
+                        connect_btn = btn
+                        break
+
+                if not has_auth_labels and connect_btn is None and "connect to data source" not in title:
+                    continue
+
+                dialog.set_focus()
+                if len(edits) >= 2:
+                    try:
+                        if not (edits[0].window_text() or "").strip():
+                            edits[0].set_edit_text(username)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    edits[1].set_edit_text(password)
+                else:
+                    edits[-1].set_edit_text(password)
+
+                if connect_btn is not None:
+                    try:
+                        connect_btn.invoke()
+                    except Exception:  # noqa: BLE001
+                        connect_btn.click_input()
+                else:
+                    dialog.type_keys("{ENTER}")
+                return True
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def _auth_dialog_present() -> bool:
+    try:
+        # Win32 check first for exact Smart View login window.
+        app = Application(backend="win32").connect(title_re=".*Connect to Data Source.*")
+        dlg = app.window(title_re=".*Connect to Data Source.*")
+        if dlg.exists(timeout=0.1):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        for w in Desktop(backend="uia").windows():
+            title = (w.window_text() or "").lower()
+            if "connect to data source" in title:
+                return True
+            if any(k in title for k in ("sign in", "logon", "login")) and not title.endswith(" - excel"):
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Refresh Essbase/Smart View workbook without manual interaction.")
+    parser.add_argument("--workbook", help="Path to workbook. Defaults to first .xlsx in script folder.")
+    parser.add_argument("--username", default="cguyer", help="Essbase username.")
+    parser.add_argument("--password", default=os.getenv("ESSBASE_PASSWORD"), help="Essbase password.")
+    parser.add_argument("--dialog-seconds", type=int, default=120, help="Seconds to listen for login dialog.")
+    parser.add_argument("--refresh-timeout", type=int, default=300, help="Max seconds per sheet refresh.")
+    parser.add_argument(
+        "--sheet-prefix",
+        default="Essbase_raw_data",
+        help="Refresh sheets whose names start with this prefix.",
+    )
+    args = parser.parse_args()
+
+    if not args.password:
+        raise ValueError("Password is required. Pass --password or set ESSBASE_PASSWORD.")
+
+    workbook_path = _pick_workbook(args.workbook)
+
+    excel = None
+    wb = None
+
+    try:
+        excel = win32.Dispatch("Excel.Application")
+        excel.Visible = True
+        excel.DisplayAlerts = False
+        excel.AskToUpdateLinks = False
+        excel.WindowState = -4137  # maximized
+
+        wb = excel.Workbooks.Open(str(workbook_path), 0, False)
+        time.sleep(3)
+
+        target_sheets = [s for s in wb.Worksheets if s.Name.startswith(args.sheet_prefix)]
+        if not target_sheets:
+            target_sheets = [wb.Worksheets.Item(1)]
+
+        excel_hwnd = int(excel.Hwnd)
+        try:
+            _find_excel_window(excel_hwnd, timeout_sec=10).set_focus()
+        except Exception:  # noqa: BLE001
+            pass
+
+        for ws in target_sheets:
+            ws.Activate()
+            clicked = False
+            for _ in range(3):
+                try:
+                    _click_essbase_refresh(excel_hwnd)
+                    clicked = True
+                    break
+                except RuntimeError:
+                    time.sleep(1)
+            if not clicked:
+                raise RuntimeError(f"Failed to click Refresh on sheet: {ws.Name}")
+
+            deadline = time.time() + args.refresh_timeout
+            earliest_exit = time.time() + 5
+            auth_deadline = time.time() + args.dialog_seconds
+            handled_auth = False
+            while time.time() < deadline:
+                if time.time() < auth_deadline:
+                    if _try_handle_login_dialog(args.username, args.password):
+                        handled_auth = True
+                auth_open = _auth_dialog_present()
+                calc_done = excel.CalculationState == 0
+                ready = bool(excel.Ready)
+                if (not auth_open) and calc_done and ready and time.time() >= earliest_exit:
+                    # If auth prompt was handled, give Smart View extra time to resume and finish.
+                    if handled_auth:
+                        time.sleep(2)
+                    break
+                time.sleep(1)
+            else:
+                raise TimeoutError(f"Refresh timed out on sheet: {ws.Name}")
+
+            # Let Smart View UI settle before next sheet.
+            time.sleep(1.0)
+
+        wb.Save()
+        print(f"Refresh completed and saved: {workbook_path}")
+        return 0
+    finally:
+        if wb is not None:
+            wb.Close(SaveChanges=True)
+        if excel is not None:
+            excel.Quit()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

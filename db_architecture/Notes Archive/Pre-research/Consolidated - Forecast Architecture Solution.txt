@@ -1,0 +1,172 @@
+Problem Statement
+The current sales forecasting process, which relies on a complex network of interlinked Excel spreadsheets, is inefficient, error-prone, and unsustainable. This fragmented system leads to slow processing, significant data integrity risks, and a heavy maintenance burden. The primary goal is to replace this fragile process with a centralized, scalable, and user-friendly system that serves as a single source of truth, simplifies data input for non-technical teams, and delivers clear, interactive executive reports.
+
+
+
+
+
+Proposed Solution Architecture
+The recommended solution is a centralized, three-tiered architecture that leverages your company's existing and preferred technologies—PostgreSQL, Python, and Tableau—to create a robust and low-cost data pipeline. This design eliminates fragile spreadsheet dependencies and automates the flow of data from team input to executive visualization.
+
+
+
+
+
+The architecture consists of three main layers:
+
+
+Data Persistence Layer (PostgreSQL): A central PostgreSQL database will act as the single source of truth for all forecast and actuals data. This eliminates data silos and ensures consistency across all reporting.
+
+
+
+
+Business Logic & Automation Layer (Python): A set of Python scripts will manage all data processing. These scripts will handle the ingestion of data from team-submitted files, perform validation and cleaning, and manage the aggregation logic required to prepare data for reporting.
+
+
+
+
+
+Presentation Layer (Tableau): An interactive Tableau dashboard will connect directly to the PostgreSQL database. This provides leadership with a dynamic, self-service report that is always current and allows for detailed data exploration.
+
+
+
+
+Data Ingestion & Management Plan
+To ensure high user adoption and data quality, the input process will be simple and intuitive, using a familiar spreadsheet format while adding automated controls. This approach avoids the complexity of developing and maintaining a custom web application.
+
+
+Structured CSV/Excel Templates: Each team (Sales, Marketing, Demand Planning) will be provided with a standardized template file. This template will have clearly defined columns (e.g., Month, Business Unit, Product, Forecast Amount) and may include built-in data validation like dropdown menus to ensure consistency.
+
+
+
+Centralized File Drop: Teams will upload their completed templates to a designated shared folder, such as on a network drive or a cloud storage solution like SharePoint or Google Drive.
+
+
+Automated Ingestion & Validation: A Python script will run on a set schedule (e.g., nightly) to automatically scan the folder for new or updated files. The script will validate the data against predefined business rules, check for duplicates or inconsistencies, and load the clean data into the PostgreSQL database. If a file contains errors, an automated email notification can be sent to the submitting team, specifying the corrections needed.
+
+
+
+
+
+
+Version Control & History: To track how forecasts change over time, the PostgreSQL database will include audit fields in the forecasts table, such as created_at, created_by, and a version_timestamp. When a team submits an updated forecast for a future month, the system will not overwrite the old entry. Instead, it will insert a new row with the updated amount and a new timestamp. This preserves a complete history, allowing you to analyze how a forecast for a specific month (e.g., September) evolved from its initial entry in January to its revised version in July.
+
+
+
+
+Reporting & Visualization Strategy
+The executive report will be a dynamic and interactive Tableau dashboard connected directly to the PostgreSQL database, ensuring the data is always live and up-to-date.
+
+
+Key features of the dashboard will include:
+
+
+Monthly & Business Unit Comparisons: The main view will feature clear bar or line charts comparing forecasted sales versus actual invoiced sales, with the ability to segment the data by month and business unit.
+
+
+
+Variance Analysis: Calculated fields will automatically display the variance between forecast and actuals in both dollar and percentage terms. Conditional formatting (e.g., red/green highlighting) will make it easy to spot over- or under-performance at a glance.
+
+
+
+
+Interactive Drill-Downs: Executives will be able to use filters for time periods, business units, or products to drill down into the data and explore trends without needing to request separate reports.
+
+
+
+Automation: The data feeding the dashboard will be refreshed automatically by the Python scripts, ensuring leadership has access to timely insights with no manual intervention required.
+
+
+Implementation Roadmap
+A phased implementation is recommended to ensure a smooth transition, minimize disruption, and build user confidence.
+
+Phase 1: Planning & Foundation (2-3 Weeks)
+
+Finalize and design the detailed database schema in PostgreSQL, including tables and fields for versioning.
+
+
+Design the structured CSV/Excel input templates for each team.
+
+Develop and test the core Python scripts for data ingestion, validation, and aggregation.
+
+Phase 2: Data Migration & Dashboard Development (2-3 Weeks)
+
+Perform a one-time migration of historical data from the old Excel files into the new PostgreSQL database. This will require a thorough data cleaning and validation effort.
+
+
+
+Build the initial version of the executive Tableau dashboard and connect it to the new database.
+
+
+Phase 3: Testing, Training & Rollout (2-3 Weeks)
+
+Conduct user acceptance testing with a pilot group of users from each team.
+
+Train all relevant teams on the new process of using and submitting the templates.
+
+
+Run the new and old systems in parallel for one forecast cycle to validate the results and ensure accuracy before the full cutover.
+
+Phase 4: Go-Live & Iteration (Ongoing)
+
+Formally deploy the new system and decommission the old Excel-based process.
+
+
+Monitor system performance and provide ongoing user support.
+
+Schedule regular check-ins to gather feedback and make iterative improvements to the dashboards and processes.
+
+
+Benefits & Risks
+Benefits:
+
+
+Improved Data Integrity: A centralized PostgreSQL database with automated validation eliminates errors and ensures everyone works from a single source of truth.
+
+
+
+
+Enhanced Efficiency: Automating the consolidation and reporting process saves significant time and frees up teams from manual, repetitive work.
+
+
+Faster, Better Insights: Leadership gains on-demand access to accurate, interactive dashboards, enabling quicker and more data-driven decisions.
+
+
+
+
+Scalability: The architecture is built to handle growing data volumes and more users over time without requiring a costly redesign.
+
+
+
+
+Cost-Effectiveness: The solution leverages existing and open-source technologies, avoiding high enterprise licensing fees.
+
+
+
+Risks & Mitigations:
+
+
+User Adoption: Teams may be resistant to changing their workflow from familiar spreadsheets.
+
+
+
+
+Mitigation: Involve users early in the process, provide clear training, and use the familiar template-based approach to ease the transition. Emphasize how the new system simplifies their workload.
+
+
+
+Data Migration Errors: Historical data in the old Excel files is likely inconsistent or "messy".
+
+
+
+
+
+Mitigation: Dedicate sufficient time during the migration phase for a rigorous data cleaning and validation effort before loading anything into the new system.
+
+
+
+Initial Setup Resources: While low-cost, the initial development and setup require dedicated technical resources and time.
+
+
+
+Mitigation: Appoint a dedicated project lead and ensure technical staff have the allocated time and support needed to execute the implementation plan effectively.

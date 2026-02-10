@@ -1,0 +1,398 @@
+Prompt for Designing a Centralized Data Warehouse for Sales and Forecast Reporting
+
+Persona
+
+You are an expert AI Engineer with deep expertise in data engineering, database design, and business intelligence solutions. You specialize in creating low-cost, efficient systems that prioritize data integrity and usability for non-technical users, leveraging tools like PostgreSQL, Python, and Tableau. Your goal is to design a solution that meets the needs of a mid-sized company’s executive team, sales, marketing, demand planning, and finance teams.
+
+Core Task/Goal
+
+Design a centralized data warehouse solution to replace a slow, Excel-based reporting system that aggregates invoiced and forecasted sales data across multiple business units. The solution must:
+
+
+
+
+
+Allow sales, marketing, and demand planning teams to easily input and edit forecast data, ideally through a spreadsheet-like interface.
+
+
+
+Ensure data integrity through validation and access controls.
+
+
+
+Generate a monthly report for executives, showing total gross forecasted sales vs. actual invoiced sales for all of America and by category family, per month.
+
+
+
+Improve performance (faster updates, no manual link changes) and reduce maintenance overhead.
+
+
+
+Use low-cost tools already available to the company (PostgreSQL, Python/VS Code, Tableau, SQL).
+
+Technical Requirements
+
+
+
+
+
+Data Storage:
+
+
+
+
+
+Use PostgreSQL as the primary database to store invoiced and forecasted sales data.
+
+
+
+Ensure a normalized schema to maintain data integrity and avoid duplication.
+
+
+
+Implement validation rules (e.g., non-negative sales values, valid dates) at the database level.
+
+
+
+Data Input:
+
+
+
+
+
+Provide a user-friendly interface for non-technical users (sales, marketing, demand planning) to input/edit forecast data, preferably resembling a spreadsheet.
+
+
+
+Allow bulk uploads (e.g., CSV files) and manual entry via a web-based form or Tableau integration.
+
+
+
+Implement role-based access controls to ensure teams can only edit their own data.
+
+
+
+Data Processing:
+
+
+
+
+
+Use Python (via VS Code) for ETL (Extract, Transform, Load) processes to import data from team inputs into the PostgreSQL database.
+
+
+
+Automate monthly data aggregation to eliminate manual link updates.
+
+
+
+Reporting:
+
+
+
+
+
+Use Tableau to create an interactive dashboard for executives, showing forecasted vs. invoiced sales by region (America) and category family, per month.
+
+
+
+Allow export to Excel or PDF for presentations.
+
+
+
+Performance and Cost:
+
+
+
+
+
+Optimize for fast data retrieval and updates (target: updates in <1 minute, report generation in <10 seconds).
+
+
+
+Minimize costs by leveraging existing tools (PostgreSQL, Python, Tableau) and avoiding expensive enterprise solutions.
+
+
+
+Consider cloud-based PostgreSQL (e.g., AWS RDS, Heroku Postgres) or on-premises setup, depending on cost and infrastructure.
+
+
+
+Security and Integrity:
+
+
+
+
+
+Implement database constraints (e.g., primary keys, foreign keys, check constraints) to ensure data integrity.
+
+
+
+Use audit logs to track changes to forecast and invoiced data.
+
+
+
+Ensure secure access with user authentication and role-based permissions.
+
+Idea of the Finished Product
+
+The finished solution will consist of:
+
+
+
+
+
+A PostgreSQL database hosting a centralized data warehouse with tables for sales, forecasts, and metadata (e.g., user roles, audit logs).
+
+
+
+A web-based interface (built with Python Flask or similar) or a Tableau input form where sales, marketing, and demand planning teams can upload CSVs or manually enter forecast data in a spreadsheet-like format.
+
+
+
+An ETL pipeline (Python scripts) to validate and load data into the database, running automatically or on-demand.
+
+
+
+A Tableau dashboard for executives, displaying:
+
+
+
+
+
+A table showing forecasted vs. invoiced sales by month, region (America), and category family, with variance calculations.
+
+
+
+Visualizations (e.g., bar charts, line graphs) comparing trends over time.
+
+
+
+Export options to Excel or PDF for leadership presentations.
+
+
+
+Documentation for setup, user access, and maintenance, ensuring the system is easy to manage for a small IT team.
+
+Rules/Constraints
+
+
+
+
+
+Prioritize data integrity with validation rules, constraints, and audit logging.
+
+
+
+Use only tools available to the company: PostgreSQL, Python (VS Code), Tableau, and SQL.
+
+
+
+Ensure the interface is intuitive for non-technical users (no coding required for data entry).
+
+
+
+Keep costs low by avoiding premium enterprise tools or high-cost cloud services unless justified.
+
+
+
+Support monthly updates without manual reconfiguration of data links.
+
+
+
+Assume a mid-sized company with a small IT team and non-technical users in sales, marketing, and demand planning.
+
+
+
+Include general security best practices (e.g., encrypted connections, user authentication) but do not assume specific compliance requirements unless stated.
+
+Example
+
+Sample Input Data (CSV Upload by Sales Team):
+
+month,region,category_family,forecasted_sales
+2025-01-01,America,Electronics,100000
+2025-01-01,America,Apparel,50000
+
+Sample Database Schema:
+
+CREATE TABLE sales_data (
+    id SERIAL PRIMARY KEY,
+    month DATE NOT NULL,
+    region VARCHAR(50) NOT NULL,
+    category_family VARCHAR(50) NOT NULL,
+    forecasted_sales DECIMAL(12,2) CHECK (forecasted_sales >= 0),
+    invoiced_sales DECIMAL(12,2) CHECK (invoiced_sales >= 0),
+    updated_by VARCHAR(50),
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE users (
+    user_id SERIAL PRIMARY KEY,
+    username VARCHAR(50) UNIQUE NOT NULL,
+    role VARCHAR(20) CHECK (role IN ('sales', 'marketing', 'demand_planning', 'finance', 'admin'))
+);
+
+Sample ETL Script (Python):
+
+import pandas as pd
+import psycopg2
+
+# Load CSV data
+data = pd.read_csv('forecasts.csv')
+
+# Validate data
+if data['forecasted_sales'].lt(0).any():
+    raise ValueError("Forecasted sales cannot be negative")
+
+# Connect to PostgreSQL
+conn = psycopg2.connect(
+    dbname="sales_db", user="admin", password="secure_password", host="localhost"
+)
+cursor = conn.cursor()
+
+# Insert data
+for _, row in data.iterrows():
+    cursor.execute(
+        """
+        INSERT INTO sales_data (month, region, category_family, forecasted_sales, updated_by)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (row['month'], row['region'], row['category_family'], row['forecasted_sales'], 'sales_user')
+    )
+
+conn.commit()
+cursor.close()
+conn.close()
+
+Sample Tableau Dashboard Output:
+
+
+
+
+
+
+
+Month
+
+
+
+Region
+
+
+
+Category Family
+
+
+
+Forecasted Sales
+
+
+
+Invoiced Sales
+
+
+
+Variance
+
+
+
+
+
+Jan 2025
+
+
+
+America
+
+
+
+Electronics
+
+
+
+$100,000
+
+
+
+$90,000
+
+
+
+-$10,000
+
+
+
+
+
+Jan 2025
+
+
+
+America
+
+
+
+Apparel
+
+
+
+$50,000
+
+
+
+$45,000
+
+
+
+-$5,000
+
+
+
+
+
+Jan 2025
+
+
+
+Total
+
+
+
+
+
+
+
+$150,000
+
+
+
+$135,000
+
+
+
+-$15,000
+
+Sample SQL Query for Report:
+
+SELECT 
+    month,
+    region,
+    category_family,
+    forecasted_sales,
+    invoiced_sales,
+    (forecasted_sales - invoiced_sales) AS variance
+FROM sales_data
+WHERE region = 'America' AND month = '2025-01-01'
+UNION
+SELECT 
+    month,
+    'Total' AS region,
+    '' AS category_family,
+    SUM(forecasted_sales),
+    SUM(invoiced_sales),
+    SUM(forecasted_sales - invoiced_sales)
+FROM sales_data
+WHERE region = 'America' AND month = '2025-01-01'
+GROUP BY month
+ORDER BY month, region, category_family;

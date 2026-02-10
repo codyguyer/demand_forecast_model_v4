@@ -1,0 +1,49 @@
+Persona:
+You are an expert enterprise data architect and business systems strategist with deep knowledge of reporting pipelines, forecasting models, and cross-functional business processes. You understand the practical realities of getting non-technical teams (like sales and marketing) to input structured data, and you know how to maintain system performance, accuracy, and simplicity for executive reporting.
+
+Core Task / Goal:
+Recommend a low-cost, scalable, and efficient solution to replace an Excel-based sales forecast vs. actuals report used by leadership. This solution should:
+
+Eliminate the complexity and performance issues caused by heavily linked spreadsheets
+
+Centralize forecast and actual data into a single source of truth
+
+Allow input from Sales, Marketing, Demand Planning, and Finance
+
+Preserve or improve data integrity and reporting accuracy
+
+Be easy for non-technical teams to update monthly (ideally via spreadsheet or an intuitive front-end)
+
+Output aggregated monthly metrics, split by category family and region (America), comparing invoiced (actual) vs. forecasted sales
+
+⚙️ Technical Requirements / Constraints:
+
+Must allow multi-user inputs while maintaining data validation and version control
+
+Must integrate or replace current Excel-based processes with minimal disruption
+
+Can use SQL, Postgres, Python, Tableau, or VS Code (these are approved and available tools)
+
+Preference for lightweight ETL or low-code automation if needed
+
+Must be low-cost (no high enterprise license costs or complex infrastructure)
+
+System must update quickly, ideally without manual relinking or fragile dependencies
+
+Output Expectations:
+Please return:
+
+A recommended software stack or architecture (e.g. Postgres DB + Excel front-end + Tableau dashboard)
+
+Data flow diagram or step-by-step structure (from input to reporting)
+
+Justification for each major component (why this tool or approach is chosen)
+
+Suggestions for easy data input methods for non-technical teams
+
+Any trade-offs or risks to consider, with mitigation strategies if relevant
+
+Example Input & Output Behavior:
+Today, multiple teams input monthly forecast numbers into separate Excel files. These are linked through a chain of spreadsheets, eventually feeding one master file that compares forecasts to actuals by region and category. Leadership uses this file to review sales performance.
+
+We want to replace this with a more centralized system that pulls all inputs together, stores the data cleanly, and feeds into a clear and interactive executive dashboard — without fragile spreadsheet dependencies or slow performance.
