@@ -381,6 +381,27 @@ BEGIN
 END
 GO
 
+IF OBJECT_ID(N'dbo.fact_holdout_forecast_actuals_detail', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_holdout_forecast_actuals_detail (
+        holdout_detail_id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        run_id NVARCHAR(50) NOT NULL,
+        model NVARCHAR(100) NOT NULL,
+        forecast_date DATE NOT NULL,
+        snapshot_month DATE NULL,
+        months_ahead INT NULL,
+        actual DECIMAL(28,10) NULL,
+        forecast DECIMAL(28,10) NULL,
+        source_file NVARCHAR(260) NULL,
+        source_row_number INT NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_holdout_forecast_actuals_detail_load_dtm DEFAULT (SYSUTCDATETIME())
+    );
+END
+GO
+
 IF OBJECT_ID(N'dbo.fact_salesforce_monthly_summary_raw', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.fact_salesforce_monthly_summary_raw (

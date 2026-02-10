@@ -1,0 +1,6 @@
+{
+  "server": "(localdb)\\MSSQLLocalDB",
+  "database": "Forecast_Database",
+  "driver": "ODBC Driver 17 for SQL Server"
+}
+

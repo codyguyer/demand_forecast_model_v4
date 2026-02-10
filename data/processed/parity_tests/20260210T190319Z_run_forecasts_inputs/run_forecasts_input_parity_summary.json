@@ -1,0 +1,31 @@
+{
+  "run_id": "20260210T183232863855Z",
+  "sku_pairs_tested": 10,
+  "data_input_parity": {
+    "excel_rows": 600,
+    "sql_rows": 600,
+    "matched_keys": 600,
+    "excel_only_keys": 0,
+    "sql_only_keys": 0,
+    "mismatch_row_count": 0
+  },
+  "orders_parity": {
+    "rows": 10,
+    "order_match_count": 10,
+    "seasonal_order_match_count": 10
+  },
+  "model_choice_parity": {
+    "rows": 10,
+    "model_match_count": 10,
+    "reg_name_match_count": 2,
+    "reg_lag_match_count": 2
+  },
+  "holdout_scoreboard_parity": {
+    "excel_rows": 2088,
+    "sql_rows": 2088,
+    "matched_keys": 2088,
+    "excel_only_keys": 0,
+    "sql_only_keys": 0,
+    "mismatch_row_count": 0
+  }
+}

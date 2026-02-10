@@ -1,0 +1,50 @@
+{
+  "excel_rows": 60,
+  "sql_rows": 0,
+  "matched_keys": 0,
+  "excel_only_keys": 60,
+  "sql_only_keys": 0,
+  "column_metrics": {
+    "Actuals": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    },
+    "Bookings": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    },
+    "Open_Opportunities": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    },
+    "New_Opportunities": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    },
+    "Median_Months_Since_Last_Activity": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    },
+    "Open_Not_Modified_90_Days": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    },
+    "Pct_Open_Not_Modified_90_Days": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    },
+    "Early_to_Late_Ratio": {
+      "non_null_compared": 0,
+      "max_abs_diff": 0.0,
+      "sum_abs_diff": 0.0
+    }
+  },
+  "mismatch_row_count": 60
+}

@@ -1,0 +1,3 @@
+sql:
+  # Leave null to force explicit --server or .local/sql_connection.json override.
+  server: null

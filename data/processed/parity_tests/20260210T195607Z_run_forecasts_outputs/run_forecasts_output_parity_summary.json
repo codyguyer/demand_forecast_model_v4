@@ -1,0 +1,22 @@
+{
+  "excel_file": "outputs\\20260210T193118Z_run_forecasts\\stats_model_forecasts_2026-Feb.xlsx",
+  "sql_file": "outputs\\20260210T194446Z_run_forecasts\\stats_model_forecasts_2026-Feb.xlsx",
+  "excel_rows": 3176,
+  "sql_rows": 3176,
+  "duplicate_keys_excel": 0,
+  "duplicate_keys_sql": 0,
+  "key_coverage": {
+    "both": 3176,
+    "left_only": 0,
+    "right_only": 0
+  },
+  "paired_rows": 3176,
+  "max_abs_diff": 0.6187485934107002,
+  "mean_abs_diff": 0.0007012251211585679,
+  "sum_abs_diff": 2.2186762833457085,
+  "count_abs_diff_gt_1e_6": 93,
+  "count_abs_diff_gt_1e_4": 41,
+  "count_abs_diff_gt_1e_3": 22,
+  "count_abs_diff_gt_1e_2": 10,
+  "count_abs_diff_gt_1": 0
+}

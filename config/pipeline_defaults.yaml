@@ -1,0 +1,12 @@
+forecast_horizon: 12
+test_horizon: 12
+minimum_observations_total: 30
+rocv:
+  horizon: 1
+  minimum_observations: 24
+  default_splits: 3
+model_selection:
+  mae_tolerance: 0.20
+  rmse_tolerance: 0.20
+  rocv_hard_multiplier: 1.50
+

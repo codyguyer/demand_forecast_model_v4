@@ -1,25 +1,25 @@
 # Forecast Database Runbook (SQL Server + Excel)
 
-This runbook sets up and loads `Forecast_Database` from the `demand_forecast_prototype_v3` workbooks, preserves run history, and reproduces the compiled forecast output in SQL for Excel consumption.
+This runbook sets up and loads `Forecast_Database` from the `demand_forecast_prototype_v4` workbooks, preserves run history, and reproduces the compiled forecast output in SQL for Excel consumption.
 
 ## Scope and official sources
 
 Primary production sources loaded by the ETL:
-- `all_products_actuals_and_bookings_revised.xlsx` (`Revised Actuals`)
-- `product_catalog_master.xlsx`
-- `compiled_stats_model_forecasts_YYYY-Mon.xlsx` (`Forecast_Library`)
-- `stats_model_forecasts_YYYY-Mon.xlsx` (`Forecast_Library`, run id source for model-detail sheets)
-- `order_search_summary.xlsx`
-- `multi_sku_engine.xlsx` sheets:
+- `data/processed/all_products_actuals_and_bookings_revised.xlsx` (`Revised Actuals`)
+- `data/raw/product_catalog_master.xlsx`
+- `data/processed/compiled_stats_model_forecasts_YYYY-Mon.xlsx` (`Forecast_Library`)
+- `data/processed/stats_model_forecasts_YYYY-Mon.xlsx` (`Forecast_Library`, run id source for model-detail sheets)
+- `data/processed/order_search_summary.xlsx`
+- `data/processed/multi_sku_engine.xlsx` sheets:
   - `Model_Summary`
   - `recommended_model_summary`
   - `Model_Rankings`
   - `Holdout_Forecast_Actuals`
-- `salesforce_data/Salesforce Pipeline Monthly Summary.xlsx`
-- `salesforce_data/Merged Salesforce Pipeline *.xlsx`
-- `sf_product_reference_key.csv`
-- `skipped_products.csv` (if present)
-- `sarima_order_overrides.xlsx` (`Sheet1`, `Archive`)
+- `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx`
+- `data/raw/salesforce/Merged Salesforce Pipeline *.xlsx`
+- `data/raw/sf_product_reference_key.csv`
+- `data/processed/skipped_products.csv` (if present)
+- `data/raw/sarima_order_overrides.xlsx` (`Sheet1`, `Archive`)
 
 Acceptance benchmark for first reconciliation:
 - `compiled_stats_model_forecasts_2026-Feb.xlsx`
@@ -49,7 +49,7 @@ Acceptance benchmark for first reconciliation:
   - `dbo.vw_latest_recommended_model_summary`
 
 ### Python ETL + validation
-- `demand_forecast_prototype_v3/load_to_sql_server.py`
+- `scripts/load_to_sql_server.py` (wrapper for `load_to_sql_server.py`)
   - Loads all sources into SQL Server.
   - Preserves forecast history by `run_id` (no collapsing across runs).
   - Captures `source_file` + `source_row_number` for exact export ordering.
@@ -57,7 +57,7 @@ Acceptance benchmark for first reconciliation:
   - Loads Salesforce raw source rows into `dbo.fact_salesforce_monthly_summary_raw`, `dbo.fact_salesforce_pipeline_snapshot_raw`, and `dbo.fact_sf_product_reference_raw` as JSON payloads for full lineage.
   - Loads SARIMA order override rows into `dbo.fact_sarima_order_overrides_raw`.
   - Writes load status + row counts to `dbo.etl_load_audit`.
-- `demand_forecast_prototype_v3/reconcile_compiled_forecast.py`
+- `scripts/reconcile_compiled_forecast.py` (wrapper for `reconcile_compiled_forecast.py`)
   - Compares SQL export vs compiled Excel benchmark row-by-row and column-by-column.
   - Fails if row counts/values diverge; writes mismatch details CSV.
 
@@ -65,7 +65,7 @@ Acceptance benchmark for first reconciliation:
 
 1. Install dependencies:
 ```powershell
-pip install -r demand_forecast_prototype_v3\requirements.txt
+pip install -r requirements.txt
 ```
 
 2. Run schema setup in SSMS:
@@ -76,12 +76,12 @@ pip install -r demand_forecast_prototype_v3\requirements.txt
 
 Run from repo root:
 ```powershell
-python load_to_sql_server.py --server "YOUR_SQL_SERVER"
+python scripts/load_to_sql_server.py --server "YOUR_SQL_SERVER"
 ```
 
 Optional overrides:
 ```powershell
-python load_to_sql_server.py `
+python scripts/load_to_sql_server.py `
   --server "YOUR_SQL_SERVER" `
   --database "Forecast_Database" `
   --compiled-forecast-file ".\compiled_stats_model_forecasts_2026-Feb.xlsx" `
@@ -90,10 +90,42 @@ python load_to_sql_server.py `
   --manifest ".\db_architecture\source_manifest.json"
 ```
 
+## Salesforce-only refresh (BU pipeline drops)
+
+Use this when you receive new BU pipeline workbooks and want to refresh only the Salesforce pipeline datasets in SQL (without reloading forecast/model tables).
+
+Expected layout under `data/raw/salesforce/`:
+- `Dental/*.xlsx` (files like `YYMM Dental Pipeline.xlsx`)
+- `Medical/*.xlsx` (files like `YYMM Medical Pipeline.xlsx`)
+- `Vet/*.xlsx` (files like `YYMM Pipeline.xlsx`)
+
+Run from repo root:
+```powershell
+python scripts/refresh_salesforce_pipeline_to_sql.py --server "YOUR_SQL_SERVER"
+```
+
+What this does:
+- Merges BU files into `data/raw/salesforce/Merged Salesforce Pipeline YYYY.xlsx` (when BU files are present).
+- Rebuilds `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx`.
+- Replaces raw Salesforce rows in:
+  - `dbo.fact_salesforce_pipeline_snapshot_raw`
+  - `dbo.fact_salesforce_monthly_summary_raw`
+  - `dbo.fact_sf_product_reference_raw`
+- Writes run status to `dbo.etl_load_audit` with `notes='salesforce_pipeline_only'`.
+
+Useful options:
+```powershell
+# Validate files/row counts only (no DB writes)
+python scripts/refresh_salesforce_pipeline_to_sql.py --dry-run --skip-summary
+
+# If you already rebuilt summary and only want DB refresh
+python scripts/refresh_salesforce_pipeline_to_sql.py --server "YOUR_SQL_SERVER" --skip-merge --skip-summary
+```
+
 ## Reconciliation (must pass)
 
 ```powershell
-python reconcile_compiled_forecast.py --server "YOUR_SQL_SERVER"
+python scripts/reconcile_compiled_forecast.py --server "YOUR_SQL_SERVER"
 ```
 
 Pass condition:

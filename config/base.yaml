@@ -1,0 +1,12 @@
+sql:
+  database: Forecast_Database
+  driver: ODBC Driver 17 for SQL Server
+  manifest: db_architecture/source_manifest.json
+
+paths:
+  data_root: data
+  data_raw: data/raw
+  data_interim: data/interim
+  data_processed: data/processed
+  outputs_root: outputs
+

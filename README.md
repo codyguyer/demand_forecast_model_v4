@@ -1,27 +1,80 @@
-# Demand Forecast Prototype v3
+# Demand Forecast Prototype v4
 
-Python scripts for selecting SARIMA/SARIMAX orders by SKU, evaluating exogenous regressors, and generating a library of forecast variants from monthly data.
+Python workflows for selecting SARIMA/SARIMAX orders by SKU, evaluating challengers, and generating monthly forecast outputs.
+
+## Phase 1 reorg status (non-breaking)
+
+This repo now includes a migration scaffold:
+- `src/demand_forecast/` - shared package target for incremental code migration.
+- `scripts/` - active entrypoints for forecasting, SQL, and ingest workflows.
+- `tests/` - active top-level test location for scaffold and future logic tests.
+- `config/` - tracked config templates and defaults for migration.
+
+Forecast implementations now live under `scripts/forecast/`; SQL implementations live under `scripts/sql/`.
+
+## Phase 2 progress
+
+Started shared utility extraction into `src/demand_forecast/`:
+- `src/demand_forecast/data_prep.py` now holds shared data prep helpers:
+  - monthly dedupe
+  - key normalization
+  - month-start date coercion
+  - Salesforce summary loading
+  - summary regressor merge
+- `run_order_selector.py` and `run_multi_sku_engine.py` are wired to these shared helpers.
+- `src/demand_forecast/metrics.py` now holds shared metric helpers (MAE/RMSE/WAPE, recency weighting, SBA CV utilities).
+- `run_order_selector.py` and `run_multi_sku_engine.py` are wired to shared metric helpers.
+- `src/demand_forecast/exog.py` now holds shared Salesforce/pipeline exogenous prep helpers.
+- `run_forecasts.py` and `run_multi_sku_engine.py` are wired to shared exogenous helpers.
+- `run_forecasts.py` summary loading/merge now also delegates to shared `data_prep` helpers.
+- Parity tests for migrated helpers are in `tests/test_data_prep_parity.py`.
+- Additional parity tests:
+  - `tests/test_metrics_parity.py`
+  - `tests/test_exog_parity.py`
+  - `tests/test_multi_exog_wiring.py`
+  - `tests/test_forecasts_data_prep_wiring.py`
+- Migration checklist lives in `docs/migration_backlog.md`.
+
+## Runtime Artifacts (Phase 3)
+
+Core forecasting scripts now separate runtime artifacts from source code paths:
+- Per-run artifacts are written to `outputs/<timestamp>_<script>/`.
+- Canonical handoff files for downstream steps are published to `data/processed/`.
+- Inputs are resolved from `data/processed`, `data/interim`, `data/raw`, then repo root (fallback for compatibility).
+- SQL-side scripts now follow the same pattern for run artifacts and canonical processed outputs where applicable.
+
+## Config System (Phase 4)
+
+Active scripts now load typed, layered config from `src/demand_forecast/config.py`:
+- Base defaults: `config/base.yaml`
+- Environment overlay: `config/<env>.yaml` (default `dev`, configurable via `DEMAND_FORECAST_ENV`)
+- Environment variable overrides (`DEMAND_FORECAST_SQL_*`, `DEMAND_FORECAST_DATA_*`)
+- Local SQL override: `.local/sql_connection.json` (server/database/driver)
 
 ## Repository contents
-- `run_order_selector.py` - grid-searches SARIMA/SARIMAX orders per (Product, Division) with rolling-origin CV and a holdout block; writes `order_search_summary.xlsx`.
-- `run_multi_sku_engine.py` - uses the chosen orders to compare baseline SARIMA/ETS vs. SARIMAX, plus SBA and optional ML/Prophet challengers; writes `multi_sku_engine.xlsx`.
-- `run_forecasts.py` - builds forecast variants per SKU, then keeps only the recommended model and the blended softmax forecast; writes `stats_model_forecasts_YYYY-Mon.xlsx`.
-- `generate_forecast_variants.py` - small utility showing how to assemble forecast variants for a given SKU (used as a reference/helper).
-- `compare_model_selection.py` - optional report comparing legacy vs. current selection logic (bias override impacts).
-- `.gitignore` - excludes data files (`*.xlsx`, `*.csv`) and Python build artifacts.
+- Forecast implementations: `scripts/forecast/run_order_selector.py`, `scripts/forecast/run_multi_sku_engine.py`, `scripts/forecast/run_forecasts.py`.
+- SQL implementations: `scripts/sql/*.py`.
+- Wrapper scripts: `scripts/run_order_selector.py`, `scripts/run_multi_sku_engine.py`, `scripts/run_forecasts.py`, and SQL utility wrappers.
+- SQL/database docs and setup: `db_architecture/`.
+- Runtime outputs and helper automation: `outputs/` and `data/processed/`.
+- Historical research and prior experiments: `Archive/` and `*Archive*` folders.
+- Canonical runtime artifacts are stored under `data/processed/` (not repo root).
 
 ## Expected inputs (not committed)
-Place these Excel files in the project root before running:
+Place source inputs in `data/raw/` before running:
 - `all_products_actuals_and_bookings.xlsx` - historical monthly actuals and exogenous signals per Product/Division.
+Generated handoff files are published to `data/processed/`:
 - `order_search_summary.xlsx` - produced by `run_order_selector.py`.
 - `multi_sku_engine.xlsx` - produced by `run_multi_sku_engine.py`.
+- `product_catalog_master.xlsx` and `sf_product_reference_key.csv` are also expected in `data/raw/`.
+- `sarima_order_overrides.xlsx` is expected in `data/raw/` when manual order overrides are used.
 If you are sourcing from the raw Essbase exports, generate the combined actuals/bookings file with:
 ```bash
-python build_actuals_bookings_from_raw.py
+python scripts/build_actuals_bookings_from_raw.py
 ```
-Additional Salesforce inputs (stored in `salesforce_data/`):
-- `Salesforce Pipeline Monthly Summary.xlsx` - monthly Salesforce summary metrics by `group_key` and `BU` (now the source for SARIMAX regressors and pipeline ML features).
-- `Merged Salesforce Pipeline *.xlsx` - historical pipeline snapshots used by the pipeline GB model.
+Additional Salesforce inputs:
+- `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx` - monthly Salesforce summary metrics by `group_key` and `BU` (source for SARIMAX regressors and pipeline ML features).
+- `data/raw/salesforce/Merged Salesforce Pipeline *.xlsx` - historical pipeline snapshots used by the pipeline GB model.
 
 Minimum required columns in `all_products_actuals_and_bookings.xlsx`:
 - `Product` - SKU or product identifier.
@@ -48,25 +101,164 @@ pip install -r requirements.txt
 ## Typical workflow
 1) Search SARIMA/SARIMAX orders per SKU:
 ```bash
-python run_order_selector.py
+python scripts/run_order_selector.py
 ```
-   - Reads `all_products_actuals_and_bookings.xlsx`
+   - Default `--data-source auto`: tries SQL first, falls back to Excel if SQL payload is incomplete/unavailable.
+   - Uses SQL tables when available:
+     - `dbo.fact_actuals_monthly`
+     - `dbo.fact_salesforce_monthly_summary_raw`
+   - Excel fallback reads `all_products_actuals_and_bookings.xlsx`
    - Outputs `order_search_summary.xlsx`
 
 2) Evaluate regressors and pick a model per SKU:
 ```bash
-python run_multi_sku_engine.py
+python scripts/run_multi_sku_engine.py
 ```
-   - Reads `all_products_actuals_and_bookings.xlsx` and `order_search_summary.xlsx`
+   - Default `--data-source auto`: tries SQL first, falls back to Excel.
+   - Uses SQL tables when available:
+     - `dbo.fact_actuals_monthly`
+     - `dbo.fact_salesforce_monthly_summary_raw`
+     - `dbo.fact_order_search_summary` (for selected `run_id`)
+   - Excel fallback reads `all_products_actuals_and_bookings.xlsx` and `order_search_summary.xlsx`
    - Outputs `multi_sku_engine.xlsx`
-   - Optional: add `--compare-model-selection` to generate old vs. new selection comparison CSVs in `data_storage/model_selection_eval/`
+   - Optional: add `--compare-model-selection` to generate old vs. new selection comparison CSVs in `outputs/model_selection_eval/`
 
 3) Generate forecasts:
 ```bash
-python run_forecasts.py
+python scripts/run_forecasts.py
 ```
-   - Reads `all_products_actuals_and_bookings.xlsx`, `order_search_summary.xlsx`, and `multi_sku_engine.xlsx`
+   - Default `--data-source auto`: tries SQL first, falls back to Excel.
+   - Uses SQL tables when available:
+     - `dbo.fact_actuals_monthly`
+     - `dbo.fact_salesforce_monthly_summary_raw`
+     - `dbo.fact_order_search_summary` (for selected `run_id`)
+     - `dbo.fact_model_summary`
+     - `dbo.fact_recommended_model_summary`
+     - `dbo.fact_holdout_forecast_actuals`
+   - Excel fallback reads `all_products_actuals_and_bookings.xlsx`, `order_search_summary.xlsx`, and `multi_sku_engine.xlsx`
    - Outputs `stats_model_forecasts_YYYY-Mon.xlsx`
+
+Data source options for all forecast-stage scripts:
+- `--data-source auto` (default): SQL-first with Excel fallback.
+- `--data-source sql`: SQL only (fails fast if SQL payload is missing).
+- `--data-source excel`: Excel only.
+
+When SQL has multiple `run_id` values, pin the run explicitly:
+```bash
+python scripts/run_multi_sku_engine.py --data-source sql --model-run-id "<RUN_ID>"
+python scripts/run_forecasts.py --data-source sql --model-run-id "<RUN_ID>"
+```
+
+Detailed execution + validation runbook:
+- `docs/sql_first_runbook.md`
+
+## Baseline freeze (Phase 1 for SQL migration)
+Before swapping any script inputs to SQL, freeze the current Excel-based run state so comparisons are reproducible.
+
+Create a baseline manifest:
+```bash
+python scripts/freeze_baseline_run.py --label "baseline_excel_before_sql"
+```
+
+Optional strict mode (fails if optional files are missing):
+```bash
+python scripts/freeze_baseline_run.py --label "baseline_excel_before_sql" --strict
+```
+
+Recommended when you want to block capture until the full-product engine rerun is done:
+```bash
+python scripts/freeze_baseline_run.py --label "baseline_excel_before_sql" --min-order-rows 250 --min-recommended-rows 250
+```
+
+Output:
+- `data/processed/baseline_run_manifest.json`
+
+The manifest captures:
+- Hashes, sizes, and timestamps for required inputs and available outputs.
+- Salesforce pipeline file list used by the run.
+- Row-count profiles for captured Excel/CSV files.
+- Basic run metadata (actuals month range, stats run_id coverage).
+
+## Order-selector parity test (Excel vs SQL on SKU subset)
+Use this while migrating to SQL to verify that a subset produces equivalent input data and order-selection outcomes.
+
+Example:
+```bash
+python scripts/order_selector_parity_test.py --server "YOUR_SQL_SERVER" --sku-pairs "224:D100,842:D200"
+```
+
+To avoid passing server/database each run, create a local git-ignored file:
+- `.local/sql_connection.json`
+
+Example contents:
+```json
+{
+  "server": "(localdb)\\MSSQLLocalDB",
+  "database": "Forecast_Database",
+  "driver": "ODBC Driver 17 for SQL Server"
+}
+```
+
+Or sample the first N pairs from `order_search_summary.xlsx`:
+```bash
+python scripts/order_selector_parity_test.py --server "YOUR_SQL_SERVER" --sample-from-order-summary 5
+```
+
+Outputs are written under:
+- `outputs/parity_tests/<timestamp>/`
+
+Artifacts:
+- `input_compare_summary.json`
+- `input_mismatches.csv`
+- `order_selector_excel_subset.xlsx`
+- `order_selector_sql_subset.xlsx`
+- `order_selector_result_compare.csv`
+
+## Actuals-only SQL refresh
+If `all_products_actuals_and_bookings.xlsx` is updated and you want only actuals refreshed in SQL:
+
+```bash
+python scripts/load_actuals_only_to_sql.py --replace
+```
+
+This updates only:
+- `dbo.fact_actuals_monthly`
+
+## Multi-SKU-only SQL refresh
+If `multi_sku_engine.xlsx` is updated and you want to refresh only multi-sku result tables:
+
+```bash
+python scripts/load_multi_sku_only_to_sql.py
+```
+
+This updates only the target `run_id` rows in:
+- `dbo.fact_model_summary`
+- `dbo.fact_recommended_model_summary`
+- `dbo.fact_model_rankings`
+- `dbo.fact_holdout_forecast_actuals`
+- `dbo.fact_holdout_forecast_actuals_detail`
+- `dbo.fact_skipped_products_raw`
+
+## Order-summary-only SQL refresh
+If `order_search_summary.xlsx` is updated and you want to refresh only order selections for a specific run:
+
+```bash
+python scripts/load_order_summary_only_to_sql.py --run-id "<RUN_ID>"
+```
+
+This updates only:
+- `dbo.fact_order_search_summary`
+
+## Forecast-stage input parity test
+Validate `run_forecasts` stage inputs (actuals/regressors, orders, model choices, holdout scoreboard)
+between Excel and SQL for a SKU subset:
+
+```bash
+python scripts/run_forecasts_input_parity_test.py --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"
+```
+
+Outputs are written to:
+- `data/processed/parity_tests/<timestamp>_run_forecasts_inputs/`
 
 ## Model logic and assumptions (new analyst guide)
 
@@ -77,7 +269,7 @@ This section explains how each script makes decisions, along with thresholds, as
 - Month fields are coerced to datetime and treated as month-start dates.
 - Pre-launch zeros in `Actuals` are treated as missing: for each Product/Division, any zero before the first positive actual is replaced with NaN. A revised file `all_products_actuals_and_bookings_revised.xlsx` is written by the engine/forecast scripts.
 - If a series has no positive actuals, all actuals are set to NaN and the SKU is effectively skipped downstream.
-- SARIMAX regressors are sourced from `salesforce_data/Salesforce Pipeline Monthly Summary.xlsx` (by `group_key`, `BU`, and Month) instead of the actuals file.
+- SARIMAX regressors are sourced from `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx` (by `group_key`, `BU`, and Month) instead of the actuals file.
 
 ### 1) SARIMA/SARIMAX order search (`run_order_selector.py`)
 Purpose: choose a stable (p,d,q)(P,D,Q,s) order per SKU using SARIMAX with optional exogenous regressors.
@@ -240,7 +432,9 @@ Outputs:
 - `multi_sku_engine.xlsx` contains the chosen model, baseline metrics, improvement %, and selected regressor name/lag.
 - `Model_Rankings` sheet includes all candidates and whether each passed the accuracy and ROCV gates.
 - `recommended_model_summary` sheet includes the recommended model, reason, and threshold fields used by the new selection logic.
-- If `--compare-model-selection` is used, CSVs are written to `data_storage/model_selection_eval/`:
+- `Holdout_Forecast_Actuals` is the monthly canonical scoreboard (1 row per Product/BU/Model/Month).
+- `Holdout_Forecast_Actuals_Detail` preserves detailed holdout rows (including pipeline ML snapshot-level rows when available).
+- If `--compare-model-selection` is used, CSVs are written to `outputs/model_selection_eval/`:
   - `model_selection_comparison_summary.csv`
   - `model_selection_flips_bias_best.csv`
   - `model_selection_flips_mae_worst.csv`
@@ -314,7 +508,13 @@ Edit these at the top of each script to change behavior:
 - Exogenous candidates include lagged Salesforce signals (`New_Opportunities`, `Open_Opportunities`, `Bookings`, `Median_Months_Since_Last_Activity`, `Open_Not_Modified_90_Days`, `Pct_Open_Not_Modified_90_Days`, `Early_to_Late_Ratio`); lag logic is explicitly defined in each script.
 - Rolling-origin CV and holdout windows are configured at the top of the scripts; adjust there for different horizons or minimum history.
 - Data files are ignored by Git; share them separately if collaborators need to reproduce runs.
- - Model-selection unit tests are in `tests/test_model_selection.py` and can be run with:
+ - Phase 1 scaffold tests can be run with:
 ```bash
-python -m unittest tests/test_model_selection.py
+python -m unittest discover -s tests -p "test_*.py"
 ```
+
+## CI Gate
+
+GitHub Actions CI is defined in `.github/workflows/ci.yml` and enforces:
+- `ruff check .`
+- `python -m unittest discover -s tests -p "test_*.py"` (includes parity tests)

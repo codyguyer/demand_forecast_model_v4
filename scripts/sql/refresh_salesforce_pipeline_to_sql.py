@@ -1,0 +1,377 @@
+import argparse
+import json
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import pandas as pd
+from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.runtime_paths import resolve_input_file
+
+BASE = Path(__file__).resolve().parents[2]
+SQL_DEFAULTS = load_sql_defaults()
+DEFAULT_PIPELINE_ROOT = BASE / "data" / "raw" / "salesforce"
+DEFAULT_LEGACY_PIPELINE_ROOT = BASE / "salesforce_data"
+DEFAULT_MERGE_SCRIPT = DEFAULT_LEGACY_PIPELINE_ROOT / "Salesforce Archive" / "merge_pipeline.py"
+DEFAULT_SUMMARY_SCRIPT = DEFAULT_LEGACY_PIPELINE_ROOT / "Salesforce Archive" / "build_pipeline_report.py"
+DEFAULT_SUMMARY_FILE = BASE / "data" / "interim" / "salesforce" / "Salesforce Pipeline Monthly Summary.xlsx"
+DEFAULT_REFERENCE_FILE = BASE / "data" / "raw" / "sf_product_reference_key.csv"
+DEFAULT_MERGED_GLOB = "Merged Salesforce Pipeline *.xlsx"
+
+
+def s(v):
+    if pd.isna(v):
+        return None
+    t = str(v).strip()
+    return t or None
+
+
+def d(v, month=False):
+    x = pd.to_datetime(v, errors="coerce")
+    if pd.isna(x):
+        return None
+    if month:
+        x = x.to_period("M").to_timestamp()
+    return x.date()
+
+
+def connect(server, database, driver):
+    import pyodbc
+
+    c = (
+        f"Driver={{{driver}}};"
+        f"Server={server};"
+        f"Database={database};"
+        "Trusted_Connection=yes;TrustServerCertificate=yes;"
+    )
+    return pyodbc.connect(c, autocommit=False)
+
+
+def many(cur, sql, rows):
+    if not rows:
+        return
+    cur.fast_executemany = True
+    cur.executemany(sql, rows)
+
+
+def table_exists(cur, table_name):
+    cur.execute(
+        """
+        SELECT 1
+        FROM sys.tables t
+        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
+        WHERE s.name = 'dbo' AND t.name = ?
+        """,
+        table_name,
+    )
+    return cur.fetchone() is not None
+
+
+def assert_required_tables(cur):
+    required = [
+        "etl_load_audit",
+        "fact_salesforce_monthly_summary_raw",
+        "fact_salesforce_pipeline_snapshot_raw",
+        "fact_sf_product_reference_raw",
+    ]
+    missing = [t for t in required if not table_exists(cur, t)]
+    if missing:
+        raise RuntimeError(
+            "Missing required SQL objects. Re-run db_architecture/sql_server_setup.sql.\n"
+            + "\n".join(f"- dbo.{x}" for x in missing)
+        )
+
+
+def replace_raw(cur, table, source_file, rows, sql):
+    cur.execute(f"DELETE FROM dbo.{table} WHERE source_file=?", source_file)
+    many(cur, sql, rows)
+
+
+def discover_bu_inputs(root: Path):
+    patterns = {
+        "Dental": "*Dental Pipeline.xlsx",
+        "Medical": "*Medical Pipeline.xlsx",
+        "Vet": "*Pipeline.xlsx",
+    }
+    files = []
+    for bu, pattern in patterns.items():
+        folder = root / bu
+        if not folder.exists():
+            continue
+        for fp in sorted(folder.glob(pattern)):
+            if fp.is_file():
+                files.append((bu, fp))
+    return files
+
+
+def run_script(script_path: Path, args):
+    cmd = [sys.executable, str(script_path), *args]
+    subprocess.run(cmd, check=True)
+
+
+def load_salesforce_rows(summary_file: Path, merged_files, reference_file: Path):
+    summary_df = pd.read_excel(summary_file, sheet_name=0)
+    ref_df = pd.read_csv(reference_file)
+
+    pipeline_by_file = {}
+    for fp in merged_files:
+        pipeline_by_file[fp] = pd.read_excel(fp, sheet_name=0)
+
+    return summary_df, pipeline_by_file, ref_df
+
+
+def build_monthly_rows(summary_df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
+    rows = []
+    for ix, r in summary_df.iterrows():
+        payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
+        rows.append(
+            (
+                source_file,
+                int(ix) + 2,
+                d(r.get("Month"), month=True),
+                s(r.get("group_key")),
+                s(r.get("BU")),
+                json.dumps(payload, default=str),
+                str(batch_id),
+            )
+        )
+    return rows
+
+
+def build_pipeline_rows(df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
+    rows = []
+    for ix, r in df.iterrows():
+        payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
+        rows.append(
+            (
+                source_file,
+                int(ix) + 2,
+                d(r.get("Month"), month=True),
+                s(r.get("Product Code")),
+                s(r.get("Business Unit")),
+                json.dumps(payload, default=str),
+                str(batch_id),
+            )
+        )
+    return rows
+
+
+def build_reference_rows(ref_df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
+    rows = []
+    for ix, r in ref_df.iterrows():
+        rows.append(
+            (
+                source_file,
+                int(ix) + 2,
+                s(r.get("business_unit_code")),
+                s(r.get("salesforce_product_name")),
+                s(r.get("group_key")),
+                s(r.get("Units")),
+                str(batch_id),
+            )
+        )
+    return rows
+
+
+def parse_args():
+    ap = argparse.ArgumentParser(
+        description="Refresh Salesforce BU pipeline files, rebuild merged summaries, and load Salesforce raw tables to SQL Server."
+    )
+    ap.add_argument("--server", default=SQL_DEFAULTS.server)
+    ap.add_argument("--database", default=SQL_DEFAULTS.database)
+    ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
+    ap.add_argument("--pipeline-root", default=str(DEFAULT_PIPELINE_ROOT))
+    ap.add_argument("--merge-script", default=str(DEFAULT_MERGE_SCRIPT))
+    ap.add_argument("--summary-script", default=str(DEFAULT_SUMMARY_SCRIPT))
+    ap.add_argument("--summary-file", default=str(DEFAULT_SUMMARY_FILE))
+    ap.add_argument("--reference-file", default=str(DEFAULT_REFERENCE_FILE))
+    ap.add_argument("--skip-merge", action="store_true")
+    ap.add_argument("--skip-summary", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    return ap.parse_args()
+
+
+def main():
+    args = parse_args()
+    pipeline_root = Path(args.pipeline_root).resolve()
+    if not pipeline_root.exists() and DEFAULT_LEGACY_PIPELINE_ROOT.exists():
+        pipeline_root = DEFAULT_LEGACY_PIPELINE_ROOT
+    merge_script = Path(args.merge_script).resolve()
+    summary_script = Path(args.summary_script).resolve()
+    summary_file = Path(args.summary_file).resolve()
+    summary_file.parent.mkdir(parents=True, exist_ok=True)
+    reference_file_arg = Path(args.reference_file)
+    if reference_file_arg.is_absolute():
+        reference_file = reference_file_arg.resolve()
+    else:
+        candidate = (BASE / reference_file_arg).resolve()
+        if candidate.exists():
+            reference_file = candidate
+        else:
+            reference_file = resolve_input_file(reference_file_arg.name)
+
+    if not pipeline_root.exists():
+        raise FileNotFoundError(f"Pipeline root folder not found: {pipeline_root}")
+    if not reference_file.exists():
+        raise FileNotFoundError(f"Reference file not found: {reference_file}")
+
+    bu_inputs = discover_bu_inputs(pipeline_root)
+    merged_files_before = sorted(pipeline_root.glob(DEFAULT_MERGED_GLOB))
+
+    merged_performed = False
+    if not args.skip_merge:
+        if bu_inputs:
+            if not merge_script.exists():
+                raise FileNotFoundError(f"Merge script not found: {merge_script}")
+            run_script(merge_script, ["--root", str(pipeline_root), "--output-dir", str(pipeline_root)])
+            merged_performed = True
+        elif not merged_files_before:
+            raise RuntimeError(
+                "No BU input files found under Dental/Medical/Vet and no pre-existing merged pipeline files found."
+            )
+
+    if not args.skip_summary:
+        if not summary_script.exists():
+            raise FileNotFoundError(f"Summary script not found: {summary_script}")
+        run_script(
+            summary_script,
+            [
+                "--root",
+                str(pipeline_root),
+                "--output",
+                str(summary_file),
+                "--reference",
+                str(reference_file),
+            ],
+        )
+
+    merged_files = sorted(pipeline_root.glob(DEFAULT_MERGED_GLOB))
+    if not merged_files:
+        raise RuntimeError(f"No merged pipeline files found at {pipeline_root} matching '{DEFAULT_MERGED_GLOB}'.")
+    if not summary_file.exists():
+        raise FileNotFoundError(f"Monthly summary file not found: {summary_file}")
+
+    summary_df, pipeline_by_file, ref_df = load_salesforce_rows(summary_file, merged_files, reference_file)
+
+    monthly_rowcount = len(summary_df)
+    pipeline_rowcounts_by_file = {fp.name: len(df) for fp, df in pipeline_by_file.items()}
+    pipeline_rowcount_total = sum(pipeline_rowcounts_by_file.values())
+    reference_rowcount = len(ref_df)
+
+    resolved = {
+        "pipeline_root": str(pipeline_root),
+        "summary_file": str(summary_file),
+        "reference_file": str(reference_file),
+        "merged_files": [fp.name for fp in merged_files],
+        "merged_from_bu_inputs": merged_performed,
+        "bu_inputs_found": [str(fp) for _, fp in bu_inputs],
+        "rowcounts": {
+            "monthly_summary": monthly_rowcount,
+            "pipeline_total": pipeline_rowcount_total,
+            "pipeline_by_file": pipeline_rowcounts_by_file,
+            "sf_reference": reference_rowcount,
+        },
+    }
+
+    if args.dry_run:
+        print("Dry run succeeded.\n" + json.dumps(resolved, indent=2))
+        return
+
+    if not args.server:
+        raise ValueError("--server is required for non-dry run")
+
+    batch_id = uuid.uuid4()
+    conn = connect(args.server, args.database, args.driver)
+    try:
+        cur = conn.cursor()
+        assert_required_tables(cur)
+
+        manifest_payload = dict(resolved)
+        manifest_payload["load_scope"] = "salesforce_pipeline_only"
+
+        cur.execute(
+            "INSERT INTO dbo.etl_load_audit (load_batch_id,load_status,initiated_by,source_manifest,notes) VALUES (?,'RUNNING',SUSER_SNAME(),?,?)",
+            str(batch_id),
+            json.dumps(manifest_payload),
+            "salesforce_pipeline_only",
+        )
+
+        monthly_rows = build_monthly_rows(summary_df, summary_file.name, batch_id)
+        replace_raw(
+            cur,
+            "fact_salesforce_monthly_summary_raw",
+            summary_file.name,
+            build_monthly_rows(summary_df, summary_file.name, batch_id),
+            "INSERT INTO dbo.fact_salesforce_monthly_summary_raw (source_file,source_row_number,month_value,group_key,bu_code,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?)",
+        )
+
+        pipeline_total = 0
+        for fp, df in pipeline_by_file.items():
+            pipeline_rows = build_pipeline_rows(df, fp.name, batch_id)
+            replace_raw(
+                cur,
+                "fact_salesforce_pipeline_snapshot_raw",
+                fp.name,
+                pipeline_rows,
+                "INSERT INTO dbo.fact_salesforce_pipeline_snapshot_raw (source_file,source_row_number,month_value,product_code,business_unit,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?)",
+            )
+            pipeline_total += len(pipeline_rows)
+
+        reference_rows = build_reference_rows(ref_df, reference_file.name, batch_id)
+        replace_raw(
+            cur,
+            "fact_sf_product_reference_raw",
+            reference_file.name,
+            reference_rows,
+            "INSERT INTO dbo.fact_sf_product_reference_raw (source_file,source_row_number,business_unit_code,salesforce_product_name,group_key,units,load_batch_id) VALUES (?,?,?,?,?,?,?)",
+        )
+
+        result = {
+            "load_scope": "salesforce_pipeline_only",
+            "monthly_summary_rows": monthly_rowcount,
+            "pipeline_rows": pipeline_total,
+            "reference_rows": len(reference_rows),
+            "merged_files": [fp.name for fp in merged_files],
+        }
+
+        cur.execute(
+            "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS',source_manifest=? WHERE load_batch_id=?",
+            json.dumps({**manifest_payload, "result": result}),
+            str(batch_id),
+        )
+        conn.commit()
+    except Exception as ex:
+        conn.rollback()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='FAILED',error_message=? WHERE load_batch_id=?",
+                str(ex),
+                str(batch_id),
+            )
+            conn.commit()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+    print(
+        json.dumps(
+            {
+                "load_batch_id": str(batch_id),
+                "load_scope": "salesforce_pipeline_only",
+                "rowcounts": {
+                    "monthly_summary": monthly_rowcount,
+                    "pipeline_total": pipeline_total,
+                    "sf_reference": len(reference_rows),
+                },
+            },
+            indent=2,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

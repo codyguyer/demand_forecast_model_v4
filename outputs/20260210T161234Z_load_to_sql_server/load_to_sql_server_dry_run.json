@@ -1,0 +1,24 @@
+{
+  "manifest": "C:\\Users\\cguyer\\OneDrive - Midmark Corporation\\Documents\\Sales Ops\\Demand Planning Projects\\Python Modeling\\demand_forecast_prototype_v4\\db_architecture\\source_manifest.json",
+  "run_id": "20260209T150704342214Z",
+  "run_label": "2026-Feb",
+  "source_files": {
+    "compiled": "compiled_stats_model_forecasts_2026-Feb.xlsx",
+    "stats": "stats_model_forecasts_2026-Feb.xlsx",
+    "order": "order_search_summary.xlsx",
+    "multi": "multi_sku_engine.xlsx",
+    "notes": "sarima_order_overrides.xlsx",
+    "actuals": "all_products_actuals_and_bookings_revised.xlsx",
+    "sf_monthly": "Salesforce Pipeline Monthly Summary.xlsx",
+    "sf_ref": "sf_product_reference_key.csv",
+    "skipped": "skipped_products.csv",
+    "run_label": "2026-Feb"
+  },
+  "salesforce_pipeline_files": [
+    "Merged Salesforce Pipeline 2022.xlsx",
+    "Merged Salesforce Pipeline 2023.xlsx",
+    "Merged Salesforce Pipeline 2024.xlsx",
+    "Merged Salesforce Pipeline 2025.xlsx",
+    "Merged Salesforce Pipeline 2026.xlsx"
+  ]
+}

@@ -1,0 +1,204 @@
+{
+  "manifest_version": 1,
+  "created_utc": "2026-02-10T16:12:55.364913+00:00",
+  "label": "phase5_subset_pipeline_check",
+  "notes": "",
+  "environment": {
+    "python_version": "3.9.8 (tags/v3.9.8:bb3fdcf, Nov  5 2021, 20:48:33) [MSC v.1929 64 bit (AMD64)]",
+    "platform": "Windows-10-10.0.22631",
+    "cwd": "C:\\Users\\cguyer\\OneDrive - Midmark Corporation\\Documents\\Sales Ops\\Demand Planning Projects\\Python Modeling\\demand_forecast_prototype_v4",
+    "git_commit": "12fd0f144237c392d84ce51e07376bb503def910"
+  },
+  "required_inputs": [
+    {
+      "path": "all_products_actuals_and_bookings.xlsx",
+      "size_bytes": 402042,
+      "modified_utc": "2026-02-09T20:10:09.422012+00:00",
+      "sha256": "936228701c98d9e46223b7f657dcb7e3c5a51cd1d7013a509656668865f7daee"
+    },
+    {
+      "path": "product_catalog_master.xlsx",
+      "size_bytes": 23504,
+      "modified_utc": "2026-02-09T19:27:54+00:00",
+      "sha256": "6f315926310d5433bb2b2a8c8e2bcce78e7fc867cd34aefb4c5e1d30b3c69bc7"
+    },
+    {
+      "path": "order_search_summary.xlsx",
+      "size_bytes": 38486,
+      "modified_utc": "2026-02-09T14:43:38.359346+00:00",
+      "sha256": "fe2c429fc6d22c45552d513ef899ddd92648be14480657f4e15b18bb5ff4c104"
+    },
+    {
+      "path": "multi_sku_engine.xlsx",
+      "size_bytes": 2959065,
+      "modified_utc": "2026-02-10T15:47:16.487811+00:00",
+      "sha256": "5ca36c2f0ea62cbe80f4439d62b888cecd30d2fc947c54b1a3dc8afad0d4ba8a"
+    }
+  ],
+  "optional_inputs_present": [
+    {
+      "path": "sarima_order_overrides.xlsx",
+      "size_bytes": 16263,
+      "modified_utc": "2026-02-09T15:02:51+00:00",
+      "sha256": "96c307419dcd5cf7759a8efcca3a8bc2248dc1bc50471d7d0c06fe1ac35b5a55"
+    },
+    {
+      "path": "sf_product_reference_key.csv",
+      "size_bytes": 18342,
+      "modified_utc": "2026-02-09T13:28:40.198073+00:00",
+      "sha256": "671ca58d02518a414ac0e94eca143c2c1beeef9d923013535bf7d70af29041b7"
+    },
+    {
+      "path": "salesforce_data\\Salesforce Pipeline Monthly Summary.xlsx",
+      "size_bytes": 900337,
+      "modified_utc": "2026-02-10T14:28:31.236315+00:00",
+      "sha256": "2c65c613b342be2fb9bf794a5b915036dce38d7c89aab7bb7815cf25d7bc2722"
+    }
+  ],
+  "salesforce_pipeline_files": [
+    {
+      "path": "salesforce_data\\Merged Salesforce Pipeline 2022.xlsx",
+      "size_bytes": 11778489,
+      "modified_utc": "2026-02-02T14:56:56.578305+00:00",
+      "sha256": "9153f7e10e133ad27c3e42152f1c0312f5d3c4ef957b3503e23449a90f3cfad0"
+    },
+    {
+      "path": "salesforce_data\\Merged Salesforce Pipeline 2023.xlsx",
+      "size_bytes": 15996511,
+      "modified_utc": "2026-02-02T14:57:39.852576+00:00",
+      "sha256": "74871217c259a5b174245b6fa12a4d49aa1802fa9506d57f6b153161a2d0aace"
+    },
+    {
+      "path": "salesforce_data\\Merged Salesforce Pipeline 2024.xlsx",
+      "size_bytes": 18492974,
+      "modified_utc": "2026-02-02T14:58:26.358102+00:00",
+      "sha256": "087e4ece3ee7388d5284768a946caa3349e6f23393b9e8c38f7c46a534307325"
+    },
+    {
+      "path": "salesforce_data\\Merged Salesforce Pipeline 2025.xlsx",
+      "size_bytes": 16170710,
+      "modified_utc": "2026-02-02T14:59:07.174453+00:00",
+      "sha256": "56870f7b7060999f45a79e05442c80e3bc7af1c735c3722e889febed19889aaa"
+    },
+    {
+      "path": "salesforce_data\\Merged Salesforce Pipeline 2026.xlsx",
+      "size_bytes": 2111653,
+      "modified_utc": "2026-02-03T13:20:41.196589+00:00",
+      "sha256": "d16084f0d9c124f8a06a7b6ceeb2c2e595b83d8d7f22d8e68289a3a586db8d4b"
+    }
+  ],
+  "output_files_present": [
+    {
+      "path": "all_products_actuals_and_bookings_revised.xlsx",
+      "size_bytes": 6260,
+      "modified_utc": "2026-02-09T15:05:24.469118+00:00",
+      "sha256": "1faadab0f8e29569bf823730fd36a43df590d26ae380dedaf44dfbad44d9b763"
+    },
+    {
+      "path": "compiled_stats_model_forecasts_2026-Feb.xlsx",
+      "size_bytes": 264152,
+      "modified_utc": "2026-02-09T15:08:37.160384+00:00",
+      "sha256": "b145bbb4dc6673968fa0751f83616908ec0253a4418d0550f67371826153eae5"
+    },
+    {
+      "path": "skipped_products.csv",
+      "size_bytes": 86,
+      "modified_utc": "2026-02-09T14:39:13.051363+00:00",
+      "sha256": "fbbe58dd50d19fa52d238f3a33b161043db0586ce987d6414cebb5fd1cf9ec34"
+    },
+    {
+      "path": "stats_model_forecasts_2026-Feb.xlsx",
+      "size_bytes": 10434,
+      "modified_utc": "2026-02-09T15:07:34+00:00",
+      "sha256": "a582582be38d6a9ed0aab63ed8948a54d671668bb4350d6ea08fe870e5016d2d"
+    }
+  ],
+  "profiles": {
+    "all_products_actuals_and_bookings.xlsx": {
+      "sheet_row_counts": {
+        "Sheet1": 16140
+      }
+    },
+    "product_catalog_master.xlsx": {
+      "sheet_row_counts": {
+        "product_catalog_master": 269
+      }
+    },
+    "order_search_summary.xlsx": {
+      "sheet_row_counts": {
+        "Sheet1": 284
+      }
+    },
+    "multi_sku_engine.xlsx": {
+      "sheet_row_counts": {
+        "Model_Summary": 269,
+        "recommended_model_summary": 269,
+        "Model_Rankings": 3932,
+        "Holdout_Forecast_Actuals": 62471,
+        "Skipped_No_Order": 1
+      }
+    },
+    "sarima_order_overrides.xlsx": {
+      "sheet_row_counts": {
+        "Sheet1": 26,
+        "Archive": 3
+      }
+    },
+    "sf_product_reference_key.csv": {
+      "row_count": 448
+    },
+    "salesforce_data\\Salesforce Pipeline Monthly Summary.xlsx": {
+      "sheet_row_counts": {
+        "Sheet1": 8146
+      }
+    },
+    "all_products_actuals_and_bookings_revised.xlsx": {
+      "sheet_row_counts": {
+        "Revised Actuals": 49
+      }
+    },
+    "compiled_stats_model_forecasts_2026-Feb.xlsx": {
+      "sheet_row_counts": {
+        "Forecast_Library": 3514
+      }
+    },
+    "skipped_products.csv": {
+      "row_count": 1
+    },
+    "stats_model_forecasts_2026-Feb.xlsx": {
+      "sheet_row_counts": {
+        "Forecast_Library": 12
+      }
+    }
+  },
+  "summary": {
+    "required_input_count": 4,
+    "optional_input_present_count": 3,
+    "pipeline_file_count": 5,
+    "output_file_count": 4,
+    "missing_optional_files": [],
+    "actuals_metadata": {
+      "rows": 16140,
+      "unique_product_division_month_keys": 16140,
+      "month_min": "2022-01-01",
+      "month_max": "2026-12-01"
+    },
+    "stats_metadata": {
+      "rows_forecast_library": 12,
+      "unique_run_ids": [
+        "20260209T150704342214Z"
+      ],
+      "unique_product_bu_pairs": 1,
+      "forecast_month_min": "2026-02-01",
+      "forecast_month_max": "2027-01-01"
+    },
+    "coverage_summary": {
+      "order_search_rows": 284,
+      "multi_model_summary_rows": 269,
+      "multi_recommended_rows": 269,
+      "multi_rankings_rows": 3932,
+      "stats_forecast_library_rows": 12,
+      "compiled_forecast_library_rows": 3514
+    }
+  }
+}

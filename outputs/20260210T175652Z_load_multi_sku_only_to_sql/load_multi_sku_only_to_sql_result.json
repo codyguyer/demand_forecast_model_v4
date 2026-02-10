@@ -1,0 +1,13 @@
+{
+  "load_batch_id": "7be59a02-9e43-4e84-b5f7-3057e3567e48",
+  "run_id": "20260210T161821351717Z",
+  "scope": "multi_sku_only",
+  "source_multi_file": "multi_sku_engine.xlsx",
+  "rowcounts": {
+    "model_summary": 269,
+    "recommended_summary": 269,
+    "model_rankings": 3932,
+    "holdout": 41616,
+    "skipped_products": 1
+  }
+}
