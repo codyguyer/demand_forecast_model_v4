@@ -1,6 +1,7 @@
 import argparse
 import json
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -26,9 +27,29 @@ def parse_args() -> argparse.Namespace:
         help="Optional explicit sheet name. If omitted, tries 'Revised Actuals' then first sheet.",
     )
     ap.add_argument(
+        "--mode",
+        choices=["append_new_completed_months", "upsert_all", "replace_all"],
+        default="append_new_completed_months",
+        help=(
+            "Load behavior: append_new_completed_months (default) only inserts months newer than current max loaded "
+            "completed month; upsert_all refreshes all workbook rows by Product/BU/Month; "
+            "replace_all truncates and reloads entire table."
+        ),
+    )
+    ap.add_argument(
+        "--as-of-date",
+        default=None,
+        help="Optional reference date (YYYY-MM-DD) for completed-month cutoff; defaults to today.",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview row counts/cutoffs without writing to SQL.",
+    )
+    ap.add_argument(
         "--replace",
         action="store_true",
-        help="Replace all rows in dbo.fact_actuals_monthly with the workbook contents.",
+        help="Deprecated alias for --mode replace_all.",
     )
     return ap.parse_args()
 
@@ -112,6 +133,43 @@ def prep_rows(df: pd.DataFrame, source_file: str, load_batch_id: str):
     return grouped, rows
 
 
+def last_completed_month(as_of: Optional[date] = None) -> pd.Timestamp:
+    ref = pd.Timestamp(as_of or pd.Timestamp.today().date()).normalize()
+    first_of_month = ref.replace(day=1)
+    return first_of_month - pd.DateOffset(months=1)
+
+
+def query_max_loaded_month(cur, cutoff_month: pd.Timestamp) -> Optional[pd.Timestamp]:
+    cur.execute(
+        "SELECT MAX(month_start) FROM dbo.fact_actuals_monthly WHERE month_start <= ?",
+        cutoff_month.date(),
+    )
+    row = cur.fetchone()
+    if not row or row[0] is None:
+        return None
+    return pd.Timestamp(row[0]).to_period("M").to_timestamp()
+
+
+def rows_from_grouped(grouped: pd.DataFrame, source_file: str, load_batch_id: str):
+    rows = []
+    for _, r in grouped.iterrows():
+        month_date = pd.to_datetime(r["Month"]).date()
+        actuals = None if pd.isna(r["Actuals"]) else float(r["Actuals"])
+        bookings = None if pd.isna(r["Bookings"]) else float(r["Bookings"])
+        rows.append(
+            (
+                actuals,
+                bookings,
+                source_file,
+                load_batch_id,
+                r["Product"],
+                r["Division"],
+                month_date,
+            )
+        )
+    return rows
+
+
 def main() -> int:
     args = parse_args()
     if not args.server:
@@ -123,14 +181,37 @@ def main() -> int:
     else:
         actuals_file = resolve_input_file(actuals_file_arg.name)
 
+    mode = args.mode
+    if args.replace:
+        mode = "replace_all"
+
+    as_of_date = None
+    if args.as_of_date:
+        as_of_date = pd.Timestamp(args.as_of_date).date()
+
     df = load_actuals_df(actuals_file, args.sheet_name)
     batch_id = str(uuid.uuid4())
-    grouped, rows = prep_rows(df, actuals_file.name, batch_id)
+    grouped, _ = prep_rows(df, actuals_file.name, batch_id)
 
     conn = connect(args.server, args.database, args.driver)
     try:
         cur = conn.cursor()
-        if args.replace:
+        cutoff_month = None
+        max_loaded_month = None
+        grouped_to_load = grouped
+        if mode == "append_new_completed_months":
+            cutoff_month = last_completed_month(as_of_date)
+            grouped_to_load = grouped_to_load[grouped_to_load["Month"] <= cutoff_month].copy()
+            max_loaded_month = query_max_loaded_month(cur, cutoff_month)
+            if max_loaded_month is not None:
+                grouped_to_load = grouped_to_load[grouped_to_load["Month"] > max_loaded_month].copy()
+
+        rows = rows_from_grouped(grouped_to_load, actuals_file.name, batch_id)
+
+        if args.dry_run:
+            cur.execute("SELECT COUNT(*) FROM dbo.fact_actuals_monthly")
+            post_count = int(cur.fetchone()[0])
+        elif mode == "replace_all":
             cur.execute("DELETE FROM dbo.fact_actuals_monthly")
             insert_sql = """
             INSERT INTO dbo.fact_actuals_monthly
@@ -143,6 +224,9 @@ def main() -> int:
             ]
             cur.fast_executemany = True
             cur.executemany(insert_sql, insert_rows)
+            conn.commit()
+            cur.execute("SELECT COUNT(*) FROM dbo.fact_actuals_monthly")
+            post_count = int(cur.fetchone()[0])
         else:
             upsert_sql = """
             UPDATE dbo.fact_actuals_monthly
@@ -171,9 +255,9 @@ def main() -> int:
                     division,
                     month_date,
                 )
-        conn.commit()
-        cur.execute("SELECT COUNT(*) FROM dbo.fact_actuals_monthly")
-        post_count = int(cur.fetchone()[0])
+            conn.commit()
+            cur.execute("SELECT COUNT(*) FROM dbo.fact_actuals_monthly")
+            post_count = int(cur.fetchone()[0])
     except Exception:
         conn.rollback()
         raise
@@ -186,10 +270,20 @@ def main() -> int:
                 "server": args.server,
                 "database": args.database,
                 "actuals_file": str(actuals_file),
-                "replace_mode": bool(args.replace),
+                "mode": mode,
+                "dry_run": bool(args.dry_run),
+                "completed_month_cutoff": cutoff_month.strftime("%Y-%m-%d") if cutoff_month is not None else None,
+                "max_loaded_completed_month_in_db": (
+                    max_loaded_month.strftime("%Y-%m-%d") if max_loaded_month is not None else None
+                ),
                 "source_rows_raw": int(len(df)),
                 "rows_loaded_after_grouping": int(len(grouped)),
-                "unique_product_bu_pairs": int(grouped[["Product", "Division"]].drop_duplicates().shape[0]),
+                "rows_selected_for_write": int(len(grouped_to_load)),
+                "unique_product_bu_pairs_selected": (
+                    int(grouped_to_load[["Product", "Division"]].drop_duplicates().shape[0])
+                    if not grouped_to_load.empty
+                    else 0
+                ),
                 "fact_actuals_monthly_post_count": post_count,
                 "load_batch_id": batch_id,
             },

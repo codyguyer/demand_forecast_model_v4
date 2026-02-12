@@ -1,0 +1,70 @@
+# Production SOP (DB-First)
+
+## Goal
+Run the 3-stage forecast pipeline in DB-first mode with timestamped run IDs and SQL-backed outputs.
+
+## Default Command
+```bash
+python scripts/run_full_pipeline_sql.py
+```
+
+Behavior:
+- Generates `RUN_YYYYMMDD_HHMMSSZ` if `--run-id` is not provided.
+- Runs:
+  1. `run_order_selector.py`
+  2. `run_multi_sku_engine.py`
+  3. `run_forecasts.py`
+- Loads each stage output to SQL using the same `run_id`.
+- Logs stage status in `dbo.fact_pipeline_stage_run`.
+
+## Subset Validation Command
+```bash
+python scripts/run_full_pipeline_sql.py --run-id "RUN_YYYYMMDD_HHMMSSZ" --sku-pairs "204:D100,224:D100"
+```
+
+## Write Mode
+- Forecast-stage scripts default to `--write-mode db`:
+  - Keep run artifacts in `outputs/`
+  - Do not publish canonical files to `data/processed/`
+- Use `--write-mode excel` or `--write-mode both` only when explicitly needed.
+
+## Required Post-Run Checks
+1. Stage status:
+```sql
+SELECT run_id, stage_name, stage_status, stage_finished_at_utc
+FROM dbo.fact_pipeline_stage_run
+WHERE run_id = '<RUN_ID>'
+ORDER BY stage_name;
+```
+
+2. Loader audit:
+```sql
+SELECT load_batch_id, load_status, load_started_at_utc, load_finished_at_utc
+FROM dbo.etl_load_audit
+WHERE source_manifest LIKE '%<RUN_ID>%'
+ORDER BY load_started_at_utc DESC;
+```
+
+3. Core row counts:
+```sql
+SELECT 'order' AS t, COUNT(*) AS c FROM dbo.fact_order_search_summary WHERE run_id='<RUN_ID>'
+UNION ALL
+SELECT 'model_summary', COUNT(*) FROM dbo.fact_model_summary WHERE run_id='<RUN_ID>'
+UNION ALL
+SELECT 'recommended', COUNT(*) FROM dbo.fact_recommended_model_summary WHERE run_id='<RUN_ID>'
+UNION ALL
+SELECT 'forecast', COUNT(*) FROM dbo.fact_forecast_monthly WHERE run_id='<RUN_ID>';
+```
+
+4. Upload view sanity:
+```sql
+SELECT forecast_version, COUNT(*) AS row_count
+FROM dbo.vw_forecast_upload_monthly
+GROUP BY forecast_version;
+```
+
+## Optional Sign-off Report
+```bash
+python scripts/phase6_signoff_report.py --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"
+```
+

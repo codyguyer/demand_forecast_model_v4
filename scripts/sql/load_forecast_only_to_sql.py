@@ -1,0 +1,236 @@
+import argparse
+import json
+import uuid
+from pathlib import Path
+from typing import Optional
+
+import pandas as pd
+
+from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.runtime_paths import create_run_dir, publish_to_processed, resolve_optional_input_file
+
+
+BASE = Path(__file__).resolve().parents[2]
+SQL_DEFAULTS = load_sql_defaults()
+
+
+def s(v):
+    if pd.isna(v):
+        return None
+    t = str(v).strip()
+    return t or None
+
+
+def f(v):
+    if pd.isna(v):
+        return None
+    try:
+        return float(v)
+    except Exception:
+        return None
+
+
+def i(v):
+    if pd.isna(v):
+        return None
+    try:
+        return int(v)
+    except Exception:
+        return None
+
+
+def b(v):
+    if pd.isna(v):
+        return None
+    if isinstance(v, bool):
+        return 1 if v else 0
+    t = str(v).strip().lower()
+    if t in {"1", "true", "yes", "y", "t"}:
+        return 1
+    if t in {"0", "false", "no", "n", "f"}:
+        return 0
+    return None
+
+
+def d(v, month=False):
+    x = pd.to_datetime(v, errors="coerce")
+    if pd.isna(x):
+        return None
+    if month:
+        x = x.to_period("M").to_timestamp()
+    return x.date()
+
+
+def connect(server, database, driver):
+    import pyodbc
+
+    c = (
+        f"Driver={{{driver}}};"
+        f"Server={server};"
+        f"Database={database};"
+        "Trusted_Connection=yes;TrustServerCertificate=yes;"
+    )
+    return pyodbc.connect(c, autocommit=False)
+
+
+def many(cur, sql, rows):
+    if not rows:
+        return
+    cur.fast_executemany = True
+    cur.executemany(sql, rows)
+
+
+def parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="Load only stats forecast output into dbo.fact_forecast_monthly for a run_id.")
+    ap.add_argument("--server", default=SQL_DEFAULTS.server)
+    ap.add_argument("--database", default=SQL_DEFAULTS.database)
+    ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
+    ap.add_argument("--run-id", required=True, help="Target run_id for inserted forecast rows.")
+    ap.add_argument("--forecast-file", default=None, help="Path to stats_model_forecasts_*.xlsx; defaults to latest.")
+    ap.add_argument("--dry-run", action="store_true")
+    return ap.parse_args()
+
+
+def resolve_forecast_file(path_arg: Optional[str]) -> Path:
+    if path_arg:
+        p = Path(path_arg)
+        return p.resolve() if p.is_absolute() else (BASE / p).resolve()
+    processed = sorted((BASE / "data" / "processed").glob("stats_model_forecasts_*.xlsx"))
+    if processed:
+        return processed[-1].resolve()
+    fallback = resolve_optional_input_file("stats_model_forecasts_*.xlsx")
+    if fallback is not None and fallback.exists():
+        return fallback.resolve()
+    raise FileNotFoundError("No stats_model_forecasts_*.xlsx found in data/processed.")
+
+
+def main() -> int:
+    args = parse_args()
+    if not args.server:
+        raise ValueError("--server is required")
+
+    forecast_file = resolve_forecast_file(args.forecast_file)
+    df = pd.read_excel(forecast_file, sheet_name="Forecast_Library")
+    if df.empty:
+        raise ValueError(f"No rows in Forecast_Library: {forecast_file}")
+
+    rows = []
+    for ix, r in df.iterrows():
+        p = s(r.get("product_id"))
+        u = s(r.get("bu_id"))
+        fm = d(r.get("forecast_month"), month=True)
+        mt = s(r.get("model_type"))
+        if not (p and u and fm and mt):
+            continue
+        rows.append(
+            (
+                p,
+                u,
+                fm,
+                mt,
+                s(r.get("model_label")),
+                s(r.get("model_group")),
+                f(r.get("forecast_value")),
+                f(r.get("lower_ci")),
+                f(r.get("upper_ci")),
+                i(r.get("p")),
+                i(r.get("d")),
+                i(r.get("q")),
+                i(r.get("P")),
+                i(r.get("D")),
+                i(r.get("Q")),
+                s(r.get("regressor_names")),
+                s(r.get("regressor_details")),
+                s(r.get("model_status")),
+                s(r.get("model_status_reason")),
+                args.run_id,
+                d(r.get("training_start")),
+                d(r.get("training_end")),
+                i(r.get("horizon_months_ahead")),
+                b(r.get("recommended_model")),
+                s(r.get("product_bu_forecast_month_model_type")),
+                forecast_file.name,
+                int(ix) + 2,
+            )
+        )
+
+    run_dir = create_run_dir("load_forecast_only_to_sql")
+    preview = {
+        "run_id": args.run_id,
+        "forecast_file": str(forecast_file),
+        "row_count": len(rows),
+    }
+    if args.dry_run:
+        dry = run_dir / "load_forecast_only_to_sql_dry_run.json"
+        dry.write_text(json.dumps(preview, indent=2), encoding="utf-8")
+        publish_to_processed(dry, target_name="load_forecast_only_to_sql_dry_run.json")
+        print("Dry run succeeded.\n" + json.dumps(preview, indent=2))
+        return 0
+
+    batch_id = str(uuid.uuid4())
+    conn = connect(args.server, args.database, args.driver)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO dbo.etl_load_audit (load_batch_id,load_status,initiated_by,source_manifest) VALUES (?,'RUNNING',SUSER_SNAME(),?)",
+            batch_id,
+            json.dumps(preview),
+        )
+        cur.execute(
+            """
+            UPDATE dbo.dim_forecast_run SET source_file=?,run_label=COALESCE(run_label,?) WHERE run_id=?;
+            IF @@ROWCOUNT=0 INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?);
+            """,
+            forecast_file.name,
+            forecast_file.stem.replace("stats_model_forecasts_", ""),
+            args.run_id,
+            args.run_id,
+            forecast_file.name,
+            forecast_file.stem.replace("stats_model_forecasts_", ""),
+        )
+        cur.execute("DELETE FROM dbo.fact_forecast_monthly WHERE run_id = ?", args.run_id)
+        many(
+            cur,
+            """
+            INSERT INTO dbo.fact_forecast_monthly
+            (product_code,bu_code,forecast_month,model_type,model_label,model_group,forecast_value,lower_ci,upper_ci,p_order,d_order,q_order,sp_order,sd_order,sq_order,regressor_names,regressor_details,model_status,model_status_reason,run_id,training_start,training_end,horizon_months_ahead,recommended_model,product_bu_forecast_month_model_type,source_file,source_row_number,load_batch_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            [row + (batch_id,) for row in rows],
+        )
+        cur.execute(
+            "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS' WHERE load_batch_id=?",
+            batch_id,
+        )
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='FAILED',error_message=? WHERE load_batch_id=?",
+                str(exc),
+                batch_id,
+            )
+            conn.commit()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+    result = {
+        "run_id": args.run_id,
+        "row_count": len(rows),
+        "load_batch_id": batch_id,
+        "forecast_file": forecast_file.name,
+    }
+    out = run_dir / "load_forecast_only_to_sql_result.json"
+    out.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    publish_to_processed(out, target_name="load_forecast_only_to_sql_result.json")
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -46,6 +46,8 @@ Acceptance benchmark for first reconciliation:
 - Export + consumption objects:
   - `dbo.vw_compiled_stats_model_forecasts_export`
   - `dbo.usp_export_compiled_stats_model_forecasts`
+  - `dbo.vw_forecast_upload_monthly`
+  - `dbo.usp_export_forecast_upload_monthly`
   - `dbo.vw_latest_recommended_model_summary`
 
 ### Python ETL + validation
@@ -145,6 +147,17 @@ EXEC dbo.usp_export_compiled_stats_model_forecasts
 Notes:
 - This returns the same 15 output columns used by the compiled workbook.
 - Ordering is preserved using captured source row position.
+
+For upload-ready monthly outputs (one row per Product/BU/forecast month with model priority logic), use:
+```sql
+EXEC dbo.usp_export_forecast_upload_monthly
+    @source_file = 'compiled_stats_model_forecasts_2026-Feb.xlsx';
+```
+
+Selection logic in `dbo.vw_forecast_upload_monthly`:
+- If multiple model rows exist in a run for the same Product/BU/month, prefer model type containing `BLEND`.
+- If no blend row is present, prefer `recommended_model = 1`.
+- If still tied, keep the most recent row by `load_dtm` then `run_id`.
 
 ## Version history behavior
 

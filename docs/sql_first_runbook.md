@@ -1,41 +1,53 @@
 # SQL-First Forecast Runbook
 
-This runbook is for running the forecasting pipeline with SQL as the primary data source while keeping Excel fallback safety.
+This runbook is for running the forecasting pipeline in SQL mode by default, with optional Excel fallback when explicitly requested.
+For day-to-day production operation, use the shorter checklist in `docs/production_sop.md`.
 
 ## Prerequisites
 - SQL connection is set in `.local/sql_connection.json` (git-ignored).
 - Required SQL tables are loaded for the target run.
-- Raw files that are still file-based remain in place (product catalog, pipeline snapshots, reference keys, overrides).
 
 ## Data Source Modes
-- `auto` (default): try SQL first, then fallback to Excel on SQL load failure.
-- `sql`: SQL only, fail fast if required SQL payload is missing.
+- `sql` (default): SQL only, fail fast if required SQL payload is missing.
+- `auto`: try SQL first, then fallback to Excel on SQL load failure.
 - `excel`: Excel only.
 
-## Recommended Execution (SQL-First Safe Mode)
+## Write Modes
+- `db` (default): write run artifacts to `outputs/` and skip canonical publish to `data/processed/`.
+- `excel`: publish canonical artifacts to `data/processed/`.
+- `both`: do both.
+
+## Recommended Execution (Default Strict SQL)
+Preferred (single command):
+```bash
+python scripts/run_full_pipeline_sql.py
+```
+
+Manual staged execution:
 1. Run order selector:
 ```bash
-python scripts/run_order_selector.py --data-source auto
+python scripts/run_order_selector.py --write-mode db
 ```
 2. Run multi-sku engine:
 ```bash
-python scripts/run_multi_sku_engine.py --data-source auto --model-run-id "<RUN_ID>"
+python scripts/run_multi_sku_engine.py --model-run-id "<RUN_ID>" --write-mode db
 ```
 3. Run forecasts:
 ```bash
-python scripts/run_forecasts.py --data-source auto --model-run-id "<RUN_ID>"
+python scripts/run_forecasts.py --model-run-id "<RUN_ID>" --write-mode db
 ```
 
 Notes:
 - `--model-run-id` is strongly recommended for multi-sku + forecasts so all SQL reads are pinned to one known run.
-- If `auto` falls back, the script prints a warning and continues on Excel.
+- Pipeline run ids use timestamped format `RUN_YYYYMMDD_HHMMSSZ`.
+- Stage status/audit rows are tracked in `dbo.fact_pipeline_stage_run`.
 
-## Strict SQL Mode (cutover / production confidence)
-Use only after parity sign-off:
+## Auto Fallback Mode (Troubleshooting)
+Use when you want SQL-first behavior but tolerate fallback to Excel:
 ```bash
-python scripts/run_order_selector.py --data-source sql
-python scripts/run_multi_sku_engine.py --data-source sql --model-run-id "<RUN_ID>"
-python scripts/run_forecasts.py --data-source sql --model-run-id "<RUN_ID>"
+python scripts/run_order_selector.py --data-source auto
+python scripts/run_multi_sku_engine.py --data-source auto --model-run-id "<RUN_ID>"
+python scripts/run_forecasts.py --data-source auto --model-run-id "<RUN_ID>"
 ```
 
 ## Verification Steps

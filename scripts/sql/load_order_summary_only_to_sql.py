@@ -133,6 +133,11 @@ def main() -> int:
     conn = connect(args.server, args.database, args.driver)
     try:
         cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO dbo.etl_load_audit (load_batch_id,load_status,initiated_by,source_manifest) VALUES (?,'RUNNING',SUSER_SNAME(),?)",
+            batch_id,
+            json.dumps(preview),
+        )
         cur.execute("DELETE FROM dbo.fact_order_search_summary WHERE run_id = ?", args.run_id)
         many(
             cur,
@@ -143,9 +148,23 @@ def main() -> int:
             """,
             [row + (batch_id,) for row in rows],
         )
+        cur.execute(
+            "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS' WHERE load_batch_id=?",
+            batch_id,
+        )
         conn.commit()
-    except Exception:
+    except Exception as exc:
         conn.rollback()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='FAILED',error_message=? WHERE load_batch_id=?",
+                str(exc),
+                batch_id,
+            )
+            conn.commit()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()

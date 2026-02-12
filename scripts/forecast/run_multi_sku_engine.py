@@ -166,11 +166,22 @@ SQL_DEFAULTS = load_sql_defaults()
 
 def _parse_args():
     parser = argparse.ArgumentParser(description="Multi-SKU SARIMA/SARIMAX/ETS/ML evaluation engine")
-    parser.add_argument("--data-source", choices=["auto", "sql", "excel"], default="auto")
+    parser.add_argument("--data-source", choices=["auto", "sql", "excel"], default="sql")
     parser.add_argument("--server", default=SQL_DEFAULTS.server)
     parser.add_argument("--database", default=SQL_DEFAULTS.database)
     parser.add_argument("--driver", default=SQL_DEFAULTS.driver)
     parser.add_argument("--model-run-id", default=None, help="Run id for SQL-backed order table.")
+    parser.add_argument(
+        "--write-mode",
+        choices=["db", "excel", "both"],
+        default="db",
+        help="Output mode: db keeps run artifacts only; excel publishes canonical files; both does both.",
+    )
+    parser.add_argument(
+        "--sku-pairs",
+        default="",
+        help='Optional comma-separated Product:Division filter, e.g. "204:D100,224:D100".',
+    )
     parser.add_argument("--disable-ml", action="store_true", help="Disable ML challenger evaluation")
     parser.add_argument("--disable-prophet", action="store_true", help="Disable Prophet challenger evaluation")
     parser.add_argument(
@@ -179,6 +190,32 @@ def _parse_args():
         help="Generate old vs new model selection comparison reports after the run.",
     )
     return parser.parse_args()
+
+
+def _parse_sku_pairs(raw: str) -> Optional[set]:
+    if not raw.strip():
+        return None
+    pairs = set()
+    for token in raw.split(","):
+        val = token.strip()
+        if not val:
+            continue
+        if ":" not in val:
+            raise ValueError(f"Invalid --sku-pairs token: {val}")
+        p, d = val.split(":", 1)
+        pairs.add((normalize_code(p), normalize_code(d)))
+    return pairs
+
+
+def _filter_to_sku_pairs(df: pd.DataFrame, sku_filter: Optional[set]) -> pd.DataFrame:
+    if not sku_filter or df.empty:
+        return df
+    out = df.copy()
+    out["_prod_norm"] = out[COL_PRODUCT].apply(normalize_code)
+    out["_div_norm"] = out[COL_DIVISION].astype(str).apply(normalize_code)
+    mask = pd.MultiIndex.from_arrays([out["_prod_norm"], out["_div_norm"]]).isin(sku_filter)
+    out = out[mask].drop(columns=["_prod_norm", "_div_norm"])
+    return out
 
 
 @contextmanager
@@ -2586,6 +2623,37 @@ def _load_manual_order_overrides(path=NOTES_FILE):
     return overrides
 
 
+def _load_manual_order_overrides_sql(conn):
+    df_notes = pd.read_sql_query(
+        """
+        WITH latest AS (
+            SELECT group_key, bu_code, chosen_order, chosen_seasonal_order,
+                   ROW_NUMBER() OVER (
+                     PARTITION BY group_key, bu_code
+                     ORDER BY load_dtm DESC, source_row_number DESC
+                   ) AS rn
+            FROM dbo.fact_sarima_order_overrides_raw
+            WHERE group_key IS NOT NULL
+              AND bu_code IS NOT NULL
+              AND chosen_order IS NOT NULL
+              AND chosen_seasonal_order IS NOT NULL
+        )
+        SELECT group_key, bu_code, chosen_order AS Chosen_Order, chosen_seasonal_order AS Chosen_Seasonal_Order
+        FROM latest
+        WHERE rn = 1
+        """,
+        conn,
+    )
+    overrides = {}
+    for _, row in df_notes.iterrows():
+        order = _parse_order_cell(row["Chosen_Order"], 3)
+        seas_order = _parse_order_cell(row["Chosen_Seasonal_Order"], 4)
+        if order is None or seas_order is None:
+            continue
+        overrides[normalize_key(row["group_key"], row["bu_code"])] = (order, seas_order)
+    return overrides
+
+
 def load_orders_map(path=ORDER_FILE, overrides_path=None):
     """
     Load per-SKU SARIMA orders from Excel.
@@ -2628,13 +2696,24 @@ def _connect_sql(server: str, database: str, driver: str):
 def _resolve_sql_run_id(conn, explicit_run_id: Optional[str]) -> str:
     if explicit_run_id:
         return explicit_run_id
-    df = pd.read_sql_query("SELECT TOP 1 run_id FROM dbo.dim_forecast_run ORDER BY run_created_at DESC", conn)
+    df = pd.read_sql_query(
+        """
+        SELECT TOP 1 run_id
+        FROM dbo.fact_pipeline_stage_run
+        WHERE stage_name = 'order_selector' AND stage_status = 'SUCCESS'
+        ORDER BY stage_finished_at_utc DESC, stage_run_timestamp_utc DESC
+        """,
+        conn,
+    )
     if not df.empty:
         return str(df.iloc[0]["run_id"])
     df = pd.read_sql_query(
         "SELECT TOP 1 run_id FROM dbo.fact_order_search_summary ORDER BY load_dtm DESC",
         conn,
     )
+    if not df.empty:
+        return str(df.iloc[0]["run_id"])
+    df = pd.read_sql_query("SELECT TOP 1 run_id FROM dbo.dim_forecast_run ORDER BY run_created_at DESC", conn)
     if df.empty:
         raise ValueError("Could not resolve SQL run_id. Pass --model-run-id.")
     return str(df.iloc[0]["run_id"])
@@ -2728,6 +2807,67 @@ def _load_sql_actuals_and_summary(conn) -> Tuple[pd.DataFrame, pd.DataFrame]:
     return merged_df, summary_df
 
 
+def _load_product_catalog_sql(conn) -> pd.DataFrame:
+    df = pd.read_sql_query(
+        """
+        SELECT product_code AS group_key,
+               business_unit_code,
+               salesforce_feature_mode
+        FROM dbo.dim_product
+        WHERE product_code IS NOT NULL
+        """,
+        conn,
+    )
+    if df.empty:
+        return pd.DataFrame(columns=["group_key", "business_unit_code", "salesforce_feature_mode"])
+    df["group_key_norm"] = df["group_key"].astype(str).apply(normalize_code)
+    df["business_unit_code_str"] = df["business_unit_code"].astype(str).apply(normalize_code)
+    return df
+
+
+def _load_sf_product_reference_sql(conn) -> pd.DataFrame:
+    df = pd.read_sql_query(
+        """
+        SELECT business_unit_code, salesforce_product_name, group_key
+        FROM dbo.fact_sf_product_reference_raw
+        WHERE business_unit_code IS NOT NULL AND salesforce_product_name IS NOT NULL AND group_key IS NOT NULL
+        """,
+        conn,
+    )
+    if df.empty:
+        return pd.DataFrame(columns=["business_unit_code", "salesforce_product_name", "group_key"])
+    return df
+
+
+def _load_pipeline_snapshots_sql(conn) -> pd.DataFrame:
+    raw = pd.read_sql_query(
+        """
+        SELECT source_file, month_value, product_code, business_unit, row_payload_json
+        FROM dbo.fact_salesforce_pipeline_snapshot_raw
+        """,
+        conn,
+    )
+    if raw.empty:
+        return pd.DataFrame()
+    rows = []
+    for _, r in raw.iterrows():
+        try:
+            payload = json.loads(r.get("row_payload_json") or "{}")
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        if "Month" not in payload and pd.notna(r.get("month_value")):
+            payload["Month"] = str(pd.to_datetime(r.get("month_value")).date())
+        if "Product Code" not in payload and pd.notna(r.get("product_code")):
+            payload["Product Code"] = r.get("product_code")
+        if "Business Unit" not in payload and pd.notna(r.get("business_unit")):
+            payload["Business Unit"] = r.get("business_unit")
+        payload["_source_file"] = r.get("source_file")
+        rows.append(payload)
+    return pd.DataFrame(rows)
+
+
 def load_orders_map_sql(conn, run_id: str, overrides_path=None):
     df_orders = pd.read_sql_query(
         """
@@ -2756,15 +2896,23 @@ def load_orders_map_sql(conn, run_id: str, overrides_path=None):
             continue
         orders_map[normalize_key(prod, div)] = (order, seas_order)
 
-    overrides = _load_manual_order_overrides(overrides_path or NOTES_FILE)
+    overrides = _load_manual_order_overrides_sql(conn)
+    overrides_source = "sql"
+    if not overrides and overrides_path:
+        overrides = _load_manual_order_overrides(overrides_path)
+        overrides_source = "excel"
     if overrides:
         orders_map.update(overrides)
-        print(f"Applied {len(overrides)} manual order override(s) from {overrides_path or NOTES_FILE}.")
+        if overrides_source == "sql":
+            print(f"Applied {len(overrides)} manual order override(s) from SQL table dbo.fact_sarima_order_overrides_raw.")
+        else:
+            print(f"Applied {len(overrides)} manual order override(s) from {overrides_path}.")
     return orders_map
 
 
 def main():
     args = _parse_args()
+    sku_filter = _parse_sku_pairs(args.sku_pairs)
     enable_ml = ENABLE_ML_CHALLENGER and (not args.disable_ml)
     enable_prophet = ENABLE_PROPHET_CHALLENGER and (not args.disable_prophet)
     if enable_ml:
@@ -2782,10 +2930,16 @@ def main():
 
     print(f"Loading data (source={args.data_source})...")
     run_dir = create_run_dir("run_multi_sku_engine")
-    product_catalog_file = resolve_input_file("product_catalog_master.xlsx")
-    notes_file = resolve_optional_input_file("sarima_order_overrides.xlsx")
+    product_catalog_file = None
+    notes_file = None
+    if args.data_source in {"excel", "auto"}:
+        product_catalog_file = resolve_input_file("product_catalog_master.xlsx")
+        notes_file = resolve_optional_input_file("sarima_order_overrides.xlsx")
     df_all = pd.DataFrame()
     summary_full = pd.DataFrame()
+    catalog = pd.DataFrame()
+    pipeline_all = pd.DataFrame()
+    sf_reference = pd.DataFrame()
     orders_map = {}
     source_used = None
     if args.data_source in {"auto", "sql"}:
@@ -2796,6 +2950,9 @@ def main():
             print(f"Using SQL run_id={sql_run_id}")
             df_all, summary_full = _load_sql_actuals_and_summary(sql_conn)
             orders_map = load_orders_map_sql(sql_conn, sql_run_id, overrides_path=notes_file)
+            catalog = _load_product_catalog_sql(sql_conn)
+            pipeline_all = _load_pipeline_snapshots_sql(sql_conn)
+            sf_reference = _load_sf_product_reference_sql(sql_conn)
             source_used = "sql"
         except Exception as exc:
             if args.data_source == "sql":
@@ -2829,12 +2986,25 @@ def main():
         )
         print(f"Loading per-SKU SARIMA orders from {order_file}...")
         orders_map = load_orders_map(order_file, overrides_path=notes_file)
+        catalog = pd.read_excel(product_catalog_file)
+        if PIPELINE_FILES:
+            pipeline_frames = []
+            for path in PIPELINE_FILES:
+                df = pd.read_excel(path)
+                df["_source_file"] = path.name
+                pipeline_frames.append(df)
+            pipeline_all = pd.concat(pipeline_frames, ignore_index=True)
+        sf_reference = load_sf_product_reference()
         source_used = "excel"
     print(f"Using input source: {source_used}")
 
     cutoff = last_completed_month()
     df_all = filter_to_completed_months(df_all, cutoff=cutoff)
     print(f"Filtering actuals/bookings to completed months through {cutoff.date()}.")
+    if sku_filter:
+        pre_filter_rows = len(df_all)
+        df_all = _filter_to_sku_pairs(df_all, sku_filter)
+        print(f"Applied --sku-pairs filter: kept {len(df_all):,} of {pre_filter_rows:,} input rows.")
     revised_actuals_run = run_dir / "all_products_actuals_and_bookings_revised.xlsx"
     df_all = mark_prelaunch_actuals_as_missing(
         df_all,
@@ -2844,21 +3014,12 @@ def main():
     revised_actuals_processed = publish_to_processed(
         revised_actuals_run,
         target_name="all_products_actuals_and_bookings_revised.xlsx",
-    )
-    catalog = pd.read_excel(product_catalog_file)
+    ) if args.write_mode in {"excel", "both"} else None
     if "group_key" in catalog.columns:
         catalog["group_key_norm"] = catalog["group_key"].apply(normalize_code)
     if "business_unit_code" in catalog.columns:
         catalog["business_unit_code_str"] = catalog["business_unit_code"].astype(str).apply(normalize_code)
 
-    pipeline_all = pd.DataFrame()
-    if PIPELINE_FILES:
-        pipeline_frames = []
-        for path in PIPELINE_FILES:
-            df = pd.read_excel(path)
-            df["_source_file"] = path.name
-            pipeline_frames.append(df)
-        pipeline_all = pd.concat(pipeline_frames, ignore_index=True)
     if not pipeline_all.empty:
         if "Month" in pipeline_all.columns and "snapshot_month" not in pipeline_all.columns:
             pipeline_all["snapshot_month"] = parse_snapshot_month(pipeline_all["Month"])
@@ -2892,7 +3053,6 @@ def main():
         and "target_month" in pipeline_all.columns
     )
 
-    sf_reference = load_sf_product_reference()
     sf_code_map: Dict[Tuple[str, str], List[str]] = {}
     if not sf_reference.empty:
         sf_reference = sf_reference.copy()
@@ -2923,6 +3083,8 @@ def main():
     sku_groups = df_all.groupby([COL_PRODUCT, COL_DIVISION], dropna=False)
     total_skus = len(sku_groups)
     print(f"Found {total_skus} product+division combinations.")
+    if total_skus == 0:
+        raise ValueError("No SKU rows available after applying filters and completed-month cutoff.")
 
     for idx, ((prod, div), df_sku) in enumerate(sku_groups, start=1):
         models_ran = []
@@ -4050,7 +4212,11 @@ def main():
         holdout_ts["Date"] = pd.to_datetime(holdout_ts["Date"], errors="coerce")
         holdout_run = run_dir / "holdout_forecast_actuals.csv"
         holdout_ts.to_csv(holdout_run, index=False)
-        holdout_processed = publish_to_processed(holdout_run, target_name="holdout_forecast_actuals.csv")
+        holdout_processed = (
+            publish_to_processed(holdout_run, target_name="holdout_forecast_actuals.csv")
+            if args.write_mode in {"excel", "both"}
+            else None
+        )
     else:
         holdout_processed = None
     if not holdout_ts_detail.empty:
@@ -4061,8 +4227,10 @@ def main():
             )
         holdout_detail_run = run_dir / "holdout_forecast_actuals_detail.csv"
         holdout_ts_detail.to_csv(holdout_detail_run, index=False)
-        holdout_detail_processed = publish_to_processed(
-            holdout_detail_run, target_name="holdout_forecast_actuals_detail.csv"
+        holdout_detail_processed = (
+            publish_to_processed(holdout_detail_run, target_name="holdout_forecast_actuals_detail.csv")
+            if args.write_mode in {"excel", "both"}
+            else None
         )
     else:
         holdout_detail_processed = None
@@ -4108,11 +4276,19 @@ def main():
     if skipped_products:
         skipped_run = run_dir / "skipped_products.csv"
         pd.DataFrame(skipped_products).to_csv(skipped_run, index=False)
-        skipped_processed = publish_to_processed(skipped_run, target_name="skipped_products.csv")
+        skipped_processed = (
+            publish_to_processed(skipped_run, target_name="skipped_products.csv")
+            if args.write_mode in {"excel", "both"}
+            else None
+        )
     else:
         skipped_processed = None
 
-    output_processed = publish_to_processed(output_run, target_name="multi_sku_engine.xlsx")
+    output_processed = (
+        publish_to_processed(output_run, target_name="multi_sku_engine.xlsx")
+        if args.write_mode in {"excel", "both"}
+        else None
+    )
 
     if skipped_no_order:
         print("\nSkipped SKUs (no order found):")
@@ -4121,12 +4297,14 @@ def main():
 
     if not holdout_ts.empty:
         print(f"Holdout forecast-vs-actuals run artifact: {holdout_run}")
-        print(f"Holdout forecast-vs-actuals canonical: {holdout_processed}")
+        if holdout_processed is not None:
+            print(f"Holdout forecast-vs-actuals canonical: {holdout_processed}")
     if holdout_detail_processed is not None:
         print(f"Holdout detail canonical: {holdout_detail_processed}")
     if skipped_processed is not None:
         print(f"Skipped products canonical: {skipped_processed}")
-    print(f"Revised actuals canonical: {revised_actuals_processed}")
+    if revised_actuals_processed is not None:
+        print(f"Revised actuals canonical: {revised_actuals_processed}")
 
     if args.compare_model_selection:
         try:
@@ -4136,7 +4314,10 @@ def main():
             print(f"[WARN] Model selection comparison failed: {exc}")
 
     print(f"\nDone. Summary run artifact written to: {output_run}")
-    print(f"Done. Summary canonical written to: {output_processed}")
+    if output_processed is not None:
+        print(f"Done. Summary canonical written to: {output_processed}")
+    else:
+        print("DB write mode: skipped publish to data/processed for multi-sku outputs.")
 
 
 if __name__ == "__main__":

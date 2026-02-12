@@ -1,6 +1,7 @@
 # Migration Backlog
 
 This checklist tracks the incremental migration into `scripts/` and shared modules under `src/demand_forecast/`.
+For the DB-direct output plan and current forward-looking checklist, see `docs/db_direct_write_roadmap.md`.
 
 ## Completed
 - Phase 1 scaffold:

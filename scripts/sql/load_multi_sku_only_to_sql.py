@@ -191,7 +191,13 @@ def runid_from_stats(stats_file: Path):
     return vals[-1]
 
 
-def resolve_inputs(manifest_path: Path, multi_sku_file: Optional[str], skipped_file: Optional[str], stats_file: Optional[str]):
+def resolve_inputs(
+    manifest_path: Path,
+    multi_sku_file: Optional[str],
+    skipped_file: Optional[str],
+    stats_file: Optional[str],
+    require_stats: bool = True,
+):
     cfg = json.loads(manifest_path.read_text(encoding="utf-8"))
     multi = resolve_manifest_path(multi_sku_file) if multi_sku_file else resolve_manifest_path(cfg["multi_sku_file"])
     skipped = resolve_manifest_path(skipped_file) if skipped_file else resolve_manifest_path(
@@ -207,9 +213,10 @@ def resolve_inputs(manifest_path: Path, multi_sku_file: Optional[str], skipped_f
 
     if not multi.exists():
         raise FileNotFoundError(f"Missing multi_sku_file: {multi}")
-    if stats is None or not Path(stats).exists():
+    if require_stats and (stats is None or not Path(stats).exists()):
         raise FileNotFoundError("Missing stats forecast workbook (required to resolve run_id)")
-    return Path(multi).resolve(), Path(skipped).resolve(), Path(stats).resolve()
+    stats_path = Path(stats).resolve() if stats is not None and Path(stats).exists() else None
+    return Path(multi).resolve(), Path(skipped).resolve(), stats_path
 
 
 def load_multi_data(multi_path: Path):
@@ -344,11 +351,13 @@ def main() -> int:
             raise FileNotFoundError(manifest)
         manifest = fallback
 
+    require_stats = args.model_run_id is None
     multi_path, skipped_path, stats_path = resolve_inputs(
         manifest_path=manifest,
         multi_sku_file=args.multi_sku_file,
         skipped_file=args.skipped_products_file,
         stats_file=args.stats_forecast_file,
+        require_stats=require_stats,
     )
     run_id = args.model_run_id or runid_from_stats(stats_path)
 
@@ -362,7 +371,7 @@ def main() -> int:
         "run_id": run_id,
         "multi_sku_file": str(multi_path),
         "skipped_products_file": str(skipped_path) if skipped_path.exists() else None,
-        "stats_forecast_file": str(stats_path),
+        "stats_forecast_file": str(stats_path) if stats_path is not None else None,
         "sheet_rows": {
             "Model_Summary": int(len(data["model_summary"])),
             "recommended_model_summary": int(len(data["rec_summary"])),

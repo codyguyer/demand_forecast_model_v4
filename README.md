@@ -2,54 +2,22 @@
 
 Python workflows for selecting SARIMA/SARIMAX orders by SKU, evaluating challengers, and generating monthly forecast outputs.
 
-## Phase 1 reorg status (non-breaking)
+## Current Status (Feb 2026)
 
-This repo now includes a migration scaffold:
-- `src/demand_forecast/` - shared package target for incremental code migration.
-- `scripts/` - active entrypoints for forecasting, SQL, and ingest workflows.
-- `tests/` - active top-level test location for scaffold and future logic tests.
-- `config/` - tracked config templates and defaults for migration.
+Current architecture:
+- `scripts/forecast/` contains active forecast-stage implementations.
+- `scripts/sql/` contains active SQL load/validation implementations.
+- `src/demand_forecast/` contains shared modules (config, paths, prep, metrics, exog).
+- `tests/` contains scaffold, parity, and wiring tests.
 
-Forecast implementations now live under `scripts/forecast/`; SQL implementations live under `scripts/sql/`.
+Current execution model:
+- Forecast-stage scripts produce run artifacts under `outputs/<timestamp>_<script>/`.
+- Canonical handoff artifacts are published to `data/processed/`.
+- SQL updates are performed by explicit loader scripts in `scripts/sql/`.
 
-## Phase 2 progress
-
-Started shared utility extraction into `src/demand_forecast/`:
-- `src/demand_forecast/data_prep.py` now holds shared data prep helpers:
-  - monthly dedupe
-  - key normalization
-  - month-start date coercion
-  - Salesforce summary loading
-  - summary regressor merge
-- `run_order_selector.py` and `run_multi_sku_engine.py` are wired to these shared helpers.
-- `src/demand_forecast/metrics.py` now holds shared metric helpers (MAE/RMSE/WAPE, recency weighting, SBA CV utilities).
-- `run_order_selector.py` and `run_multi_sku_engine.py` are wired to shared metric helpers.
-- `src/demand_forecast/exog.py` now holds shared Salesforce/pipeline exogenous prep helpers.
-- `run_forecasts.py` and `run_multi_sku_engine.py` are wired to shared exogenous helpers.
-- `run_forecasts.py` summary loading/merge now also delegates to shared `data_prep` helpers.
-- Parity tests for migrated helpers are in `tests/test_data_prep_parity.py`.
-- Additional parity tests:
-  - `tests/test_metrics_parity.py`
-  - `tests/test_exog_parity.py`
-  - `tests/test_multi_exog_wiring.py`
-  - `tests/test_forecasts_data_prep_wiring.py`
-- Migration checklist lives in `docs/migration_backlog.md`.
-
-## Runtime Artifacts (Phase 3)
-
-Core forecasting scripts now separate runtime artifacts from source code paths:
-- Per-run artifacts are written to `outputs/<timestamp>_<script>/`.
-- Canonical handoff files for downstream steps are published to `data/processed/`.
-- Inputs are resolved from `data/processed`, `data/interim`, `data/raw`, then repo root (fallback for compatibility).
-- SQL-side scripts now follow the same pattern for run artifacts and canonical processed outputs where applicable.
-
-## Config System (Phase 4)
-
-Active scripts now load typed, layered config from `src/demand_forecast/config.py`:
-- Base defaults: `config/base.yaml`
-- Environment overlay: `config/<env>.yaml` (default `dev`, configurable via `DEMAND_FORECAST_ENV`)
-- Environment variable overrides (`DEMAND_FORECAST_SQL_*`, `DEMAND_FORECAST_DATA_*`)
-- Local SQL override: `.local/sql_connection.json` (server/database/driver)
+Progress tracking:
+- Historical migration checklist: `docs/migration_backlog.md`
+- DB-direct output roadmap + checklist: `docs/db_direct_write_roadmap.md`
 
 ## Repository contents
 - Forecast implementations: `scripts/forecast/run_order_selector.py`, `scripts/forecast/run_multi_sku_engine.py`, `scripts/forecast/run_forecasts.py`.
@@ -103,31 +71,39 @@ pip install -r requirements.txt
 ```bash
 python scripts/run_order_selector.py
 ```
-   - Default `--data-source auto`: tries SQL first, falls back to Excel if SQL payload is incomplete/unavailable.
+   - Default `--data-source sql`: SQL only (fails fast if required SQL payload is missing).
+   - Default `--write-mode db`: creates run artifacts under `outputs/` and skips publish to `data/processed/`.
    - Uses SQL tables when available:
      - `dbo.fact_actuals_monthly`
      - `dbo.fact_salesforce_monthly_summary_raw`
-   - Excel fallback reads `all_products_actuals_and_bookings.xlsx`
+   - Excel mode reads `all_products_actuals_and_bookings.xlsx`
    - Outputs `order_search_summary.xlsx`
 
 2) Evaluate regressors and pick a model per SKU:
 ```bash
 python scripts/run_multi_sku_engine.py
 ```
-   - Default `--data-source auto`: tries SQL first, falls back to Excel.
+   - Default `--data-source sql`: SQL only (fails fast if required SQL payload is missing).
+   - Default `--write-mode db`: creates run artifacts under `outputs/` and skips publish to `data/processed/`.
    - Uses SQL tables when available:
      - `dbo.fact_actuals_monthly`
      - `dbo.fact_salesforce_monthly_summary_raw`
      - `dbo.fact_order_search_summary` (for selected `run_id`)
-   - Excel fallback reads `all_products_actuals_and_bookings.xlsx` and `order_search_summary.xlsx`
+     - `dbo.dim_product`
+     - `dbo.fact_salesforce_pipeline_snapshot_raw`
+     - `dbo.fact_sf_product_reference_raw`
+     - `dbo.fact_sarima_order_overrides_raw`
+   - Excel mode reads `all_products_actuals_and_bookings.xlsx` and `order_search_summary.xlsx`
    - Outputs `multi_sku_engine.xlsx`
+   - Optional: run only a subset of SKUs with `--sku-pairs "204:D100,224:D100"`.
    - Optional: add `--compare-model-selection` to generate old vs. new selection comparison CSVs in `outputs/model_selection_eval/`
 
 3) Generate forecasts:
 ```bash
 python scripts/run_forecasts.py
 ```
-   - Default `--data-source auto`: tries SQL first, falls back to Excel.
+   - Default `--data-source sql`: SQL only (fails fast if required SQL payload is missing).
+   - Default `--write-mode db`: creates run artifacts under `outputs/` and skips publish to `data/processed/`.
    - Uses SQL tables when available:
      - `dbo.fact_actuals_monthly`
      - `dbo.fact_salesforce_monthly_summary_raw`
@@ -135,22 +111,44 @@ python scripts/run_forecasts.py
      - `dbo.fact_model_summary`
      - `dbo.fact_recommended_model_summary`
      - `dbo.fact_holdout_forecast_actuals`
-   - Excel fallback reads `all_products_actuals_and_bookings.xlsx`, `order_search_summary.xlsx`, and `multi_sku_engine.xlsx`
+     - `dbo.dim_product`
+     - `dbo.fact_salesforce_pipeline_snapshot_raw`
+     - `dbo.fact_sf_product_reference_raw`
+     - `dbo.fact_sarima_order_overrides_raw`
+   - Excel mode reads `all_products_actuals_and_bookings.xlsx`, `order_search_summary.xlsx`, and `multi_sku_engine.xlsx`
    - Outputs `stats_model_forecasts_YYYY-Mon.xlsx`
 
+4) One-command SQL pipeline (recommended for DB-first operations):
+```bash
+python scripts/run_full_pipeline_sql.py
+```
+   - Generates a canonical run id like `RUN_YYYYMMDD_HHMMSSZ` unless `--run-id` is passed.
+   - Runs all 3 forecast stages and then loads stage outputs to SQL for that run id.
+   - Use `--sku-pairs "204:D100,224:D100"` for subset validation in stages 2/3.
+
 Data source options for all forecast-stage scripts:
-- `--data-source auto` (default): SQL-first with Excel fallback.
-- `--data-source sql`: SQL only (fails fast if SQL payload is missing).
+- `--data-source sql` (default): SQL only (fails fast if SQL payload is missing).
+- `--data-source auto`: SQL-first with Excel fallback.
 - `--data-source excel`: Excel only.
+
+Write mode options for all forecast-stage scripts:
+- `--write-mode db` (default): keep artifacts in `outputs/`, do not publish canonical files to `data/processed/`.
+- `--write-mode excel`: publish canonical files to `data/processed/`.
+- `--write-mode both`: publish canonical files and keep run artifacts.
 
 When SQL has multiple `run_id` values, pin the run explicitly:
 ```bash
 python scripts/run_multi_sku_engine.py --data-source sql --model-run-id "<RUN_ID>"
 python scripts/run_forecasts.py --data-source sql --model-run-id "<RUN_ID>"
 ```
+If `--model-run-id` is omitted, scripts resolve the latest available SQL run by default.
+
+Stage-run tracking:
+- Stage execution status is tracked in `dbo.fact_pipeline_stage_run` (run/stage/status/timestamp/subset metadata).
 
 Detailed execution + validation runbook:
 - `docs/sql_first_runbook.md`
+- Short production SOP (recommended day-to-day): `docs/production_sop.md`
 
 ## Baseline freeze (Phase 1 for SQL migration)
 Before swapping any script inputs to SQL, freeze the current Excel-based run state so comparisons are reproducible.
@@ -218,11 +216,16 @@ Artifacts:
 If `all_products_actuals_and_bookings.xlsx` is updated and you want only actuals refreshed in SQL:
 
 ```bash
-python scripts/load_actuals_only_to_sql.py --replace
+python scripts/load_actuals_only_to_sql.py
 ```
 
 This updates only:
 - `dbo.fact_actuals_monthly`
+
+Modes:
+- Default `append_new_completed_months`: only writes months newer than the latest completed month already loaded in SQL.
+- `--mode upsert_all`: upserts all workbook rows by Product/BU/Month.
+- `--mode replace_all`: truncates and reloads all rows (equivalent to legacy `--replace`).
 
 ## Multi-SKU-only SQL refresh
 If `multi_sku_engine.xlsx` is updated and you want to refresh only multi-sku result tables:

@@ -13,3 +13,9 @@ venv/
 .DS_Store
 Thumbs.db
 .local/
+outputs/*
+!outputs/.gitkeep
+outputs/parity_tests/
+data/processed/parity_tests/
+data/processed/*_result.json
+data/processed/*_dry_run.json

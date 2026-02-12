@@ -64,11 +64,48 @@ MIN_SERIES_LENGTH = 30  # guardrail to skip very short series
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run SARIMA/SARIMAX order search per SKU.")
-    parser.add_argument("--data-source", choices=["auto", "sql", "excel"], default="auto")
+    parser.add_argument("--data-source", choices=["auto", "sql", "excel"], default="sql")
+    parser.add_argument(
+        "--write-mode",
+        choices=["db", "excel", "both"],
+        default="db",
+        help="Output mode: db keeps run artifacts only; excel publishes canonical workbook; both does both.",
+    )
     parser.add_argument("--server", default=SQL_DEFAULTS.server)
     parser.add_argument("--database", default=SQL_DEFAULTS.database)
     parser.add_argument("--driver", default=SQL_DEFAULTS.driver)
+    parser.add_argument(
+        "--sku-pairs",
+        default="",
+        help='Optional comma-separated Product:Division filter, e.g. "204:D100,224:D100".',
+    )
     return parser.parse_args()
+
+
+def _parse_sku_pairs(raw: str) -> Optional[set]:
+    if not raw.strip():
+        return None
+    pairs = set()
+    for token in raw.split(","):
+        val = token.strip()
+        if not val:
+            continue
+        if ":" not in val:
+            raise ValueError(f"Invalid --sku-pairs token: {val}")
+        p, d = val.split(":", 1)
+        pairs.add((normalize_code(p), normalize_code(d)))
+    return pairs
+
+
+def _filter_to_sku_pairs(df: pd.DataFrame, sku_filter: Optional[set]) -> pd.DataFrame:
+    if not sku_filter or df.empty:
+        return df
+    out = df.copy()
+    out["_prod_norm"] = out["Product"].apply(normalize_code)
+    out["_div_norm"] = out["Division"].astype(str).apply(normalize_code)
+    mask = pd.MultiIndex.from_arrays([out["_prod_norm"], out["_div_norm"]]).isin(sku_filter)
+    out = out[mask].drop(columns=["_prod_norm", "_div_norm"])
+    return out
 
 
 def _connect_sql(server: str, database: str, driver: str):
@@ -499,6 +536,7 @@ def run_order_search_for_all_products(
 
 def main() -> int:
     args = _parse_args()
+    sku_filter = _parse_sku_pairs(args.sku_pairs)
     t0 = time.perf_counter()
     run_dir = create_run_dir("run_order_selector")
     df_all = pd.DataFrame()
@@ -541,6 +579,10 @@ def main() -> int:
             )
         source_used = "excel"
     print(f"Loading data (source={source_used})...")
+    if sku_filter:
+        pre_filter_rows = len(df_all)
+        df_all = _filter_to_sku_pairs(df_all, sku_filter)
+        print(f"Applied --sku-pairs filter: kept {len(df_all):,} of {pre_filter_rows:,} input rows.")
 
     exog_columns = [
         "Open_Opportunities",
@@ -562,9 +604,12 @@ def main() -> int:
     )
     run_output = run_dir / "order_search_summary.xlsx"
     summary.to_excel(run_output, index=False)
-    processed_output = publish_to_processed(run_output, target_name="order_search_summary.xlsx")
     print(f"Saved order summary run artifact: {run_output}")
-    print(f"Published canonical order summary: {processed_output}")
+    if args.write_mode in {"excel", "both"}:
+        processed_output = publish_to_processed(run_output, target_name="order_search_summary.xlsx")
+        print(f"Published canonical order summary: {processed_output}")
+    else:
+        print("DB write mode: skipped publish to data/processed for order summary.")
     elapsed = time.perf_counter() - t0
     minutes = elapsed / 60.0
     print(f"Total runtime: {elapsed:,.2f} seconds ({minutes:,.2f} minutes)")
