@@ -1,6 +1,8 @@
 import warnings
-import time
 import argparse
+import os
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -22,12 +24,29 @@ from src.demand_forecast.metrics import (
     weighted_mae as _weighted_mae,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.contracts import (
+    CONTRACT_SCHEMA_VERSION,
+    ORDER_SELECTOR_INPUT_CONTRACT,
+    validate_dataframe_contract,
+)
+from src.demand_forecast.preflight import (
+    ExcelDependency,
+    SqlDependency,
+    allows_implicit_excel_fallback,
+    check_excel_dependencies,
+    check_sql_dependencies,
+    required_preflight_passed,
+    validate_fallback_policy,
+    write_preflight_artifact,
+)
 from src.demand_forecast.runtime_paths import (
     create_run_dir,
     publish_to_processed,
     resolve_input_file,
     resolve_optional_input_file,
 )
+from src.demand_forecast.stage_outputs import write_order_summary_excel
+from src.demand_forecast.observability import write_stage_metrics
 
 # Suppress noisy convergence messages while grid searching
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -66,6 +85,12 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run SARIMA/SARIMAX order search per SKU.")
     parser.add_argument("--data-source", choices=["auto", "sql", "excel"], default="sql")
     parser.add_argument(
+        "--fallback-policy",
+        choices=["never", "manual", "auto"],
+        default="never",
+        help="Controls SQL->Excel fallback behavior when --data-source auto.",
+    )
+    parser.add_argument(
         "--write-mode",
         choices=["db", "excel", "both"],
         default="db",
@@ -78,6 +103,12 @@ def _parse_args() -> argparse.Namespace:
         "--sku-pairs",
         default="",
         help='Optional comma-separated Product:Division filter, e.g. "204:D100,224:D100".',
+    )
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=None,
+        help="Max worker processes for per-SKU order search. Default uses a conservative auto cap.",
     )
     return parser.parse_args()
 
@@ -451,6 +482,7 @@ def run_order_search_for_all_products(
     date_col: str = "Month",
     target_col: str = "Actuals",
     exog_cols: Optional[List[str]] = None,
+    max_workers: Optional[int] = None,
 ) -> pd.DataFrame:
     """Run order search for every (product, division) pair."""
     df = df.copy()
@@ -461,84 +493,198 @@ def run_order_search_for_all_products(
         if not exog_cols:
             exog_cols = None
 
-    results_summary = []
-    for (prod, div), grp in df.groupby([product_col, division_col]):
+    sku_groups = list(df.groupby([product_col, division_col], sort=True, dropna=False))
+    if not sku_groups:
+        return pd.DataFrame()
+    workers = _resolve_max_workers(max_workers=max_workers, sku_count=len(sku_groups), total_rows=len(df))
+    print(f"Order search worker pool: {workers} process(es) for {len(sku_groups)} SKU pair(s).")
+
+    tasks = [
+        (prod, div, grp[[date_col, target_col] + (exog_cols or [])].copy(), date_col, target_col, exog_cols)
+        for (prod, div), grp in sku_groups
+    ]
+
+    if workers <= 1:
+        results_summary = [_evaluate_sku_group(*task) for task in tasks]
+    else:
+        results_summary = []
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = {
+                pool.submit(_evaluate_sku_group, *task): (task[0], task[1])
+                for task in tasks
+            }
+            completed = 0
+            total = len(futures)
+            for future in as_completed(futures):
+                prod, div = futures[future]
+                completed += 1
+                try:
+                    results_summary.append(future.result())
+                except Exception as exc:
+                    results_summary.append(_error_result_row(prod, div, f"Worker crash: {exc}"))
+                print(f"Completed SKU {completed}/{total}: Product={prod}, Division={div}")
+
+    summary_df = pd.DataFrame(results_summary)
+    if summary_df.empty:
+        return summary_df
+    return summary_df.sort_values(["Product", "Division"], kind="mergesort").reset_index(drop=True)
+
+
+def _resolve_max_workers(max_workers: Optional[int], sku_count: int, total_rows: int) -> int:
+    if sku_count <= 1:
+        return 1
+    cpu = os.cpu_count() or 2
+    auto_cap = max(1, min(cpu // 2, 6))
+    if total_rows > 300_000:
+        auto_cap = min(auto_cap, 2)
+    requested = auto_cap if max_workers is None else max_workers
+    if requested < 1:
+        raise ValueError("--max-workers must be >= 1")
+    return max(1, min(requested, sku_count))
+
+
+def _error_result_row(prod: object, div: object, status: str) -> Dict[str, object]:
+    return {
+        "Product": prod,
+        "Division": div,
+        "Status": status,
+        "Chosen_Order": None,
+        "Chosen_Seasonal_Order": None,
+        "Chosen_ROCV_MAE": np.nan,
+        "Chosen_InSample_MAE": np.nan,
+        "Chosen_Holdout_MAE": np.nan,
+        "Chosen_AIC": np.nan,
+        "Chosen_BIC": np.nan,
+    }
+
+
+def _evaluate_sku_group(
+    prod: object,
+    div: object,
+    grp: pd.DataFrame,
+    date_col: str,
+    target_col: str,
+    exog_cols: Optional[List[str]],
+) -> Dict[str, object]:
+    try:
         grp = grp.set_index(date_col)
         y_raw = grp[target_col]
         exog_raw = grp[exog_cols] if exog_cols is not None else None
         if exog_raw is not None:
             exog_num = exog_raw.apply(pd.to_numeric, errors="coerce")
-            # Drop regressor columns that don't have enough usable history.
             exog_num = exog_num.loc[:, exog_num.notna().sum() >= MIN_SERIES_LENGTH]
-            if exog_num.shape[1] == 0:
+            if exog_num.shape[1] == 0 or exog_num.dropna().shape[0] < MIN_SERIES_LENGTH:
                 exog_raw = None
             else:
-                # Ensure there are enough rows with all exog present to be useful.
-                if exog_num.dropna().shape[0] < MIN_SERIES_LENGTH:
-                    exog_raw = None
-                else:
-                    exog_raw = exog_num
+                exog_raw = exog_num
         y, exog = _clean_series_and_exog(y_raw, exog_raw)
 
         if len(y) < MIN_SERIES_LENGTH:
-            results_summary.append(
-                {
-                    "Product": prod,
-                    "Division": div,
-                    "Status": f"Too short (<{MIN_SERIES_LENGTH})",
-                    "Chosen_Order": None,
-                    "Chosen_Seasonal_Order": None,
-                    "Chosen_ROCV_MAE": np.nan,
-                    "Chosen_InSample_MAE": np.nan,
-                    "Chosen_Holdout_MAE": np.nan,
-                    "Chosen_AIC": np.nan,
-                    "Chosen_BIC": np.nan,
-                }
-            )
-            continue
+            return _error_result_row(prod, div, f"Too short (<{MIN_SERIES_LENGTH})")
 
-        print(f"Processing Product {prod}, Division {div} (n={len(y)})")
         all_results, best = select_best_model_for_sku(y, exog)
         if best is None:
-            results_summary.append(
-                {
-                    "Product": prod,
-                    "Division": div,
-                    "Status": "No converged models",
-                    "Chosen_Order": None,
-                    "Chosen_Seasonal_Order": None,
-                    "Chosen_ROCV_MAE": np.nan,
-                    "Chosen_InSample_MAE": np.nan,
-                    "Chosen_Holdout_MAE": np.nan,
-                    "Chosen_AIC": np.nan,
-                    "Chosen_BIC": np.nan,
-                }
-            )
-            continue
+            return _error_result_row(prod, div, "No converged models")
 
-        results_summary.append(
-            {
-                "Product": prod,
-                "Division": div,
-                "Status": "OK",
-                "Chosen_Order": best["order"],
-                "Chosen_Seasonal_Order": best["seasonal_order"],
-                "Chosen_ROCV_MAE": best.get("rocv_MAE", np.nan),
-                "Chosen_InSample_MAE": best.get("in_sample_MAE", np.nan),
-                "Chosen_Holdout_MAE": best.get("holdout_MAE", np.nan),
-                "Chosen_AIC": best.get("AIC", np.nan),
-                "Chosen_BIC": best.get("BIC", np.nan),
-            }
-        )
-
-    return pd.DataFrame(results_summary)
+        return {
+            "Product": prod,
+            "Division": div,
+            "Status": "OK",
+            "Chosen_Order": best["order"],
+            "Chosen_Seasonal_Order": best["seasonal_order"],
+            "Chosen_ROCV_MAE": best.get("rocv_MAE", np.nan),
+            "Chosen_InSample_MAE": best.get("in_sample_MAE", np.nan),
+            "Chosen_Holdout_MAE": best.get("holdout_MAE", np.nan),
+            "Chosen_AIC": best.get("AIC", np.nan),
+            "Chosen_BIC": best.get("BIC", np.nan),
+        }
+    except Exception as exc:
+        return _error_result_row(prod, div, f"Worker error: {exc}")
 
 
 def main() -> int:
     args = _parse_args()
+    fallback_policy = validate_fallback_policy(args.data_source, args.fallback_policy)
+    allow_auto_fallback = allows_implicit_excel_fallback(args.data_source, fallback_policy)
     sku_filter = _parse_sku_pairs(args.sku_pairs)
     t0 = time.perf_counter()
     run_dir = create_run_dir("run_order_selector")
+    preflight_checks = []
+
+    if args.data_source in {"excel", "auto"}:
+        combined_candidate = resolve_optional_input_file("all_products_actuals_and_bookings.xlsx") or (BASE_DIR / "all_products_actuals_and_bookings.xlsx")
+        summary_candidate = resolve_optional_input_file(
+            SUMMARY_REPORT_NAME,
+            search_dirs=[SALESFORCE_INTERIM_DIR, LEGACY_SALESFORCE_DIR],
+        ) or SUMMARY_PATH
+        preflight_checks.extend(
+            check_excel_dependencies(
+                [
+                    ExcelDependency(
+                        name="actuals_workbook",
+                        path=combined_candidate,
+                        required=(args.data_source == "excel"),
+                        required_columns=["Product", "Division", "Month", "Actuals"],
+                    ),
+                    ExcelDependency(
+                        name="summary_workbook_optional",
+                        path=summary_candidate,
+                        required=False,
+                    ),
+                ]
+            )
+        )
+
+    if args.data_source in {"sql", "auto"}:
+        sql_required = not allow_auto_fallback
+        sql_conn = None
+        try:
+            sql_conn = _connect_sql(args.server, args.database, args.driver)
+            preflight_checks.extend(
+                check_sql_dependencies(
+                    sql_conn,
+                    [
+                        SqlDependency(
+                            table="dbo.fact_actuals_monthly",
+                            required_columns=["product_code", "bu_code", "month_start", "actuals", "bookings"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_salesforce_monthly_summary_raw",
+                            required_columns=["month_value", "group_key", "bu_code", "row_payload_json"],
+                            required=False,
+                        ),
+                    ],
+                )
+            )
+        except Exception as exc:
+            preflight_checks.append(
+                {
+                    "kind": "sql",
+                    "name": "connection",
+                    "required": sql_required,
+                    "status": "error",
+                    "message": f"SQL connection failed: {exc}",
+                    "missing": [],
+                    "details": {"server": args.server, "database": args.database},
+                }
+            )
+        finally:
+            if sql_conn is not None:
+                sql_conn.close()
+
+    write_preflight_artifact(
+        run_dir=run_dir,
+        stage_name="run_order_selector",
+        data_source=args.data_source,
+        fallback_policy=fallback_policy,
+        checks=preflight_checks,
+        contract_schema_version=CONTRACT_SCHEMA_VERSION,
+    )
+    print(f"Wrote preflight artifact: {run_dir / 'preflight.json'}")
+    if not required_preflight_passed(preflight_checks):
+        raise RuntimeError(f"Preflight failed for run_order_selector. See {run_dir / 'preflight.json'}")
+
     df_all = pd.DataFrame()
     source_used = None
     if args.data_source in {"auto", "sql"}:
@@ -548,14 +694,22 @@ def main() -> int:
             df_all = _load_sql_actuals_and_summary(sql_conn)
             source_used = "sql"
         except Exception as exc:
-            if args.data_source == "sql":
-                raise
+            if args.data_source == "sql" or not allow_auto_fallback:
+                raise RuntimeError(
+                    "SQL input load failed and implicit fallback is disabled. "
+                    "Use --data-source excel for explicit Excel mode, or enable "
+                    "--fallback-policy auto with --data-source auto."
+                ) from exc
             print(f"[WARN] SQL input load failed ({exc}); falling back to Excel inputs.")
         finally:
             if sql_conn is not None:
                 sql_conn.close()
 
     if source_used is None:
+        if args.data_source == "auto" and not allow_auto_fallback:
+            raise RuntimeError(
+                "SQL input load did not succeed and fallback policy does not allow implicit Excel fallback."
+            )
         combined_file = resolve_input_file("all_products_actuals_and_bookings.xlsx")
         df_all = pd.read_excel(combined_file)
         df_all = aggregate_monthly_duplicates(
@@ -576,9 +730,14 @@ def main() -> int:
                 product_col="Product",
                 division_col="Division",
                 date_col="Month",
-            )
+        )
         source_used = "excel"
     print(f"Loading data (source={source_used})...")
+    df_all = validate_dataframe_contract(
+        df_all,
+        ORDER_SELECTOR_INPUT_CONTRACT,
+        source_name=f"{source_used}_actuals",
+    )
     if sku_filter:
         pre_filter_rows = len(df_all)
         df_all = _filter_to_sku_pairs(df_all, sku_filter)
@@ -601,9 +760,14 @@ def main() -> int:
         date_col="Month",
         target_col="Actuals",
         exog_cols=exog_columns,
+        max_workers=args.max_workers,
     )
+    parquet_output = run_dir / "order_search_summary.parquet"
+    summary.to_parquet(parquet_output, index=False)
+    print(f"Saved order summary parquet artifact: {parquet_output}")
+
     run_output = run_dir / "order_search_summary.xlsx"
-    summary.to_excel(run_output, index=False)
+    write_order_summary_excel(summary, run_output)
     print(f"Saved order summary run artifact: {run_output}")
     if args.write_mode in {"excel", "both"}:
         processed_output = publish_to_processed(run_output, target_name="order_search_summary.xlsx")
@@ -611,6 +775,32 @@ def main() -> int:
     else:
         print("DB write mode: skipped publish to data/processed for order summary.")
     elapsed = time.perf_counter() - t0
+    status_counts = (
+        summary["Status"].fillna("Unknown").astype(str).value_counts().to_dict()
+        if "Status" in summary.columns
+        else {}
+    )
+    skipped = int(sum(v for k, v in status_counts.items() if str(k).strip().lower() != "ok"))
+    write_stage_metrics(
+        run_dir=run_dir,
+        stage_name="run_order_selector",
+        runtime_seconds=elapsed,
+        metrics={
+            "input_rows": int(len(df_all)),
+            "output_rows": int(len(summary)),
+            "sku_pairs_total": int(len(summary)),
+            "skipped_sku_count": skipped,
+            "skip_reasons": status_counts,
+            "model_family_utilization": {},
+            "row_counts": {
+                "order_search_summary": int(len(summary)),
+            },
+        },
+        artifacts={
+            "parquet": str(parquet_output),
+            "excel_run": str(run_output),
+        },
+    )
     minutes = elapsed / 60.0
     print(f"Total runtime: {elapsed:,.2f} seconds ({minutes:,.2f} minutes)")
     return 0

@@ -1,4 +1,4 @@
-# Forecast Database Runbook (SQL Server + Excel)
+﻿# Forecast Database Runbook (SQL Server + Excel)
 
 This runbook sets up and loads `Forecast_Database` from the `demand_forecast_prototype_v4` workbooks, preserves run history, and reproduces the compiled forecast output in SQL for Excel consumption.
 
@@ -51,7 +51,7 @@ Acceptance benchmark for first reconciliation:
   - `dbo.vw_latest_recommended_model_summary`
 
 ### Python ETL + validation
-- `scripts/load_to_sql_server.py` (wrapper for `load_to_sql_server.py`)
+- `scripts/sql/load_to_sql_server.py`
   - Loads all sources into SQL Server.
   - Preserves forecast history by `run_id` (no collapsing across runs).
   - Captures `source_file` + `source_row_number` for exact export ordering.
@@ -59,7 +59,7 @@ Acceptance benchmark for first reconciliation:
   - Loads Salesforce raw source rows into `dbo.fact_salesforce_monthly_summary_raw`, `dbo.fact_salesforce_pipeline_snapshot_raw`, and `dbo.fact_sf_product_reference_raw` as JSON payloads for full lineage.
   - Loads SARIMA order override rows into `dbo.fact_sarima_order_overrides_raw`.
   - Writes load status + row counts to `dbo.etl_load_audit`.
-- `scripts/reconcile_compiled_forecast.py` (wrapper for `reconcile_compiled_forecast.py`)
+- `scripts/sql/reconcile_compiled_forecast.py`
   - Compares SQL export vs compiled Excel benchmark row-by-row and column-by-column.
   - Fails if row counts/values diverge; writes mismatch details CSV.
 
@@ -78,12 +78,12 @@ pip install -r requirements.txt
 
 Run from repo root:
 ```powershell
-python scripts/load_to_sql_server.py --server "YOUR_SQL_SERVER"
+python -m scripts.sql.load_to_sql_server --server "YOUR_SQL_SERVER"
 ```
 
 Optional overrides:
 ```powershell
-python scripts/load_to_sql_server.py `
+python -m scripts.sql.load_to_sql_server `
   --server "YOUR_SQL_SERVER" `
   --database "Forecast_Database" `
   --compiled-forecast-file ".\compiled_stats_model_forecasts_2026-Feb.xlsx" `
@@ -103,7 +103,7 @@ Expected layout under `data/raw/salesforce/`:
 
 Run from repo root:
 ```powershell
-python scripts/refresh_salesforce_pipeline_to_sql.py --server "YOUR_SQL_SERVER"
+python -m scripts.sql.refresh_salesforce_pipeline_to_sql --server "YOUR_SQL_SERVER"
 ```
 
 What this does:
@@ -118,16 +118,16 @@ What this does:
 Useful options:
 ```powershell
 # Validate files/row counts only (no DB writes)
-python scripts/refresh_salesforce_pipeline_to_sql.py --dry-run --skip-summary
+python -m scripts.sql.refresh_salesforce_pipeline_to_sql --dry-run --skip-summary
 
 # If you already rebuilt summary and only want DB refresh
-python scripts/refresh_salesforce_pipeline_to_sql.py --server "YOUR_SQL_SERVER" --skip-merge --skip-summary
+python -m scripts.sql.refresh_salesforce_pipeline_to_sql --server "YOUR_SQL_SERVER" --skip-merge --skip-summary
 ```
 
 ## Reconciliation (must pass)
 
 ```powershell
-python scripts/reconcile_compiled_forecast.py --server "YOUR_SQL_SERVER"
+python -m scripts.sql.reconcile_compiled_forecast --server "YOUR_SQL_SERVER"
 ```
 
 Pass condition:
@@ -202,3 +202,5 @@ ORDER BY run_id;
 
 - Use current ad-hoc pattern (5-10 runs/month) with one ETL load per validated workbook drop.
 - Re-run reconciliation after each load where workbook outputs are expected to match SQL export exactly.
+
+

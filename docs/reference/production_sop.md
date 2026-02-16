@@ -1,4 +1,4 @@
-# Production SOP (DB-First)
+﻿# Production SOP (DB-First)
 
 ## Goal
 Run the 3-stage forecast pipeline in DB-first mode with timestamped run IDs and SQL-backed outputs.
@@ -65,6 +65,8 @@ GROUP BY forecast_version;
 
 ## Optional Sign-off Report
 ```bash
-python scripts/phase6_signoff_report.py --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"
+python -m scripts.sql.phase6_signoff_report --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"
 ```
+
+
 

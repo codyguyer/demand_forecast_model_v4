@@ -15,14 +15,24 @@ SQL_DEFAULTS = load_sql_defaults()
 
 
 def s(v):
-    if pd.isna(v):
+    if isinstance(v, (list, tuple, dict, set)):
+        return str(v)
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     t = str(v).strip()
     return t or None
 
 
 def f(v):
-    if pd.isna(v):
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     try:
         return float(v)
@@ -31,7 +41,11 @@ def f(v):
 
 
 def i(v):
-    if pd.isna(v):
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     try:
         return int(v)
@@ -40,7 +54,11 @@ def i(v):
 
 
 def b(v):
-    if pd.isna(v):
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     if isinstance(v, bool):
         return 1 if v else 0
@@ -87,6 +105,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
     ap.add_argument("--run-id", required=True, help="Target run_id for inserted forecast rows.")
     ap.add_argument("--forecast-file", default=None, help="Path to stats_model_forecasts_*.xlsx; defaults to latest.")
+    ap.add_argument("--forecast-parquet-file", default=None, help="Path to forecast_library.parquet; preferred over --forecast-file.")
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
 
@@ -104,15 +123,35 @@ def resolve_forecast_file(path_arg: Optional[str]) -> Path:
     raise FileNotFoundError("No stats_model_forecasts_*.xlsx found in data/processed.")
 
 
+def resolve_forecast_parquet(path_arg: Optional[str]) -> Optional[Path]:
+    if path_arg:
+        p = Path(path_arg)
+        return p.resolve() if p.is_absolute() else (BASE / p).resolve()
+    candidates = sorted(BASE.glob("outputs/*_run_forecasts/forecast_library.parquet"))
+    return candidates[-1].resolve() if candidates else None
+
+
 def main() -> int:
     args = parse_args()
     if not args.server:
         raise ValueError("--server is required")
 
-    forecast_file = resolve_forecast_file(args.forecast_file)
-    df = pd.read_excel(forecast_file, sheet_name="Forecast_Library")
+    forecast_parquet = None
+    if args.forecast_parquet_file:
+        forecast_parquet = resolve_forecast_parquet(args.forecast_parquet_file)
+    elif not args.forecast_file:
+        forecast_parquet = resolve_forecast_parquet(None)
+    forecast_file = resolve_forecast_file(args.forecast_file) if forecast_parquet is None else None
+    if forecast_parquet is not None and forecast_parquet.exists():
+        df = pd.read_parquet(forecast_parquet)
+        source_name = forecast_parquet.name
+        source_label = str(forecast_parquet)
+    else:
+        df = pd.read_excel(forecast_file, sheet_name="Forecast_Library")
+        source_name = forecast_file.name
+        source_label = str(forecast_file)
     if df.empty:
-        raise ValueError(f"No rows in Forecast_Library: {forecast_file}")
+        raise ValueError(f"No rows in forecast payload: {source_label}")
 
     rows = []
     for ix, r in df.iterrows():
@@ -149,7 +188,7 @@ def main() -> int:
                 i(r.get("horizon_months_ahead")),
                 b(r.get("recommended_model")),
                 s(r.get("product_bu_forecast_month_model_type")),
-                forecast_file.name,
+                source_name,
                 int(ix) + 2,
             )
         )
@@ -157,7 +196,8 @@ def main() -> int:
     run_dir = create_run_dir("load_forecast_only_to_sql")
     preview = {
         "run_id": args.run_id,
-        "forecast_file": str(forecast_file),
+        "forecast_file": str(forecast_file) if forecast_file is not None else None,
+        "forecast_parquet_file": str(forecast_parquet) if forecast_parquet is not None else None,
         "row_count": len(rows),
     }
     if args.dry_run:
@@ -181,12 +221,12 @@ def main() -> int:
             UPDATE dbo.dim_forecast_run SET source_file=?,run_label=COALESCE(run_label,?) WHERE run_id=?;
             IF @@ROWCOUNT=0 INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?);
             """,
-            forecast_file.name,
-            forecast_file.stem.replace("stats_model_forecasts_", ""),
+            source_name,
+            source_name.replace("stats_model_forecasts_", "").replace(".xlsx", "").replace(".parquet", ""),
             args.run_id,
             args.run_id,
-            forecast_file.name,
-            forecast_file.stem.replace("stats_model_forecasts_", ""),
+            source_name,
+            source_name.replace("stats_model_forecasts_", "").replace(".xlsx", "").replace(".parquet", ""),
         )
         cur.execute("DELETE FROM dbo.fact_forecast_monthly WHERE run_id = ?", args.run_id)
         many(
@@ -223,7 +263,7 @@ def main() -> int:
         "run_id": args.run_id,
         "row_count": len(rows),
         "load_batch_id": batch_id,
-        "forecast_file": forecast_file.name,
+        "forecast_file": source_name,
     }
     out = run_dir / "load_forecast_only_to_sql_result.json"
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")

@@ -9,6 +9,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.demand_forecast.run_ids import generate_run_id
+from src.demand_forecast.observability import (
+    build_stage_health_row,
+    evaluate_stage_gates,
+    read_stage_metrics,
+    write_pipeline_health,
+)
 from src.demand_forecast.sql import connect_sql, parse_sku_pairs_count, record_stage_run
 from src.demand_forecast.config import load_sql_defaults
 
@@ -30,7 +36,17 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--database", default=SQL_DEFAULTS.database)
     ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
     ap.add_argument("--data-source", choices=["sql", "auto", "excel"], default="sql")
+    ap.add_argument("--fallback-policy", choices=["never", "manual", "auto"], default="never")
+    ap.add_argument("--max-workers", type=int, default=None, help="Max worker processes for parallel SKU/candidate stages.")
     ap.add_argument("--run-id", default=None, help="Optional explicit run_id. Default generates RUN_YYYYMMDD_HHMMSSZ.")
+    ap.add_argument("--gate-policy", choices=["off", "warn", "fail"], default="warn")
+    ap.add_argument("--max-skip-rate", type=float, default=None, help="Optional per-stage skip-rate gate in [0,1].")
+    ap.add_argument(
+        "--max-stage-runtime-seconds",
+        type=float,
+        default=None,
+        help="Optional per-stage runtime gate in seconds.",
+    )
     ap.add_argument(
         "--sku-pairs",
         default="",
@@ -105,30 +121,98 @@ def _latest_stats_workbook() -> Path:
     return files[-1]
 
 
+def _latest_stage_run_dir(stage_suffix: str) -> Path:
+    candidates = sorted(BASE.glob(f"outputs/*_{stage_suffix}"))
+    if not candidates:
+        raise FileNotFoundError(f"No outputs dir found for stage suffix '{stage_suffix}'.")
+    return candidates[-1]
+
+
+def _query_row_count(args: argparse.Namespace, sql: str, params: list[object]) -> int:
+    conn = connect_sql(args.server, args.database, args.driver)
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        row = cur.fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        conn.close()
+
+
+def _assert_contract_rows(
+    args: argparse.Namespace,
+    run_id: str,
+    *,
+    stage_name: str,
+    object_name: str,
+    sql: str,
+    params: list[object],
+    min_rows: int = 1,
+) -> None:
+    count = _query_row_count(args, sql, params)
+    print(f"[contract] {stage_name}: {object_name} rows for run_id={run_id}: {count}")
+    if count < min_rows:
+        raise RuntimeError(
+            f"Stage contract failed for {stage_name}: expected at least {min_rows} row(s) in "
+            f"{object_name} for run_id={run_id}, found {count}."
+        )
+
+
 def main() -> int:
     args = parse_args()
+    if args.max_skip_rate is not None and not (0.0 <= args.max_skip_rate <= 1.0):
+        raise ValueError("--max-skip-rate must be between 0 and 1.")
+    if args.max_stage_runtime_seconds is not None and args.max_stage_runtime_seconds < 0:
+        raise ValueError("--max-stage-runtime-seconds must be >= 0.")
     run_id = args.run_id or generate_run_id()
     print(f"Pipeline run_id: {run_id}")
     subset_count = parse_sku_pairs_count(args.sku_pairs)
 
     sql_args = _sql_args(args)
+    stage_run_dirs: dict[str, Path] = {}
+    stage_error: Optional[Exception] = None
 
     # Stage 1: order selector (reads SQL/excel based on --data-source, outputs workbook).
     def _stage1() -> None:
         cmd_order = [
             sys.executable,
-            "scripts/run_order_selector.py",
+            "-m",
+            "scripts.forecast.run_order_selector",
             "--data-source",
             args.data_source,
+            "--fallback-policy",
+            args.fallback_policy,
             "--write-mode",
             "db",
             *sql_args,
         ]
         if args.sku_pairs:
             cmd_order += ["--sku-pairs", args.sku_pairs]
+        if args.max_workers is not None:
+            cmd_order += ["--max-workers", str(args.max_workers)]
         _run(cmd_order)
+        order_run_dir = _latest_stage_run_dir("run_order_selector")
+        stage_run_dirs["order_selector"] = order_run_dir
+        order_parquet = order_run_dir / "order_search_summary.parquet"
         _run(
-            [sys.executable, "scripts/load_order_summary_only_to_sql.py", "--run-id", run_id, *sql_args]
+            [
+                sys.executable,
+                "-m",
+                "scripts.sql.load_order_summary_only_to_sql",
+                "--run-id",
+                run_id,
+                "--order-parquet-file",
+                str(order_parquet),
+                *sql_args,
+            ]
+        )
+        _assert_contract_rows(
+            args,
+            run_id,
+            stage_name="order_selector",
+            object_name="dbo.fact_order_search_summary",
+            sql="SELECT COUNT(*) FROM dbo.fact_order_search_summary WHERE run_id = ?",
+            params=[run_id],
         )
     _run_stage(args, run_id, "order_selector", _stage1, subset_key_count=subset_count)
 
@@ -136,9 +220,12 @@ def main() -> int:
     def _stage2() -> None:
         cmd_multi = [
             sys.executable,
-            "scripts/run_multi_sku_engine.py",
+            "-m",
+            "scripts.forecast.run_multi_sku_engine",
             "--data-source",
             args.data_source,
+            "--fallback-policy",
+            args.fallback_policy,
             "--model-run-id",
             run_id,
             "--write-mode",
@@ -147,9 +234,39 @@ def main() -> int:
         ]
         if args.sku_pairs:
             cmd_multi += ["--sku-pairs", args.sku_pairs]
+        if args.max_workers is not None:
+            cmd_multi += ["--max-workers", str(args.max_workers)]
         _run(cmd_multi)
+        multi_run_dir = _latest_stage_run_dir("run_multi_sku_engine")
+        stage_run_dirs["multi_sku_engine"] = multi_run_dir
+        multi_parquet_dir = multi_run_dir / "multi_sku_parquet"
         _run(
-            [sys.executable, "scripts/load_multi_sku_only_to_sql.py", "--model-run-id", run_id, *sql_args]
+            [
+                sys.executable,
+                "-m",
+                "scripts.sql.load_multi_sku_only_to_sql",
+                "--model-run-id",
+                run_id,
+                "--multi-parquet-dir",
+                str(multi_parquet_dir),
+                *sql_args,
+            ]
+        )
+        _assert_contract_rows(
+            args,
+            run_id,
+            stage_name="multi_sku_engine",
+            object_name="dbo.fact_model_summary",
+            sql="SELECT COUNT(*) FROM dbo.fact_model_summary WHERE run_id = ?",
+            params=[run_id],
+        )
+        _assert_contract_rows(
+            args,
+            run_id,
+            stage_name="multi_sku_engine",
+            object_name="dbo.fact_holdout_forecast_actuals",
+            sql="SELECT COUNT(*) FROM dbo.fact_holdout_forecast_actuals WHERE run_id = ?",
+            params=[run_id],
         )
     _run_stage(args, run_id, "multi_sku_engine", _stage2, subset_key_count=subset_count)
 
@@ -157,9 +274,12 @@ def main() -> int:
     def _stage3() -> None:
         cmd_fc = [
             sys.executable,
-            "scripts/run_forecasts.py",
+            "-m",
+            "scripts.forecast.run_forecasts",
             "--data-source",
             args.data_source,
+            "--fallback-policy",
+            args.fallback_policy,
             "--model-run-id",
             run_id,
             "--write-mode",
@@ -168,22 +288,76 @@ def main() -> int:
         ]
         if args.sku_pairs:
             cmd_fc += ["--sku-pairs", args.sku_pairs]
+        if args.max_workers is not None:
+            cmd_fc += ["--max-workers", str(args.max_workers)]
         _run(cmd_fc)
-
-        stats_file = _latest_stats_workbook()
+        forecast_run_dir = _latest_stage_run_dir("run_forecasts")
+        stage_run_dirs["run_forecasts"] = forecast_run_dir
+        forecast_parquet = forecast_run_dir / "forecast_library.parquet"
         _run(
             [
                 sys.executable,
-                "scripts/load_forecast_only_to_sql.py",
+                "-m",
+                "scripts.sql.load_forecast_only_to_sql",
                 "--run-id",
                 run_id,
-                "--forecast-file",
-                str(stats_file),
+                "--forecast-parquet-file",
+                str(forecast_parquet),
                 *sql_args,
             ]
         )
-    _run_stage(args, run_id, "run_forecasts", _stage3, subset_key_count=subset_count)
+        _assert_contract_rows(
+            args,
+            run_id,
+            stage_name="run_forecasts",
+            object_name="dbo.fact_forecast_monthly",
+            sql="SELECT COUNT(*) FROM dbo.fact_forecast_monthly WHERE run_id = ?",
+            params=[run_id],
+        )
+    try:
+        _run_stage(args, run_id, "order_selector", _stage1, subset_key_count=subset_count)
+        _run_stage(args, run_id, "multi_sku_engine", _stage2, subset_key_count=subset_count)
+        _run_stage(args, run_id, "run_forecasts", _stage3, subset_key_count=subset_count)
+    except Exception as exc:
+        stage_error = exc
+    stage_rows = []
+    for stage_name in ["order_selector", "multi_sku_engine", "run_forecasts"]:
+        run_dir = stage_run_dirs.get(stage_name)
+        if run_dir is None:
+            continue
+        try:
+            payload = read_stage_metrics(run_dir)
+            stage_rows.append(build_stage_health_row(run_id, payload))
+        except Exception as exc:
+            print(f"[WARN] Failed to load stage metrics for {stage_name}: {exc}")
+    breaches = []
+    if args.gate_policy != "off":
+        breaches = evaluate_stage_gates(
+            stage_rows,
+            max_skip_rate=args.max_skip_rate,
+            max_runtime_seconds=args.max_stage_runtime_seconds,
+        )
+    health_dir = BASE / "outputs" / f"{run_id}_pipeline_health"
+    health_json, health_csv = write_pipeline_health(
+        output_dir=health_dir,
+        run_id=run_id,
+        stage_rows=stage_rows,
+        breaches=breaches,
+        gate_policy=args.gate_policy,
+    )
+    print(f"Pipeline health summary: {health_json}")
+    print(f"Pipeline health stage table: {health_csv}")
+    if breaches:
+        for breach in breaches:
+            print(
+                f"[GATE] {breach['stage_name']} {breach['gate_name']}: "
+                f"{breach['actual']} (threshold={breach['threshold']})"
+            )
+        if args.gate_policy == "fail":
+            raise RuntimeError("Operational gate failure(s) detected; see health_summary.json")
 
+    if stage_error is not None:
+        raise stage_error
     print(f"Completed pipeline run_id={run_id}")
     return 0
 

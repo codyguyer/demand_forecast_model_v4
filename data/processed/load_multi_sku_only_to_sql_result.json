@@ -1,14 +1,14 @@
 {
-  "load_batch_id": "d3db157e-f662-43f2-8ff9-377572f4d0c4",
-  "run_id": "RUN_20260212_161500Z",
+  "load_batch_id": "2842c590-5a1f-4c02-a701-91657841181a",
+  "run_id": "RUN_20260212_CASEWORK_REFRESH_OLDSET",
   "scope": "multi_sku_only",
   "source_multi_file": "multi_sku_engine.xlsx",
   "rowcounts": {
-    "model_summary": 269,
-    "recommended_summary": 269,
-    "model_rankings": 3953,
-    "holdout": 41592,
-    "holdout_detail": 62555,
-    "skipped_products": 103
+    "model_summary": 4,
+    "recommended_summary": 4,
+    "model_rankings": 84,
+    "holdout": 1008,
+    "holdout_detail": 1440,
+    "skipped_products": 0
   }
 }

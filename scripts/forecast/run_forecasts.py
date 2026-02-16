@@ -9,6 +9,7 @@ import io
 import json
 import os
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -49,6 +50,23 @@ from src.demand_forecast.exog import (
 )
 from src.demand_forecast.metrics import compute_wape, month_diff, safe_nanmean
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.contracts import (
+    CONTRACT_SCHEMA_VERSION,
+    FORECAST_INPUT_CONTRACT,
+    MODEL_SUMMARY_CONTRACT,
+    ORDER_SUMMARY_CONTRACT,
+    validate_dataframe_contract,
+)
+from src.demand_forecast.preflight import (
+    ExcelDependency,
+    SqlDependency,
+    allows_implicit_excel_fallback,
+    check_excel_dependencies,
+    check_sql_dependencies,
+    required_preflight_passed,
+    validate_fallback_policy,
+    write_preflight_artifact,
+)
 from src.demand_forecast.run_ids import generate_run_id
 from src.demand_forecast.runtime_paths import (
     create_run_dir,
@@ -56,6 +74,11 @@ from src.demand_forecast.runtime_paths import (
     resolve_input_file,
     resolve_optional_input_file,
 )
+from src.demand_forecast.stage_outputs import (
+    build_forecast_output_filename as _build_forecast_output_filename_shared,
+    write_forecast_library_excel,
+)
+from src.demand_forecast.observability import write_stage_metrics
 
 
 # ===========================
@@ -163,22 +186,18 @@ FAMILY_STORY_SNIPPETS = {
 
 
 def _build_output_filename(base_name: Union[str, Path], first_forecast_dt: Optional[pd.Timestamp]) -> Path:
-    """Append YYYY-Mon suffix to the base filename using first forecast month."""
-    base_path = Path(base_name)
-    if first_forecast_dt is None or pd.isna(first_forecast_dt):
-        return base_path
-    try:
-        suffix = first_forecast_dt.strftime("%Y-%b")
-    except Exception:
-        return base_path
-    if base_path.suffix:
-        return base_path.with_name(f"{base_path.stem}_{suffix}{base_path.suffix}")
-    return base_path.with_name(f"{base_path.name}_{suffix}")
+    return _build_forecast_output_filename_shared(base_name, first_forecast_dt)
 
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate forecast variants per SKU.")
     parser.add_argument("--data-source", choices=["auto", "excel", "sql"], default="sql")
+    parser.add_argument(
+        "--fallback-policy",
+        choices=["never", "manual", "auto"],
+        default="never",
+        help="Controls SQL->Excel fallback behavior when --data-source auto.",
+    )
     parser.add_argument(
         "--write-mode",
         choices=["db", "excel", "both"],
@@ -193,6 +212,12 @@ def _parse_args() -> argparse.Namespace:
         "--sku-pairs",
         default="",
         help='Optional comma-separated Product:Division filter, e.g. "204:D100,224:D100".',
+    )
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=None,
+        help="Max worker processes for per-SKU forecast generation. Default uses a conservative auto cap.",
     )
     return parser.parse_args()
 
@@ -957,10 +982,11 @@ def _load_manual_order_overrides_sql(conn) -> Dict[Tuple[str, str], Tuple[Tuple[
 def load_orders_map(path: str, overrides_path: Optional[str] = None) -> Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]]:
     """Load per-SKU SARIMA orders from Excel."""
     df_orders = pd.read_excel(path)
-    required_cols = {COL_PRODUCT, COL_DIVISION, "Chosen_Order", "Chosen_Seasonal_Order"}
-    if not required_cols.issubset(df_orders.columns):
-        missing = required_cols - set(df_orders.columns)
-        raise ValueError(f"Missing required columns in {path}: {missing}")
+    df_orders = validate_dataframe_contract(
+        df_orders,
+        ORDER_SUMMARY_CONTRACT,
+        source_name=str(path),
+    )
 
     orders_map: Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]] = {}
     for _, row in df_orders.iterrows():
@@ -992,6 +1018,11 @@ def load_orders_map_sql(conn, run_id: str, overrides_path: Optional[str] = None)
     )
     if df_orders.empty:
         raise ValueError(f"No order_search_summary rows found for run_id={run_id}")
+    df_orders = validate_dataframe_contract(
+        df_orders,
+        ORDER_SUMMARY_CONTRACT,
+        source_name=f"sql_fact_order_search_summary:{run_id}",
+    )
 
     orders_map: Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]] = {}
     for _, row in df_orders.iterrows():
@@ -1052,10 +1083,9 @@ def load_model_choices(path: str) -> Dict[Tuple[str, str], dict]:
     Returns {(Product, Division): {"model": str, "reg_name": str|None, "reg_lag": int|None, "best_nonbaseline": {...}}}
     """
     xls = pd.ExcelFile(path)
-    if "Model_Summary" in xls.sheet_names:
-        df = pd.read_excel(xls, sheet_name="Model_Summary")
-    else:
-        df = pd.read_excel(xls, sheet_name=xls.sheet_names[0])
+    if "Model_Summary" not in xls.sheet_names:
+        raise ValueError(f"Missing required sheet 'Model_Summary' in {path}")
+    df = pd.read_excel(xls, sheet_name="Model_Summary")
 
     recommended_map = {}
     if "recommended_model_summary" in xls.sheet_names:
@@ -1066,10 +1096,11 @@ def load_model_choices(path: str) -> Dict[Tuple[str, str], dict]:
                 normalize_key(row[COL_PRODUCT], row[COL_DIVISION]): row["Recommended_Model"]
                 for _, row in df_rec.iterrows()
             }
-    required_cols = {COL_PRODUCT, COL_DIVISION, "Chosen_Model"}
-    if not required_cols.issubset(df.columns):
-        missing = required_cols - set(df.columns)
-        raise ValueError(f"Missing required columns in {path}: {missing}")
+    df = validate_dataframe_contract(
+        df,
+        MODEL_SUMMARY_CONTRACT,
+        source_name=f"{path}:Model_Summary",
+    )
 
     choices: Dict[Tuple[str, str], dict] = {}
     for _, row in df.iterrows():
@@ -1146,6 +1177,23 @@ def load_model_choices_sql(conn, run_id: str) -> Dict[Tuple[str, str], dict]:
     )
     if ms.empty:
         raise ValueError(f"No model_summary rows found for run_id={run_id}")
+    ms = validate_dataframe_contract(
+        ms.rename(
+            columns={
+                "product_code": "Product",
+                "bu_code": "Division",
+                "chosen_model": "Chosen_Model",
+            }
+        ),
+        MODEL_SUMMARY_CONTRACT,
+        source_name=f"sql_fact_model_summary:{run_id}",
+    ).rename(
+        columns={
+            "Product": "product_code",
+            "Division": "bu_code",
+            "Chosen_Model": "chosen_model",
+        }
+    )
     rec = pd.read_sql_query(
         "SELECT product_code, bu_code, recommended_model FROM dbo.fact_recommended_model_summary WHERE run_id = ?",
         conn,
@@ -1514,6 +1562,45 @@ def _forecast_ml_recursive(
 
     index = pd.date_range(start=last_date + pd.DateOffset(months=1), periods=horizon, freq="MS")
     return pd.Series(preds, index=index)
+
+
+def baseline_forecast_for_snapshot(
+    actuals_series: pd.Series,
+    snapshot_month: pd.Timestamp,
+    horizon: int,
+) -> Optional[pd.Series]:
+    """
+    Build a baseline recursive ML forecast from actuals available at a given snapshot.
+    Used by the pipeline-ML challenger to create baseline features for train/future rows.
+    """
+    snapshot_ts = pd.Timestamp(snapshot_month).to_period("M").to_timestamp()
+    cutoff = snapshot_ts - pd.DateOffset(months=1)
+
+    history = pd.Series(actuals_series).copy()
+    history.index = pd.to_datetime(history.index).to_period("M").to_timestamp()
+    history = history.sort_index()
+    history = history[history.index <= cutoff].dropna().astype(float)
+    if history.empty or horizon <= 0:
+        return None
+
+    features = _build_ml_features(history)
+    df_ml = pd.concat([features, history.rename("y")], axis=1).dropna()
+    if len(df_ml) <= 5:
+        return None
+
+    try:
+        model = GradientBoostingRegressor(random_state=42)
+        model.fit(df_ml.drop(columns=["y"]), df_ml["y"])
+        feature_columns = list(df_ml.drop(columns=["y"]).columns)
+        return _forecast_ml_recursive(
+            model=model,
+            y_history=list(history.values),
+            last_date=history.index.max(),
+            horizon=horizon,
+            feature_columns=feature_columns,
+        )
+    except Exception:
+        return None
 
 
 def _prepare_prophet_df(y: pd.Series) -> pd.DataFrame:
@@ -2769,17 +2856,30 @@ def _build_blended_softmax_forecast(
         if not weights:
             continue
 
-        total = 0.0
-        weight_sum = 0.0
-        weight_items = list(weights.items()) if weights else []
-        weight_items = sorted(weight_items, key=lambda item: (-item[1], item[0]))
-        top_families = [family for family, _ in weight_items[:2]]
+        available: List[Tuple[str, float, float]] = []
         for family, weight in weights.items():
             fc_val = forecast_map.get((family, horizon))
             if fc_val is None or not np.isfinite(fc_val):
                 continue
+            if not np.isfinite(weight) or weight < 0:
+                continue
+            available.append((family, float(weight), float(fc_val)))
+
+        if not available:
+            continue
+
+        avail_weight_sum = float(sum(weight for _, weight, _ in available))
+        if avail_weight_sum > 0:
+            normalized = [(family, weight / avail_weight_sum, fc_val) for family, weight, fc_val in available]
+        else:
+            equal = 1.0 / len(available)
+            normalized = [(family, equal, fc_val) for family, _, fc_val in available]
+
+        weight_items = sorted(((family, weight) for family, weight, _ in normalized), key=lambda item: (-item[1], item[0]))
+        top_families = [family for family, _ in weight_items[:2]]
+        total = 0.0
+        for family, weight, fc_val in normalized:
             total += weight * fc_val
-            weight_sum += weight
             key = (horizon, family)
             if source != "holdout_horizon" or key not in existing_keys:
                 weight_rows.append({
@@ -2792,11 +2892,9 @@ def _build_blended_softmax_forecast(
                     "Tau": BLEND_SOFTMAX_TAU,
                     "Weight_Source": source,
                 })
-        if weight_sum <= BLEND_EPS:
-            continue
         blended_rows.append({
             "forecast_month": fc_ok.loc[fc_ok["horizon"] == horizon, "forecast_month"].iloc[0],
-            "forecast_value": total / weight_sum,
+            "forecast_value": total,
             "lower_ci": np.nan,
             "upper_ci": np.nan,
             "model_group": BLEND_MODEL_NAME,
@@ -2841,8 +2939,183 @@ def _print_total_runtime(start_time: float) -> None:
     print(f"Total runtime: {elapsed:,.2f} seconds ({minutes:,.2f} minutes)")
 
 
+def _resolve_max_workers(max_workers: Optional[int], sku_count: int, total_rows: int) -> int:
+    if sku_count <= 1:
+        return 1
+    cpu = os.cpu_count() or 2
+    auto_cap = max(1, min(cpu // 2, 6))
+    if total_rows > 300_000:
+        auto_cap = min(auto_cap, 3)
+    requested = auto_cap if max_workers is None else max_workers
+    if requested < 1:
+        raise ValueError("--max-workers must be >= 1")
+    return max(1, min(requested, sku_count))
+
+
+def _run_sku_forecast_task(task: dict) -> dict:
+    prod = task["prod"]
+    div = task["div"]
+    idx = task["idx"]
+    total_skus = task["total_skus"]
+    choice = task["choice"]
+    order = task["order"]
+    seasonal_order = task["seasonal_order"]
+    df_sku = task["df_sku"]
+    summary_product = task["summary_product"]
+    pipeline_history = task["pipeline_history"]
+    feature_mode = task["feature_mode"]
+    pipeline_reason = task["pipeline_reason"]
+    holdout_ts_all = task["holdout_ts_all"]
+    output_run_id = task["output_run_id"]
+
+    df_features = engineer_regressors(df_sku)
+    y = df_features[COL_ACTUALS].astype(float)
+    last_actual_dt = y.dropna().index.max()
+    if pd.isna(last_actual_dt):
+        return {"idx": idx, "prod": prod, "div": div, "status": "skip", "message": "Skipping: no actuals available."}
+
+    y_nonnull = y.dropna()
+    history_months = len(y_nonnull)
+    nonzero_mask = y_nonnull != 0
+    first_nonzero_dt = y_nonnull[nonzero_mask].index.min() if nonzero_mask.any() else None
+    if first_nonzero_dt is not None:
+        months_since_first_nonzero = (
+            last_actual_dt.to_period("M") - first_nonzero_dt.to_period("M")
+        ).n
+    else:
+        months_since_first_nonzero = -1
+    allow_sarima = history_months >= 12 and months_since_first_nonzero >= 11
+    allow_sarimax = history_months >= 36 and allow_sarima
+    allow_ets = True
+    allow_ets_seasonal = history_months >= 24
+
+    freq = y.index.freq or pd.infer_freq(y.index)
+    if freq is None:
+        freq = "MS"
+    freq = to_offset(freq)
+    forecast_index = pd.date_range(start=last_actual_dt + freq, periods=FORECAST_HORIZON, freq=freq)
+
+    reg_name = choice.get("reg_name")
+    reg_lag = choice.get("reg_lag")
+    exog_series = get_exog_series(df_features, reg_name, reg_lag)
+    if allow_sarimax and exog_series is None:
+        reg_name, reg_lag, exog_series = select_default_regressor(df_features)
+    if not allow_sarimax:
+        exog_series = None
+
+    status_reasons = {}
+    if not allow_sarima:
+        status_reasons["baseline_sarima"] = (
+            "N/A: history <12 months or first non-zero actual is <12 months ago."
+        )
+    if not allow_sarimax:
+        if history_months < 36:
+            status_reasons["with_regressor"] = "N/A: history <36 months; SARIMAX disabled."
+        else:
+            status_reasons["with_regressor"] = "N/A: SARIMA prerequisites not met."
+    elif exog_series is None:
+        status_reasons["with_regressor"] = "N/A: no regressor selected or exog unavailable."
+
+    allow_ml = ENABLE_ML_CHALLENGER
+    use_pipeline_ml = False
+    if not allow_ml:
+        status_reasons["ml_gbr"] = "N/A: ML challenger disabled."
+        status_reasons["ml_gbr_pipeline"] = "N/A: ML challenger disabled."
+    else:
+        local_pipeline_reason = pipeline_reason
+        if summary_product.empty and not local_pipeline_reason:
+            local_pipeline_reason = "No summary data for product/BU."
+        if pipeline_history.empty and not local_pipeline_reason:
+            local_pipeline_reason = "No pipeline history rows."
+        if local_pipeline_reason:
+            status_reasons["ml_gbr_pipeline"] = local_pipeline_reason
+        if feature_mode is not None and not local_pipeline_reason:
+            use_pipeline_ml = True
+        else:
+            status_reasons.setdefault("ml_gbr", "Using legacy ML (no pipeline data).")
+
+    allow_prophet = ENABLE_PROPHET_CHALLENGER and PROPHET_AVAILABLE
+    if not ENABLE_PROPHET_CHALLENGER:
+        status_reasons["prophet"] = "N/A: Prophet challenger disabled."
+    elif not PROPHET_AVAILABLE:
+        status_reasons["prophet"] = "N/A: Prophet not installed."
+
+    fc_df = generate_forecast_variants(
+        y=y,
+        product_id=prod,
+        bu_id=div,
+        sarima_order=order,
+        seasonal_order=seasonal_order,
+        forecast_index=forecast_index,
+        exog_series=exog_series,
+        regressor_name=reg_name,
+        regressor_lag=reg_lag,
+        pipeline_history=pipeline_history,
+        feature_mode=feature_mode,
+        summary_df=summary_product,
+        use_pipeline_ml=use_pipeline_ml,
+        allow_sarima=allow_sarima,
+        allow_sarimax=allow_sarimax,
+        allow_ets=allow_ets,
+        allow_ets_seasonal=allow_ets_seasonal,
+        allow_ml=allow_ml,
+        allow_prophet=allow_prophet,
+        status_reasons=status_reasons,
+        run_id=output_run_id,
+    )
+    if fc_df.empty:
+        return {"idx": idx, "prod": prod, "div": div, "status": "skip", "message": "No forecasts generated for this SKU (all variants failed)."}
+
+    weights_by_horizon, overall_weights, weight_rows = _compute_holdout_weights(
+        holdout_ts_all,
+        prod,
+        div,
+        tau=BLEND_SOFTMAX_TAU,
+    )
+    weight_rows_used = []
+    if weights_by_horizon or overall_weights:
+        sarimax_max_abs = None
+        if "sarimax_max_abs_param" in fc_df.columns:
+            sarimax_vals = fc_df.loc[
+                fc_df["model_type"] == "SARIMAX", "sarimax_max_abs_param"
+            ].dropna()
+            if not sarimax_vals.empty:
+                sarimax_max_abs = float(sarimax_vals.max())
+        if sarimax_max_abs and np.isfinite(sarimax_max_abs) and sarimax_max_abs > 0:
+            sarimax_penalty = min(1.0, BLEND_PARAM_CAP / sarimax_max_abs)
+        else:
+            sarimax_penalty = 1.0
+        blended_df, weight_rows_used = _build_blended_softmax_forecast(
+            fc_df,
+            prod,
+            div,
+            weights_by_horizon,
+            overall_weights,
+            weight_rows,
+            sarimax_penalty=sarimax_penalty,
+        )
+        if not blended_df.empty:
+            fc_df = pd.concat([fc_df, blended_df], ignore_index=True)
+
+    recommended_group = _model_group_from_choice(choice)
+    fc_df = _apply_recommended_model_flags(fc_df, recommended_group)
+    return {
+        "idx": idx,
+        "prod": prod,
+        "div": div,
+        "status": "ok",
+        "message": f"Generated {fc_df['model_group'].nunique()} model variants.",
+        "fc_df": fc_df,
+        "weight_rows": weight_rows_used,
+        "total_skus": total_skus,
+    }
+
+
 def main():
+    start_time = time.perf_counter()
     args = _parse_args()
+    fallback_policy = validate_fallback_policy(args.data_source, args.fallback_policy)
+    allow_auto_fallback = allows_implicit_excel_fallback(args.data_source, fallback_policy)
     run_dir = create_run_dir("run_forecasts")
     output_run_id = args.model_run_id or generate_run_id()
     input_file = None
@@ -2876,6 +3149,139 @@ def main():
         print("Prophet challenger disabled (ENABLE_PROPHET_CHALLENGER=False) - skipping Prophet candidate evaluation.")
 
     print(f"Loading data (source={args.data_source})...")
+    preflight_checks = []
+    if args.data_source in {"excel", "auto"}:
+        actuals_candidate = resolve_optional_input_file("all_products_actuals_and_bookings.xlsx") or INPUT_FILE
+        summary_candidate = resolve_optional_input_file("multi_sku_engine.xlsx") or SUMMARY_FILE
+        order_candidate = resolve_optional_input_file("order_search_summary.xlsx") or ORDER_FILE
+        catalog_candidate = resolve_optional_input_file("product_catalog_master.xlsx") or PRODUCT_CATALOG_PATH
+        notes_candidate = resolve_optional_input_file("sarima_order_overrides.xlsx") or NOTES_FILE
+        preflight_checks.extend(
+            check_excel_dependencies(
+                [
+                    ExcelDependency(
+                        name="actuals_workbook",
+                        path=actuals_candidate,
+                        required=(args.data_source == "excel"),
+                        required_columns=[COL_PRODUCT, COL_DIVISION, COL_DATE, COL_ACTUALS],
+                    ),
+                    ExcelDependency(
+                        name="model_summary_workbook",
+                        path=summary_candidate,
+                        required=(args.data_source == "excel"),
+                        sheet="Model_Summary",
+                        required_columns=[COL_PRODUCT, COL_DIVISION, "Chosen_Model"],
+                    ),
+                    ExcelDependency(
+                        name="order_summary_workbook",
+                        path=order_candidate,
+                        required=(args.data_source == "excel"),
+                        required_columns=[COL_PRODUCT, COL_DIVISION, "Chosen_Order", "Chosen_Seasonal_Order"],
+                    ),
+                    ExcelDependency(
+                        name="product_catalog_workbook",
+                        path=catalog_candidate,
+                        required=(args.data_source == "excel"),
+                    ),
+                    ExcelDependency(
+                        name="order_override_optional",
+                        path=notes_candidate,
+                        required=False,
+                    ),
+                ]
+            )
+        )
+
+    if args.data_source in {"sql", "auto"}:
+        sql_required = not allow_auto_fallback
+        try:
+            sql_conn = _connect_sql(args.server, args.database, args.driver)
+            preflight_checks.extend(
+                check_sql_dependencies(
+                    sql_conn,
+                    [
+                        SqlDependency(
+                            table="dbo.fact_actuals_monthly",
+                            required_columns=["product_code", "bu_code", "month_start", "actuals", "bookings"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_holdout_forecast_actuals",
+                            required_columns=["run_id", "product_code", "bu_code", "model", "forecast_date", "actual", "forecast"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_model_summary",
+                            required_columns=["run_id", "product_code", "bu_code", "chosen_model"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_order_search_summary",
+                            required_columns=["run_id", "product_code", "bu_code", "chosen_order", "chosen_seasonal_order"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.dim_product",
+                            required_columns=["product_code", "business_unit_code", "salesforce_feature_mode"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_sf_product_reference_raw",
+                            required_columns=["group_key", "business_unit_code", "salesforce_product_name"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_salesforce_pipeline_snapshot_raw",
+                            required_columns=["source_file", "month_value", "product_code", "business_unit", "row_payload_json"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_recommended_model_summary",
+                            required_columns=["run_id", "product_code", "bu_code", "recommended_model"],
+                            required=False,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_pipeline_stage_run",
+                            required_columns=["run_id", "stage_name", "stage_status"],
+                            required=False,
+                        ),
+                        SqlDependency(
+                            table="dbo.dim_forecast_run",
+                            required_columns=["run_id", "run_created_at"],
+                            required=False,
+                        ),
+                    ],
+                )
+            )
+        except Exception as exc:
+            preflight_checks.append(
+                {
+                    "kind": "sql",
+                    "name": "connection",
+                    "required": sql_required,
+                    "status": "error",
+                    "message": f"SQL connection failed: {exc}",
+                    "missing": [],
+                    "details": {"server": args.server, "database": args.database},
+                }
+            )
+        finally:
+            if sql_conn is not None:
+                sql_conn.close()
+                sql_conn = None
+
+    write_preflight_artifact(
+        run_dir=run_dir,
+        stage_name="run_forecasts",
+        data_source=args.data_source,
+        fallback_policy=fallback_policy,
+        checks=preflight_checks,
+        contract_schema_version=CONTRACT_SCHEMA_VERSION,
+    )
+    print(f"Wrote preflight artifact: {run_dir / 'preflight.json'}")
+    if not required_preflight_passed(preflight_checks):
+        raise RuntimeError(f"Preflight failed for run_forecasts. See {run_dir / 'preflight.json'}")
+
     summary_full = pd.DataFrame()
     source_used = None
     if args.data_source in {"auto", "sql"}:
@@ -2892,8 +3298,12 @@ def main():
             sf_reference = _load_sf_product_reference_sql(sql_conn)
             source_used = "sql"
         except Exception as exc:
-            if args.data_source == "sql":
-                raise
+            if args.data_source == "sql" or not allow_auto_fallback:
+                raise RuntimeError(
+                    "SQL input load failed and implicit fallback is disabled. "
+                    "Use --data-source excel for explicit Excel mode, or enable "
+                    "--fallback-policy auto with --data-source auto."
+                ) from exc
             print(f"[WARN] SQL input load failed ({exc}); falling back to Excel inputs.")
         finally:
             if sql_conn is not None:
@@ -2901,6 +3311,10 @@ def main():
                 sql_conn = None
 
     if source_used is None:
+        if args.data_source == "auto" and not allow_auto_fallback:
+            raise RuntimeError(
+                "SQL input load did not succeed and fallback policy does not allow implicit Excel fallback."
+            )
         df_all = pd.read_excel(input_file)
         if SUMMARY_PATH.exists():
             summary_full = load_summary_report(SUMMARY_PATH)
@@ -2923,6 +3337,11 @@ def main():
     print(f"Using input source: {source_used}")
 
     df_all = aggregate_monthly_duplicates(df_all)
+    df_all = validate_dataframe_contract(
+        df_all,
+        FORECAST_INPUT_CONTRACT,
+        source_name=f"{source_used}_actuals",
+    )
     cutoff = last_completed_month()
     df_all = filter_to_completed_months(df_all, cutoff=cutoff)
     print(f"Filtering actuals/bookings to completed months through {cutoff.date()}.")
@@ -3005,22 +3424,20 @@ def main():
     sku_groups = df_all.groupby([COL_PRODUCT, COL_DIVISION], dropna=False)
     total_skus = len(sku_groups)
     print(f"Found {total_skus} product+division combinations.")
-
+    tasks = []
     for idx, ((prod, div), df_sku) in enumerate(sku_groups, start=1):
-        print(f"\n=== [{idx}/{total_skus}] {prod} / {div} ===")
         key = normalize_key(prod, div)
         choice = model_choices.get(key)
         order_pair = orders_map.get(key)
-
         if choice is None:
+            print(f"\n=== [{idx}/{total_skus}] {prod} / {div} ===")
             print("  Skipping: no chosen model found in summary file.")
             continue
         if order_pair is None:
+            print(f"\n=== [{idx}/{total_skus}] {prod} / {div} ===")
             print("  Skipping: no SARIMA order found in order file.")
             continue
-
         order, seasonal_order = order_pair
-        df_sku = df_sku.set_index(COL_DATE)
         summary_product = filter_summary_product(summary_full, prod, div)
         feature_mode = None
         pipeline_history = pd.DataFrame()
@@ -3041,151 +3458,119 @@ def main():
                 )
             else:
                 pipeline_reason = pipeline_reason or "No pipeline files available."
-        df_features = engineer_regressors(df_sku)
-
-        y = df_features[COL_ACTUALS].astype(float)
-        last_actual_dt = y.dropna().index.max()
-        if pd.isna(last_actual_dt):
-            print("  Skipping: no actuals available.")
-            continue
-        y_nonnull = y.dropna()
-        history_months = len(y_nonnull)
-        nonzero_mask = y_nonnull != 0
-        first_nonzero_dt = y_nonnull[nonzero_mask].index.min() if nonzero_mask.any() else None
-        if first_nonzero_dt is not None:
-            months_since_first_nonzero = (
-                last_actual_dt.to_period("M") - first_nonzero_dt.to_period("M")
-            ).n
-        else:
-            months_since_first_nonzero = -1
-        allow_sarima = history_months >= 12 and months_since_first_nonzero >= 11
-        allow_sarimax = history_months >= 36 and allow_sarima
-        allow_ets = True
-        allow_ets_seasonal = history_months >= 24
-        allow_ets_for_reco = history_months < 24
-
-        freq = y.index.freq or pd.infer_freq(y.index)
-        if freq is None:
-            freq = "MS"
-        freq = to_offset(freq)
-        forecast_index = pd.date_range(start=last_actual_dt + freq, periods=FORECAST_HORIZON, freq=freq)
-
-        reg_name = choice.get("reg_name")
-        reg_lag = choice.get("reg_lag")
-        exog_series = get_exog_series(df_features, reg_name, reg_lag)
-        if allow_sarimax and exog_series is None:
-            reg_name, reg_lag, exog_series = select_default_regressor(df_features)
-        if not allow_sarimax:
-            exog_series = None
-
-        status_reasons = {}
-        if not allow_sarima:
-            status_reasons["baseline_sarima"] = (
-                "N/A: history <12 months or first non-zero actual is <12 months ago."
-            )
-        if not allow_sarimax:
-            if history_months < 36:
-                status_reasons["with_regressor"] = "N/A: history <36 months; SARIMAX disabled."
-            else:
-                status_reasons["with_regressor"] = "N/A: SARIMA prerequisites not met."
-        elif exog_series is None:
-            status_reasons["with_regressor"] = "N/A: no regressor selected or exog unavailable."
-
-        allow_ml = ENABLE_ML_CHALLENGER
-        use_pipeline_ml = False
-        if not allow_ml:
-            status_reasons["ml_gbr"] = "N/A: ML challenger disabled."
-            status_reasons["ml_gbr_pipeline"] = "N/A: ML challenger disabled."
-        else:
-            if summary_product.empty and not pipeline_reason:
-                pipeline_reason = "No summary data for product/BU."
-            if pipeline_history.empty and not pipeline_reason:
-                pipeline_reason = "No pipeline history rows."
-            if pipeline_reason:
-                status_reasons["ml_gbr_pipeline"] = pipeline_reason
-            if feature_mode is not None and not pipeline_reason:
-                use_pipeline_ml = True
-            else:
-                status_reasons.setdefault("ml_gbr", "Using legacy ML (no pipeline data).")
-
-        allow_prophet = ENABLE_PROPHET_CHALLENGER and PROPHET_AVAILABLE
-        if not ENABLE_PROPHET_CHALLENGER:
-            status_reasons["prophet"] = "N/A: Prophet challenger disabled."
-        elif not PROPHET_AVAILABLE:
-            status_reasons["prophet"] = "N/A: Prophet not installed."
-
-        fc_df = generate_forecast_variants(
-            y=y,
-            product_id=prod,
-            bu_id=div,
-            sarima_order=order,
-            seasonal_order=seasonal_order,
-            forecast_index=forecast_index,
-            exog_series=exog_series,
-            regressor_name=reg_name,
-            regressor_lag=reg_lag,
-            pipeline_history=pipeline_history,
-            feature_mode=feature_mode,
-            summary_df=summary_product,
-            use_pipeline_ml=use_pipeline_ml,
-            allow_sarima=allow_sarima,
-            allow_sarimax=allow_sarimax,
-            allow_ets=allow_ets,
-            allow_ets_seasonal=allow_ets_seasonal,
-            allow_ml=allow_ml,
-            allow_prophet=allow_prophet,
-            status_reasons=status_reasons,
-            run_id=output_run_id,
+        tasks.append(
+            {
+                "idx": idx,
+                "total_skus": total_skus,
+                "prod": prod,
+                "div": div,
+                "choice": choice,
+                "order": order,
+                "seasonal_order": seasonal_order,
+                "df_sku": df_sku.set_index(COL_DATE),
+                "summary_product": summary_product,
+                "pipeline_history": pipeline_history,
+                "feature_mode": feature_mode,
+                "pipeline_reason": pipeline_reason,
+                "holdout_ts_all": holdout_ts_all,
+                "output_run_id": output_run_id,
+            }
         )
-        if fc_df.empty:
-            print("  No forecasts generated for this SKU (all variants failed).")
-            continue
 
-        weights_by_horizon, overall_weights, weight_rows = _compute_holdout_weights(
-            holdout_ts_all,
-            prod,
-            div,
-            tau=BLEND_SOFTMAX_TAU,
+    if not tasks:
+        print("No forecasts generated. Check inputs.")
+        elapsed = time.perf_counter() - start_time
+        write_stage_metrics(
+            run_dir=run_dir,
+            stage_name="run_forecasts",
+            runtime_seconds=elapsed,
+            metrics={
+                "input_rows": int(len(df_all)),
+                "output_rows": 0,
+                "sku_pairs_total": 0,
+                "skipped_sku_count": 0,
+                "skip_reasons": {"No tasks constructed": 1},
+                "model_family_utilization": {},
+                "row_counts": {"forecast_library": 0},
+            },
+            artifacts={},
         )
-        if weights_by_horizon or overall_weights:
-            sarimax_max_abs = None
-            if "sarimax_max_abs_param" in fc_df.columns:
-                sarimax_vals = fc_df.loc[
-                    fc_df["model_type"] == "SARIMAX", "sarimax_max_abs_param"
-                ].dropna()
-                if not sarimax_vals.empty:
-                    sarimax_max_abs = float(sarimax_vals.max())
-            if sarimax_max_abs and np.isfinite(sarimax_max_abs) and sarimax_max_abs > 0:
-                sarimax_penalty = min(1.0, BLEND_PARAM_CAP / sarimax_max_abs)
-            else:
-                sarimax_penalty = 1.0
-            if sarimax_penalty < 1.0:
-                print(
-                    f"  Applying SARIMAX penalty {sarimax_penalty:.2e} "
-                    f"(max abs param {sarimax_max_abs:.3e})."
+        return 0
+
+    workers = _resolve_max_workers(args.max_workers, len(tasks), len(df_all))
+    print(f"Forecast worker pool: {workers} process(es) for {len(tasks)} SKU task(s).")
+    task_results = []
+    if workers <= 1:
+        for task in tasks:
+            try:
+                task_results.append(_run_sku_forecast_task(task))
+            except Exception as exc:
+                task_results.append(
+                    {
+                        "idx": task["idx"],
+                        "prod": task["prod"],
+                        "div": task["div"],
+                        "status": "error",
+                        "message": f"Worker error: {exc}",
+                    }
                 )
-            blended_df, weight_rows_used = _build_blended_softmax_forecast(
-                fc_df,
-                prod,
-                div,
-                weights_by_horizon,
-                overall_weights,
-                weight_rows,
-                sarimax_penalty=sarimax_penalty,
-            )
-            if not blended_df.empty:
-                fc_df = pd.concat([fc_df, blended_df], ignore_index=True)
-                blend_weight_rows_all.extend(weight_rows_used)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(_run_sku_forecast_task, task): task for task in tasks}
+            for future in as_completed(futures):
+                task = futures[future]
+                try:
+                    task_results.append(future.result())
+                except Exception as exc:
+                    task_results.append(
+                        {
+                            "idx": task["idx"],
+                            "prod": task["prod"],
+                            "div": task["div"],
+                            "status": "error",
+                            "message": f"Worker crash: {exc}",
+                        }
+                    )
 
-        recommended_group = _model_group_from_choice(choice)
-        fc_df = _apply_recommended_model_flags(fc_df, recommended_group)
-
+    for result in sorted(task_results, key=lambda r: r["idx"]):
+        idx = result["idx"]
+        prod = result["prod"]
+        div = result["div"]
+        print(f"\n=== [{idx}/{total_skus}] {prod} / {div} ===")
+        if result["status"] != "ok":
+            print(f"  {result['message']}")
+            continue
+        fc_df = result["fc_df"]
+        if result.get("weight_rows"):
+            blend_weight_rows_all.extend(result["weight_rows"])
         results_rows.append(fc_df)
-        print(f"  Generated {fc_df['model_group'].nunique()} model variants.")
+        print(f"  {result['message']}")
 
     if not results_rows:
         print("No forecasts generated. Check inputs.")
-        return
+        elapsed = time.perf_counter() - start_time
+        skip_reasons: Dict[str, int] = {}
+        for result in task_results:
+            if result.get("status") == "ok":
+                continue
+            reason = str(result.get("message", "Unknown") or "Unknown")
+            skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+        write_stage_metrics(
+            run_dir=run_dir,
+            stage_name="run_forecasts",
+            runtime_seconds=elapsed,
+            metrics={
+                "input_rows": int(len(df_all)),
+                "output_rows": 0,
+                "sku_pairs_total": int(len(tasks)),
+                "skipped_sku_count": int(len(tasks)),
+                "skip_reasons": skip_reasons,
+                "model_family_utilization": {},
+                "row_counts": {"forecast_library": 0},
+            },
+            artifacts={},
+        )
+        return 0
 
     all_forecasts = pd.concat(results_rows, axis=0, ignore_index=True)
     all_forecasts = _apply_recommended_flags_all(all_forecasts, model_choices)
@@ -3231,11 +3616,14 @@ def main():
         all_forecasts = all_forecasts.drop(columns=present_drop_cols)
 
     print("\nWriting combined forecasts...")
+    parquet_output = run_dir / "forecast_library.parquet"
+    all_forecasts.to_parquet(parquet_output, index=False)
+    print(f"Saved forecast parquet artifact: {parquet_output}")
+
     first_fc_dt = pd.to_datetime(all_forecasts["forecast_month"]).min()
     output_name = _build_output_filename(Path("stats_model_forecasts.xlsx"), first_fc_dt).name
     output_file = run_dir / output_name
-    with pd.ExcelWriter(output_file, engine="openpyxl") as writer:
-        all_forecasts.to_excel(writer, index=False, sheet_name="Forecast_Library")
+    write_forecast_library_excel(all_forecasts, output_file, sheet_name="Forecast_Library")
     output_processed = (
         publish_to_processed(output_file, target_name=output_name)
         if args.write_mode in {"excel", "both"}
@@ -3250,9 +3638,43 @@ def main():
         sql_conn.close()
     if revised_actuals_processed is not None:
         print(f"Revised actuals canonical: {revised_actuals_processed}")
+    elapsed = time.perf_counter() - start_time
+    skip_reason_counts: Dict[str, int] = {}
+    for result in task_results:
+        if result.get("status") == "ok":
+            continue
+        reason = str(result.get("message", "Unknown") or "Unknown")
+        skip_reason_counts[reason] = skip_reason_counts.get(reason, 0) + 1
+    model_family_utilization = (
+        all_forecasts["model_type"].fillna("UNKNOWN").astype(str).value_counts().to_dict()
+        if "model_type" in all_forecasts.columns
+        else {}
+    )
+    write_stage_metrics(
+        run_dir=run_dir,
+        stage_name="run_forecasts",
+        runtime_seconds=elapsed,
+        metrics={
+            "input_rows": int(len(df_all)),
+            "output_rows": int(len(all_forecasts)),
+            "sku_pairs_total": int(len(tasks)),
+            "skipped_sku_count": int(len([r for r in task_results if r.get("status") != "ok"])),
+            "skip_reasons": skip_reason_counts,
+            "model_family_utilization": model_family_utilization,
+            "row_counts": {
+                "forecast_library": int(len(all_forecasts)),
+            },
+        },
+        artifacts={
+            "parquet": str(parquet_output),
+            "excel_run": str(output_file),
+        },
+    )
+    return 0
 
 
 if __name__ == "__main__":
     start_time = time.perf_counter()
-    main()
+    exit_code = main()
     _print_total_runtime(start_time)
+    raise SystemExit(exit_code)

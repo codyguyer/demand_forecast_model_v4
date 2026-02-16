@@ -10,16 +10,18 @@ except Exception:
     pass
 
 import ast
+import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import io
+import json
 import logging
 import os
 import time
-import json
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
-import argparse
+
 import numpy as np
 import pandas as pd
 from statsmodels.tsa.exponential_smoothing.ets import ETSModel
@@ -73,12 +75,30 @@ from src.demand_forecast.metrics import (
     sba_forecast_value,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.contracts import (
+    CONTRACT_SCHEMA_VERSION,
+    MULTI_SKU_INPUT_CONTRACT,
+    ORDER_SUMMARY_CONTRACT,
+    validate_dataframe_contract,
+)
+from src.demand_forecast.preflight import (
+    ExcelDependency,
+    SqlDependency,
+    allows_implicit_excel_fallback,
+    check_excel_dependencies,
+    check_sql_dependencies,
+    required_preflight_passed,
+    validate_fallback_policy,
+    write_preflight_artifact,
+)
 from src.demand_forecast.runtime_paths import (
     create_run_dir,
     publish_to_processed,
     resolve_input_file,
     resolve_optional_input_file,
 )
+from src.demand_forecast.stage_outputs import write_multi_sku_excel
+from src.demand_forecast.observability import write_stage_metrics
 
 # ===========================
 # 1. CONFIG
@@ -167,6 +187,12 @@ SQL_DEFAULTS = load_sql_defaults()
 def _parse_args():
     parser = argparse.ArgumentParser(description="Multi-SKU SARIMA/SARIMAX/ETS/ML evaluation engine")
     parser.add_argument("--data-source", choices=["auto", "sql", "excel"], default="sql")
+    parser.add_argument(
+        "--fallback-policy",
+        choices=["never", "manual", "auto"],
+        default="never",
+        help="Controls SQL->Excel fallback behavior when --data-source auto.",
+    )
     parser.add_argument("--server", default=SQL_DEFAULTS.server)
     parser.add_argument("--database", default=SQL_DEFAULTS.database)
     parser.add_argument("--driver", default=SQL_DEFAULTS.driver)
@@ -181,6 +207,12 @@ def _parse_args():
         "--sku-pairs",
         default="",
         help='Optional comma-separated Product:Division filter, e.g. "204:D100,224:D100".',
+    )
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=None,
+        help="Max worker processes for SARIMAX candidate evaluation. Default uses conservative auto cap.",
     )
     parser.add_argument("--disable-ml", action="store_true", help="Disable ML challenger evaluation")
     parser.add_argument("--disable-prophet", action="store_true", help="Disable Prophet challenger evaluation")
@@ -2660,10 +2692,11 @@ def load_orders_map(path=ORDER_FILE, overrides_path=None):
     Returns dict keyed by (Product, Division) with (order, seasonal_order) tuples.
     """
     df_orders = pd.read_excel(path)
-    required_cols = {COL_PRODUCT, COL_DIVISION, "Chosen_Order", "Chosen_Seasonal_Order"}
-    if not required_cols.issubset(df_orders.columns):
-        missing = required_cols - set(df_orders.columns)
-        raise ValueError(f"Missing required columns in {path}: {missing}")
+    df_orders = validate_dataframe_contract(
+        df_orders,
+        ORDER_SUMMARY_CONTRACT,
+        source_name=str(path),
+    )
 
     orders_map = {}
     for _, row in df_orders.iterrows():
@@ -2825,6 +2858,98 @@ def _load_product_catalog_sql(conn) -> pd.DataFrame:
     return df
 
 
+SARIMAX_FAMILY_SPECS = [
+    ("New_Opportunities", [1, 2, 3], "SARIMAX_NewOpp"),
+    ("Open_Opportunities", [1, 2, 3], "SARIMAX_OpenOpp"),
+    ("Bookings", [1, 2], "SARIMAX_Bookings"),
+    ("Median_Months_Since_Last_Activity", [1, 2], "SARIMAX_MedianMo"),
+    ("Open_Not_Modified_90_Days", [1], "SARIMAX_Open90"),
+    ("Pct_Open_Not_Modified_90_Days", [1, 2], "SARIMAX_PctOpen90"),
+    ("Early_to_Late_Ratio", [1, 2], "SARIMAX_EarlyLate"),
+]
+
+
+def _resolve_worker_count(max_workers: Optional[int], task_count: int, n_obs: int) -> int:
+    if task_count <= 1:
+        return 1
+    cpu = os.cpu_count() or 2
+    auto_cap = max(1, min(cpu // 2, 6))
+    if n_obs > 300:
+        auto_cap = min(auto_cap, 3)
+    requested = auto_cap if max_workers is None else max_workers
+    if requested < 1:
+        raise ValueError("--max-workers must be >= 1")
+    return max(1, min(requested, task_count))
+
+
+def _build_sarimax_tasks(
+    *,
+    df_sku: pd.DataFrame,
+    y: pd.Series,
+    order: Tuple[int, int, int],
+    seasonal_order: Tuple[int, int, int, int],
+    test_horizon: int,
+    prod: object,
+    div: object,
+) -> tuple[list[dict], list[str], list[str]]:
+    tasks: list[dict] = []
+    families_ran: list[str] = []
+    families_skipped: list[str] = []
+    idx = 0
+    for reg_name, lags, family_label in SARIMAX_FAMILY_SPECS:
+        created = 0
+        for lag in lags:
+            col = f"{reg_name}_l{lag}"
+            if col not in df_sku.columns:
+                continue
+            exog_series = df_sku[col].astype(float)
+            exog_clean_full = exog_series.ffill().bfill()
+            non_nan = exog_clean_full.dropna()
+            exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
+            rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
+            tasks.append(
+                {
+                    "idx": idx,
+                    "reg_name": reg_name,
+                    "lag": lag,
+                    "family_label": family_label,
+                    "kwargs": {
+                        "y": y,
+                        "exog": exog_series,
+                        "model_name": f"SARIMAX_{col}",
+                        "horizon": test_horizon,
+                        "order": order,
+                        "seasonal_order": seasonal_order,
+                        "sku": prod,
+                        "bu": div,
+                        "exog_clean_full": exog_clean_full,
+                        "rocv_spec": rocv_spec,
+                        "exog_invalid": exog_invalid,
+                        "return_holdout": True,
+                    },
+                }
+            )
+            idx += 1
+            created += 1
+        if created > 0:
+            families_ran.append(family_label)
+        else:
+            families_skipped.append(f"{family_label}(no_col)")
+    return tasks, families_ran, families_skipped
+
+
+def _execute_sarimax_task(task: dict) -> dict:
+    metrics_row, holdout_df = evaluate_single_model(**task["kwargs"])
+    return {
+        "idx": task["idx"],
+        "reg_name": task["reg_name"],
+        "lag": task["lag"],
+        "family_label": task["family_label"],
+        "metrics_row": metrics_row,
+        "holdout_df": holdout_df,
+    }
+
+
 def _load_sf_product_reference_sql(conn) -> pd.DataFrame:
     df = pd.read_sql_query(
         """
@@ -2881,10 +3006,11 @@ def load_orders_map_sql(conn, run_id: str, overrides_path=None):
     )
     if df_orders.empty:
         raise ValueError(f"No order_search_summary rows found for run_id={run_id}")
-    required_cols = {COL_PRODUCT, COL_DIVISION, "Chosen_Order", "Chosen_Seasonal_Order"}
-    if not required_cols.issubset(df_orders.columns):
-        missing = required_cols - set(df_orders.columns)
-        raise ValueError(f"Missing required SQL order columns: {missing}")
+    df_orders = validate_dataframe_contract(
+        df_orders,
+        ORDER_SUMMARY_CONTRACT,
+        source_name=f"sql_fact_order_search_summary:{run_id}",
+    )
 
     orders_map = {}
     for _, row in df_orders.iterrows():
@@ -2911,7 +3037,10 @@ def load_orders_map_sql(conn, run_id: str, overrides_path=None):
 
 
 def main():
+    start_time = time.perf_counter()
     args = _parse_args()
+    fallback_policy = validate_fallback_policy(args.data_source, args.fallback_policy)
+    allow_auto_fallback = allows_implicit_excel_fallback(args.data_source, fallback_policy)
     sku_filter = _parse_sku_pairs(args.sku_pairs)
     enable_ml = ENABLE_ML_CHALLENGER and (not args.disable_ml)
     enable_prophet = ENABLE_PROPHET_CHALLENGER and (not args.disable_prophet)
@@ -2930,6 +3059,126 @@ def main():
 
     print(f"Loading data (source={args.data_source})...")
     run_dir = create_run_dir("run_multi_sku_engine")
+    preflight_checks = []
+
+    if args.data_source in {"excel", "auto"}:
+        actuals_candidate = resolve_optional_input_file("all_products_actuals_and_bookings.xlsx") or INPUT_FILE
+        order_candidate = resolve_optional_input_file("order_search_summary.xlsx") or ORDER_FILE
+        catalog_candidate = resolve_optional_input_file("product_catalog_master.xlsx") or PRODUCT_CATALOG_PATH
+        summary_candidate = resolve_optional_input_file(
+            SUMMARY_REPORT_NAME,
+            search_dirs=[SALESFORCE_INTERIM_DIR, LEGACY_SALESFORCE_DIR],
+        ) or SUMMARY_PATH
+        notes_candidate = resolve_optional_input_file("sarima_order_overrides.xlsx") or NOTES_FILE
+        preflight_checks.extend(
+            check_excel_dependencies(
+                [
+                    ExcelDependency(
+                        name="actuals_workbook",
+                        path=actuals_candidate,
+                        required=(args.data_source == "excel"),
+                        required_columns=[COL_PRODUCT, COL_DIVISION, COL_DATE, COL_ACTUALS],
+                    ),
+                    ExcelDependency(
+                        name="order_summary_workbook",
+                        path=order_candidate,
+                        required=(args.data_source == "excel"),
+                        required_columns=[COL_PRODUCT, COL_DIVISION, "Chosen_Order", "Chosen_Seasonal_Order"],
+                    ),
+                    ExcelDependency(
+                        name="product_catalog_workbook",
+                        path=catalog_candidate,
+                        required=(args.data_source == "excel"),
+                    ),
+                    ExcelDependency(
+                        name="summary_workbook_optional",
+                        path=summary_candidate,
+                        required=False,
+                    ),
+                    ExcelDependency(
+                        name="order_override_optional",
+                        path=notes_candidate,
+                        required=False,
+                    ),
+                ]
+            )
+        )
+
+    if args.data_source in {"sql", "auto"}:
+        sql_required = not allow_auto_fallback
+        sql_conn = None
+        try:
+            sql_conn = _connect_sql(args.server, args.database, args.driver)
+            preflight_checks.extend(
+                check_sql_dependencies(
+                    sql_conn,
+                    [
+                        SqlDependency(
+                            table="dbo.fact_actuals_monthly",
+                            required_columns=["product_code", "bu_code", "month_start", "actuals", "bookings"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_order_search_summary",
+                            required_columns=["run_id", "product_code", "bu_code", "chosen_order", "chosen_seasonal_order"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.dim_product",
+                            required_columns=["product_code", "business_unit_code", "salesforce_feature_mode"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_sf_product_reference_raw",
+                            required_columns=["group_key", "business_unit_code", "salesforce_product_name"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_salesforce_pipeline_snapshot_raw",
+                            required_columns=["source_file", "month_value", "product_code", "business_unit", "row_payload_json"],
+                            required=sql_required,
+                        ),
+                        SqlDependency(
+                            table="dbo.fact_pipeline_stage_run",
+                            required_columns=["run_id", "stage_name", "stage_status"],
+                            required=False,
+                        ),
+                        SqlDependency(
+                            table="dbo.dim_forecast_run",
+                            required_columns=["run_id", "run_created_at"],
+                            required=False,
+                        ),
+                    ],
+                )
+            )
+        except Exception as exc:
+            preflight_checks.append(
+                {
+                    "kind": "sql",
+                    "name": "connection",
+                    "required": sql_required,
+                    "status": "error",
+                    "message": f"SQL connection failed: {exc}",
+                    "missing": [],
+                    "details": {"server": args.server, "database": args.database},
+                }
+            )
+        finally:
+            if sql_conn is not None:
+                sql_conn.close()
+
+    write_preflight_artifact(
+        run_dir=run_dir,
+        stage_name="run_multi_sku_engine",
+        data_source=args.data_source,
+        fallback_policy=fallback_policy,
+        checks=preflight_checks,
+        contract_schema_version=CONTRACT_SCHEMA_VERSION,
+    )
+    print(f"Wrote preflight artifact: {run_dir / 'preflight.json'}")
+    if not required_preflight_passed(preflight_checks):
+        raise RuntimeError(f"Preflight failed for run_multi_sku_engine. See {run_dir / 'preflight.json'}")
+
     product_catalog_file = None
     notes_file = None
     if args.data_source in {"excel", "auto"}:
@@ -2955,14 +3204,22 @@ def main():
             sf_reference = _load_sf_product_reference_sql(sql_conn)
             source_used = "sql"
         except Exception as exc:
-            if args.data_source == "sql":
-                raise
+            if args.data_source == "sql" or not allow_auto_fallback:
+                raise RuntimeError(
+                    "SQL input load failed and implicit fallback is disabled. "
+                    "Use --data-source excel for explicit Excel mode, or enable "
+                    "--fallback-policy auto with --data-source auto."
+                ) from exc
             print(f"[WARN] SQL input load failed ({exc}); falling back to Excel inputs.")
         finally:
             if sql_conn is not None:
                 sql_conn.close()
 
     if source_used is None:
+        if args.data_source == "auto" and not allow_auto_fallback:
+            raise RuntimeError(
+                "SQL input load did not succeed and fallback policy does not allow implicit Excel fallback."
+            )
         input_file = resolve_input_file("all_products_actuals_and_bookings.xlsx")
         order_file = resolve_input_file("order_search_summary.xlsx")
         df_all = pd.read_excel(input_file)
@@ -2997,6 +3254,11 @@ def main():
         sf_reference = load_sf_product_reference()
         source_used = "excel"
     print(f"Using input source: {source_used}")
+    df_all = validate_dataframe_contract(
+        df_all,
+        MULTI_SKU_INPUT_CONTRACT,
+        source_name=f"{source_used}_actuals",
+    )
 
     cutoff = last_completed_month()
     df_all = filter_to_completed_months(df_all, cutoff=cutoff)
@@ -3367,369 +3629,81 @@ def main():
             "Accepted_by_rules": False
         })
 
-        # --- SARIMAX with New_Opportunities lags 1-3 ---
-        sarimax_newopp_ran = False
+        # --- SARIMAX challengers (parallelized by candidate when enabled) ---
         if allow_sarimax:
-            for lag in [1, 2, 3]:
-                col = f"New_Opportunities_l{lag}"
-                if col in df_sku.columns:
-                    sarimax_newopp_ran = True
-                    sku_log(f"  Fitting SARIMAX_{col}...")
-                    exog_series = df_sku[col].astype(float)
-                    exog_clean_full = exog_series.ffill().bfill()
-                    non_nan = exog_clean_full.dropna()
-                    exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
-                    rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
-                    metrics_row, holdout_df = evaluate_single_model(
-                        y=y,
-                        exog=exog_series,
-                        model_name=f"SARIMAX_{col}",
-                        horizon=test_horizon,
-                        order=order,
-                        seasonal_order=seasonal_order,
-                        sku=prod,
-                        bu=div,
-                        exog_clean_full=exog_clean_full,
-                        rocv_spec=rocv_spec,
-                        exog_invalid=exog_invalid,
-                        return_holdout=True,
-                    )
-                    metrics_list.append(metrics_row)
-                    if not holdout_df.empty:
-                        holdout_rows.append(holdout_df)
-                        holdout_rows_all.append(holdout_df)
-                    ranking_rows.append({
-                        "Product": prod,
-                        "Division": div,
-                        "Model": metrics_row["Model"],
-                        "Test_MAE": metrics_row["Test_MAE"],
-                        "Test_RMSE": metrics_row["Test_RMSE"],
-                        "ROCV_MAE": metrics_row["ROCV_MAE"],
-                        "AIC": metrics_row["AIC"],
-                        "BIC": metrics_row["BIC"],
-                        "Regressor_Name": "New_Opportunities",
-                        "Regressor_Lag": lag,
-                        "Accepted_by_rules": False  # updated later once chosen
-                    })
-            if sarimax_newopp_ran:
-                models_ran.append("SARIMAX_NewOpp")
-            else:
-                models_skipped.append("SARIMAX_NewOpp(no_col)")
-        else:
-            models_skipped.append("SARIMAX_NewOpp(gated)")
-            sku_log("  Skipping SARIMAX (New_Opportunities): history <36 months or SARIMA gate not met.")
+            sarimax_tasks, sarimax_families_ran, sarimax_families_skipped = _build_sarimax_tasks(
+                df_sku=df_sku,
+                y=y,
+                order=order,
+                seasonal_order=seasonal_order,
+                test_horizon=test_horizon,
+                prod=prod,
+                div=div,
+            )
+            models_ran.extend(sarimax_families_ran)
+            models_skipped.extend(sarimax_families_skipped)
+            if sarimax_tasks:
+                sarimax_workers = _resolve_worker_count(args.max_workers, len(sarimax_tasks), n)
+                sku_log(f"  Evaluating {len(sarimax_tasks)} SARIMAX candidate(s) with {sarimax_workers} worker(s)...")
+                sarimax_results = []
+                if sarimax_workers <= 1:
+                    for task in sarimax_tasks:
+                        sarimax_results.append(_execute_sarimax_task(task))
+                else:
+                    with ProcessPoolExecutor(max_workers=sarimax_workers) as pool:
+                        futures = {pool.submit(_execute_sarimax_task, task): task for task in sarimax_tasks}
+                        for future in as_completed(futures):
+                            task = futures[future]
+                            try:
+                                sarimax_results.append(future.result())
+                            except Exception as exc:
+                                models_skipped.append(f"{task['kwargs']['model_name']}(worker_error)")
+                                skipped_products.append(
+                                    {
+                                        "Product": prod,
+                                        "Division": div,
+                                        "Model": task["kwargs"]["model_name"],
+                                        "Reason": f"Worker failure: {exc}",
+                                    }
+                                )
 
-        # --- SARIMAX with Open_Opportunities lags 1-3 ---
-        sarimax_openopp_ran = False
-        if allow_sarimax:
-            for lag in [1, 2, 3]:
-                col = f"Open_Opportunities_l{lag}"
-                if col in df_sku.columns:
-                    sarimax_openopp_ran = True
-                    sku_log(f"  Fitting SARIMAX_{col}...")
-                    exog_series = df_sku[col].astype(float)
-                    exog_clean_full = exog_series.ffill().bfill()
-                    non_nan = exog_clean_full.dropna()
-                    exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
-                    rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
-                    metrics_row, holdout_df = evaluate_single_model(
-                        y=y,
-                        exog=exog_series,
-                        model_name=f"SARIMAX_{col}",
-                        horizon=test_horizon,
-                        order=order,
-                        seasonal_order=seasonal_order,
-                        sku=prod,
-                        bu=div,
-                        exog_clean_full=exog_clean_full,
-                        rocv_spec=rocv_spec,
-                        exog_invalid=exog_invalid,
-                        return_holdout=True,
-                    )
+                for result in sorted(sarimax_results, key=lambda r: r["idx"]):
+                    metrics_row = result["metrics_row"]
+                    holdout_df = result["holdout_df"]
+                    reg_name = result["reg_name"]
+                    lag = result["lag"]
                     metrics_list.append(metrics_row)
-                    if not holdout_df.empty:
+                    if holdout_df is not None and not holdout_df.empty:
                         holdout_rows.append(holdout_df)
                         holdout_rows_all.append(holdout_df)
-                    ranking_rows.append({
-                        "Product": prod,
-                        "Division": div,
-                        "Model": metrics_row["Model"],
-                        "Test_MAE": metrics_row["Test_MAE"],
-                        "Test_RMSE": metrics_row["Test_RMSE"],
-                        "ROCV_MAE": metrics_row["ROCV_MAE"],
-                        "AIC": metrics_row["AIC"],
-                        "BIC": metrics_row["BIC"],
-                        "Regressor_Name": "Open_Opportunities",
-                        "Regressor_Lag": lag,
-                        "Accepted_by_rules": False
-                    })
-            if sarimax_openopp_ran:
-                models_ran.append("SARIMAX_OpenOpp")
-            else:
-                models_skipped.append("SARIMAX_OpenOpp(no_col)")
-        else:
-            models_skipped.append("SARIMAX_OpenOpp(gated)")
-            sku_log("  Skipping SARIMAX (Open_Opportunities): history <36 months or SARIMA gate not met.")
-
-        # --- SARIMAX with Bookings lags 1-2 ---
-        sarimax_bookings_ran = False
-        if allow_sarimax:
-            for lag in [1, 2]:
-                col = f"Bookings_l{lag}"
-                if col in df_sku.columns:
-                    sarimax_bookings_ran = True
-                    sku_log(f"  Fitting SARIMAX_{col}...")
-                    exog_series = df_sku[col].astype(float)
-                    exog_clean_full = exog_series.ffill().bfill()
-                    non_nan = exog_clean_full.dropna()
-                    exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
-                    rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
-                    metrics_row, holdout_df = evaluate_single_model(
-                        y=y,
-                        exog=exog_series,
-                        model_name=f"SARIMAX_{col}",
-                        horizon=test_horizon,
-                        order=order,
-                        seasonal_order=seasonal_order,
-                        sku=prod,
-                        bu=div,
-                        exog_clean_full=exog_clean_full,
-                        rocv_spec=rocv_spec,
-                        exog_invalid=exog_invalid,
-                        return_holdout=True,
+                    ranking_rows.append(
+                        {
+                            "Product": prod,
+                            "Division": div,
+                            "Model": metrics_row["Model"],
+                            "Test_MAE": metrics_row["Test_MAE"],
+                            "Test_RMSE": metrics_row["Test_RMSE"],
+                            "ROCV_MAE": metrics_row["ROCV_MAE"],
+                            "AIC": metrics_row["AIC"],
+                            "BIC": metrics_row["BIC"],
+                            "Regressor_Name": reg_name,
+                            "Regressor_Lag": lag,
+                            "Accepted_by_rules": False,
+                        }
                     )
-                    metrics_list.append(metrics_row)
-                    if not holdout_df.empty:
-                        holdout_rows.append(holdout_df)
-                        holdout_rows_all.append(holdout_df)
-                    ranking_rows.append({
-                        "Product": prod,
-                        "Division": div,
-                        "Model": metrics_row["Model"],
-                        "Test_MAE": metrics_row["Test_MAE"],
-                        "Test_RMSE": metrics_row["Test_RMSE"],
-                        "ROCV_MAE": metrics_row["ROCV_MAE"],
-                        "AIC": metrics_row["AIC"],
-                        "BIC": metrics_row["BIC"],
-                        "Regressor_Name": "Bookings",
-                        "Regressor_Lag": lag,
-                        "Accepted_by_rules": False
-                    })
-            if sarimax_bookings_ran:
-                models_ran.append("SARIMAX_Bookings")
-            else:
-                models_skipped.append("SARIMAX_Bookings(no_col)")
         else:
-            models_skipped.append("SARIMAX_Bookings(gated)")
-            sku_log("  Skipping SARIMAX (Bookings): history <36 months or SARIMA gate not met.")
-
-        # --- SARIMAX with Median_Months_Since_Last_Activity lags 1-2 ---
-        sarimax_median_ran = False
-        if allow_sarimax:
-            for lag in [1, 2]:
-                col = f"Median_Months_Since_Last_Activity_l{lag}"
-                if col in df_sku.columns:
-                    sarimax_median_ran = True
-                    sku_log(f"  Fitting SARIMAX_{col}...")
-                    exog_series = df_sku[col].astype(float)
-                    exog_clean_full = exog_series.ffill().bfill()
-                    non_nan = exog_clean_full.dropna()
-                    exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
-                    rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
-                    metrics_row, holdout_df = evaluate_single_model(
-                        y=y,
-                        exog=exog_series,
-                        model_name=f"SARIMAX_{col}",
-                        horizon=test_horizon,
-                        order=order,
-                        seasonal_order=seasonal_order,
-                        sku=prod,
-                        bu=div,
-                        exog_clean_full=exog_clean_full,
-                        rocv_spec=rocv_spec,
-                        exog_invalid=exog_invalid,
-                        return_holdout=True,
-                    )
-                    metrics_list.append(metrics_row)
-                    if not holdout_df.empty:
-                        holdout_rows.append(holdout_df)
-                        holdout_rows_all.append(holdout_df)
-                    ranking_rows.append({
-                        "Product": prod,
-                        "Division": div,
-                        "Model": metrics_row["Model"],
-                        "Test_MAE": metrics_row["Test_MAE"],
-                        "Test_RMSE": metrics_row["Test_RMSE"],
-                        "ROCV_MAE": metrics_row["ROCV_MAE"],
-                        "AIC": metrics_row["AIC"],
-                        "BIC": metrics_row["BIC"],
-                        "Regressor_Name": "Median_Months_Since_Last_Activity",
-                        "Regressor_Lag": lag,
-                        "Accepted_by_rules": False
-                    })
-            if sarimax_median_ran:
-                models_ran.append("SARIMAX_MedianMo")
-            else:
-                models_skipped.append("SARIMAX_MedianMo(no_col)")
-        else:
-            models_skipped.append("SARIMAX_MedianMo(gated)")
-            sku_log("  Skipping SARIMAX (Median_Months_Since_Last_Activity): history <36 months or SARIMA gate not met.")
-
-        # --- SARIMAX with Open_Not_Modified_90_Days lag 1 ---
-        sarimax_open90_ran = False
-        if allow_sarimax:
-            for lag in [1]:
-                col = f"Open_Not_Modified_90_Days_l{lag}"
-                if col in df_sku.columns:
-                    sarimax_open90_ran = True
-                    sku_log(f"  Fitting SARIMAX_{col}...")
-                    exog_series = df_sku[col].astype(float)
-                    exog_clean_full = exog_series.ffill().bfill()
-                    non_nan = exog_clean_full.dropna()
-                    exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
-                    rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
-                    metrics_row, holdout_df = evaluate_single_model(
-                        y=y,
-                        exog=exog_series,
-                        model_name=f"SARIMAX_{col}",
-                        horizon=test_horizon,
-                        order=order,
-                        seasonal_order=seasonal_order,
-                        sku=prod,
-                        bu=div,
-                        exog_clean_full=exog_clean_full,
-                        rocv_spec=rocv_spec,
-                        exog_invalid=exog_invalid,
-                        return_holdout=True,
-                    )
-                    metrics_list.append(metrics_row)
-                    if not holdout_df.empty:
-                        holdout_rows.append(holdout_df)
-                        holdout_rows_all.append(holdout_df)
-                    ranking_rows.append({
-                        "Product": prod,
-                        "Division": div,
-                        "Model": metrics_row["Model"],
-                        "Test_MAE": metrics_row["Test_MAE"],
-                        "Test_RMSE": metrics_row["Test_RMSE"],
-                        "ROCV_MAE": metrics_row["ROCV_MAE"],
-                        "AIC": metrics_row["AIC"],
-                        "BIC": metrics_row["BIC"],
-                        "Regressor_Name": "Open_Not_Modified_90_Days",
-                        "Regressor_Lag": lag,
-                        "Accepted_by_rules": False
-                    })
-            if sarimax_open90_ran:
-                models_ran.append("SARIMAX_Open90")
-            else:
-                models_skipped.append("SARIMAX_Open90(no_col)")
-        else:
-            models_skipped.append("SARIMAX_Open90(gated)")
-            sku_log("  Skipping SARIMAX (Open_Not_Modified_90_Days): history <36 months or SARIMA gate not met.")
-
-        # --- SARIMAX with Pct_Open_Not_Modified_90_Days lags 1-2 ---
-        sarimax_pctopen_ran = False
-        if allow_sarimax:
-            for lag in [1, 2]:
-                col = f"Pct_Open_Not_Modified_90_Days_l{lag}"
-                if col in df_sku.columns:
-                    sarimax_pctopen_ran = True
-                    sku_log(f"  Fitting SARIMAX_{col}...")
-                    exog_series = df_sku[col].astype(float)
-                    exog_clean_full = exog_series.ffill().bfill()
-                    non_nan = exog_clean_full.dropna()
-                    exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
-                    rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
-                    metrics_row, holdout_df = evaluate_single_model(
-                        y=y,
-                        exog=exog_series,
-                        model_name=f"SARIMAX_{col}",
-                        horizon=test_horizon,
-                        order=order,
-                        seasonal_order=seasonal_order,
-                        sku=prod,
-                        bu=div,
-                        exog_clean_full=exog_clean_full,
-                        rocv_spec=rocv_spec,
-                        exog_invalid=exog_invalid,
-                        return_holdout=True,
-                    )
-                    metrics_list.append(metrics_row)
-                    if not holdout_df.empty:
-                        holdout_rows.append(holdout_df)
-                        holdout_rows_all.append(holdout_df)
-                    ranking_rows.append({
-                        "Product": prod,
-                        "Division": div,
-                        "Model": metrics_row["Model"],
-                        "Test_MAE": metrics_row["Test_MAE"],
-                        "Test_RMSE": metrics_row["Test_RMSE"],
-                        "ROCV_MAE": metrics_row["ROCV_MAE"],
-                        "AIC": metrics_row["AIC"],
-                        "BIC": metrics_row["BIC"],
-                        "Regressor_Name": "Pct_Open_Not_Modified_90_Days",
-                        "Regressor_Lag": lag,
-                        "Accepted_by_rules": False
-                    })
-            if sarimax_pctopen_ran:
-                models_ran.append("SARIMAX_PctOpen90")
-            else:
-                models_skipped.append("SARIMAX_PctOpen90(no_col)")
-        else:
-            models_skipped.append("SARIMAX_PctOpen90(gated)")
-            sku_log("  Skipping SARIMAX (Pct_Open_Not_Modified_90_Days): history <36 months or SARIMA gate not met.")
-
-        # --- SARIMAX with Early_to_Late_Ratio lags 1-2 ---
-        sarimax_earlylate_ran = False
-        if allow_sarimax:
-            for lag in [1, 2]:
-                col = f"Early_to_Late_Ratio_l{lag}"
-                if col in df_sku.columns:
-                    sarimax_earlylate_ran = True
-                    sku_log(f"  Fitting SARIMAX_{col}...")
-                    exog_series = df_sku[col].astype(float)
-                    exog_clean_full = exog_series.ffill().bfill()
-                    non_nan = exog_clean_full.dropna()
-                    exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
-                    rocv_spec = None if exog_invalid else build_rocv_spec(y, exog_series=exog_clean_full)
-                    metrics_row, holdout_df = evaluate_single_model(
-                        y=y,
-                        exog=exog_series,
-                        model_name=f"SARIMAX_{col}",
-                        horizon=test_horizon,
-                        order=order,
-                        seasonal_order=seasonal_order,
-                        sku=prod,
-                        bu=div,
-                        exog_clean_full=exog_clean_full,
-                        rocv_spec=rocv_spec,
-                        exog_invalid=exog_invalid,
-                        return_holdout=True,
-                    )
-                    metrics_list.append(metrics_row)
-                    if not holdout_df.empty:
-                        holdout_rows.append(holdout_df)
-                        holdout_rows_all.append(holdout_df)
-                    ranking_rows.append({
-                        "Product": prod,
-                        "Division": div,
-                        "Model": metrics_row["Model"],
-                        "Test_MAE": metrics_row["Test_MAE"],
-                        "Test_RMSE": metrics_row["Test_RMSE"],
-                        "ROCV_MAE": metrics_row["ROCV_MAE"],
-                        "AIC": metrics_row["AIC"],
-                        "BIC": metrics_row["BIC"],
-                        "Regressor_Name": "Early_to_Late_Ratio",
-                        "Regressor_Lag": lag,
-                        "Accepted_by_rules": False
-                    })
-            if sarimax_earlylate_ran:
-                models_ran.append("SARIMAX_EarlyLate")
-            else:
-                models_skipped.append("SARIMAX_EarlyLate(no_col)")
-        else:
-            models_skipped.append("SARIMAX_EarlyLate(gated)")
-            sku_log("  Skipping SARIMAX (Early_to_Late_Ratio): history <36 months or SARIMA gate not met.")
+            models_skipped.extend(
+                [
+                    "SARIMAX_NewOpp(gated)",
+                    "SARIMAX_OpenOpp(gated)",
+                    "SARIMAX_Bookings(gated)",
+                    "SARIMAX_MedianMo(gated)",
+                    "SARIMAX_Open90(gated)",
+                    "SARIMAX_PctOpen90(gated)",
+                    "SARIMAX_EarlyLate(gated)",
+                ]
+            )
+            sku_log("  Skipping SARIMAX challengers: history <36 months or SARIMA gate not met.")
 
         # --- ML challenger (GradientBoostingRegressor) ---
         if enable_ml:
@@ -4235,43 +4209,37 @@ def main():
     else:
         holdout_detail_processed = None
 
+    parquet_dir = run_dir / "multi_sku_parquet"
+    parquet_dir.mkdir(parents=True, exist_ok=True)
+    parquet_manifest = {
+        "model_summary": str((parquet_dir / "model_summary.parquet").name),
+        "recommended_model_summary": str((parquet_dir / "recommended_model_summary.parquet").name),
+        "model_rankings": str((parquet_dir / "model_rankings.parquet").name),
+        "holdout_forecast_actuals": str((parquet_dir / "holdout_forecast_actuals.parquet").name),
+        "holdout_forecast_actuals_detail": str((parquet_dir / "holdout_forecast_actuals_detail.parquet").name),
+        "skipped_products": str((parquet_dir / "skipped_products.parquet").name),
+    }
+    df_results.to_parquet(parquet_dir / "model_summary.parquet", index=False)
+    df_recommended.to_parquet(parquet_dir / "recommended_model_summary.parquet", index=False)
+    df_rankings.to_parquet(parquet_dir / "model_rankings.parquet", index=False)
+    holdout_ts.to_parquet(parquet_dir / "holdout_forecast_actuals.parquet", index=False)
+    holdout_ts_detail.to_parquet(parquet_dir / "holdout_forecast_actuals_detail.parquet", index=False)
+    pd.DataFrame(skipped_products).to_parquet(parquet_dir / "skipped_products.parquet", index=False)
+    (parquet_dir / "manifest.json").write_text(json.dumps(parquet_manifest, indent=2), encoding="utf-8")
+    print(f"Saved multi-sku parquet handoff artifacts to: {parquet_dir}")
+
     output_run = run_dir / "multi_sku_engine.xlsx"
-    with pd.ExcelWriter(output_run) as writer:
-        df_results.to_excel(writer, index=False, sheet_name="Model_Summary")
-        if not df_recommended.empty:
-            recommended_cols = [
-                "Product",
-                "Division",
-                "Recommended_Model",
-                "Reason",
-                "baseline_model",
-                "baseline_mae",
-                "baseline_rmse",
-                "baseline_rocv",
-                "baseline_DA",
-                "mae_cutoff",
-                "rmse_cutoff",
-                "rocv_hard_max",
-                "recommended_mae",
-                "recommended_rmse",
-                "recommended_rocv",
-                "recommended_DA",
-            ]
-            for col in recommended_cols:
-                if col not in df_recommended.columns:
-                    df_recommended[col] = np.nan
-            df_recommended = df_recommended[recommended_cols]
-            df_recommended.to_excel(writer, index=False, sheet_name="recommended_model_summary")
-        if not df_rankings.empty:
-            df_rankings.to_excel(writer, index=False, sheet_name="Model_Rankings")
-        if not holdout_ts.empty:
-            holdout_ts.to_excel(writer, index=False, sheet_name=HOLDOUT_TS_SHEET)
-        if not holdout_ts_detail.empty:
-            holdout_ts_detail.to_excel(writer, index=False, sheet_name=HOLDOUT_TS_DETAIL_SHEET)
-        if skipped_no_order:
-            pd.DataFrame(skipped_no_order).to_excel(
-                writer, index=False, sheet_name="Skipped_No_Order"
-            )
+    write_multi_sku_excel(
+        df_results=df_results,
+        df_recommended=df_recommended,
+        df_rankings=df_rankings,
+        holdout_ts=holdout_ts,
+        holdout_ts_detail=holdout_ts_detail,
+        skipped_no_order=skipped_no_order,
+        output_path=output_run,
+        holdout_sheet=HOLDOUT_TS_SHEET,
+        holdout_detail_sheet=HOLDOUT_TS_DETAIL_SHEET,
+    )
 
     if skipped_products:
         skipped_run = run_dir / "skipped_products.csv"
@@ -4318,11 +4286,53 @@ def main():
         print(f"Done. Summary canonical written to: {output_processed}")
     else:
         print("DB write mode: skipped publish to data/processed for multi-sku outputs.")
+    elapsed = time.perf_counter() - start_time
+    skip_reason_counts: Dict[str, int] = {}
+    for row in skipped_products:
+        reason = str(row.get("Reason", "Unknown") or "Unknown")
+        skip_reason_counts[reason] = skip_reason_counts.get(reason, 0) + 1
+    model_family_utilization = {}
+    if "Recommended_Model" in df_recommended.columns and not df_recommended.empty:
+        model_family_utilization = (
+            df_recommended["Recommended_Model"]
+            .fillna("UNKNOWN")
+            .astype(str)
+            .str.split("_")
+            .str[0]
+            .value_counts()
+            .to_dict()
+        )
+    write_stage_metrics(
+        run_dir=run_dir,
+        stage_name="run_multi_sku_engine",
+        runtime_seconds=elapsed,
+        metrics={
+            "input_rows": int(len(df_all)),
+            "output_rows": int(len(df_results)),
+            "sku_pairs_total": int(len(df_results[["Product", "Division"]].drop_duplicates()))
+            if not df_results.empty and {"Product", "Division"}.issubset(df_results.columns)
+            else 0,
+            "skipped_sku_count": int(len(skipped_products)),
+            "skip_reasons": skip_reason_counts,
+            "model_family_utilization": model_family_utilization,
+            "row_counts": {
+                "model_summary": int(len(df_results)),
+                "recommended_model_summary": int(len(df_recommended)),
+                "model_rankings": int(len(df_rankings)),
+                "holdout_forecast_actuals": int(len(holdout_ts)),
+                "holdout_forecast_actuals_detail": int(len(holdout_ts_detail)),
+                "skipped_products": int(len(skipped_products)),
+            },
+        },
+        artifacts={
+            "parquet_dir": str(parquet_dir),
+            "excel_run": str(output_run),
+        },
+    )
+    minutes = elapsed / 60.0
+    print(f"\nTotal runtime: {elapsed:,.2f} seconds ({minutes:,.2f} minutes)")
+    return 0
 
 
 if __name__ == "__main__":
-    t0 = time.perf_counter()
-    main()
-    elapsed = time.perf_counter() - t0
-    minutes = elapsed / 60.0
-    print(f"\nTotal runtime: {elapsed:,.2f} seconds ({minutes:,.2f} minutes)")
+    raise SystemExit(main())

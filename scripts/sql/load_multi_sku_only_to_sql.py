@@ -18,14 +18,24 @@ DEFAULT_MANIFEST = SQL_DEFAULTS.manifest
 
 
 def s(v):
-    if pd.isna(v):
+    if isinstance(v, (list, tuple, dict, set)):
+        return str(v)
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     t = str(v).strip()
     return t or None
 
 
 def f(v):
-    if pd.isna(v):
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     try:
         out = float(v)
@@ -40,7 +50,11 @@ def f(v):
 
 
 def i(v):
-    if pd.isna(v):
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     try:
         return int(v)
@@ -49,7 +63,11 @@ def i(v):
 
 
 def b(v):
-    if pd.isna(v):
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     if isinstance(v, bool):
         return 1 if v else 0
@@ -234,6 +252,22 @@ def load_multi_data(multi_path: Path):
     }
 
 
+def load_multi_data_parquet(parquet_dir: Path):
+    model_summary = pd.read_parquet(parquet_dir / "model_summary.parquet")
+    rec_summary = pd.read_parquet(parquet_dir / "recommended_model_summary.parquet")
+    rankings = pd.read_parquet(parquet_dir / "model_rankings.parquet")
+    holdout = pd.read_parquet(parquet_dir / "holdout_forecast_actuals.parquet")
+    holdout_detail_path = parquet_dir / "holdout_forecast_actuals_detail.parquet"
+    holdout_detail = pd.read_parquet(holdout_detail_path) if holdout_detail_path.exists() else holdout.copy()
+    return {
+        "model_summary": model_summary,
+        "rec_summary": rec_summary,
+        "rankings": rankings,
+        "holdout": holdout,
+        "holdout_detail": holdout_detail,
+    }
+
+
 def clear_multi_run(cur, run_id):
     for t in [
         "fact_model_summary",
@@ -330,6 +364,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
     ap.add_argument("--manifest", default=DEFAULT_MANIFEST)
     ap.add_argument("--multi-sku-file", default=None, help="Override multi_sku_engine.xlsx path.")
+    ap.add_argument("--multi-parquet-dir", default=None, help="Directory containing parquet handoff artifacts.")
     ap.add_argument("--skipped-products-file", default=None, help="Override skipped_products.csv path.")
     ap.add_argument("--stats-forecast-file", default=None, help="Stats workbook used to resolve run_id if --model-run-id not provided.")
     ap.add_argument("--model-run-id", default=None, help="Target run_id to replace for multi-sku result tables.")
@@ -351,18 +386,37 @@ def main() -> int:
             raise FileNotFoundError(manifest)
         manifest = fallback
 
+    multi_parquet_dir = Path(args.multi_parquet_dir).resolve() if args.multi_parquet_dir else None
     require_stats = args.model_run_id is None
-    multi_path, skipped_path, stats_path = resolve_inputs(
-        manifest_path=manifest,
-        multi_sku_file=args.multi_sku_file,
-        skipped_file=args.skipped_products_file,
-        stats_file=args.stats_forecast_file,
-        require_stats=require_stats,
-    )
+    if multi_parquet_dir is not None:
+        multi_path = multi_parquet_dir
+        skipped_path = multi_parquet_dir / "skipped_products.parquet"
+        if require_stats:
+            _, _, stats_path = resolve_inputs(
+                manifest_path=manifest,
+                multi_sku_file=args.multi_sku_file,
+                skipped_file=args.skipped_products_file,
+                stats_file=args.stats_forecast_file,
+                require_stats=True,
+            )
+        else:
+            stats_path = None
+    else:
+        multi_path, skipped_path, stats_path = resolve_inputs(
+            manifest_path=manifest,
+            multi_sku_file=args.multi_sku_file,
+            skipped_file=args.skipped_products_file,
+            stats_file=args.stats_forecast_file,
+            require_stats=require_stats,
+        )
     run_id = args.model_run_id or runid_from_stats(stats_path)
-
-    data = load_multi_data(multi_path)
-    skipped_df = pd.read_csv(skipped_path) if skipped_path.exists() else pd.DataFrame()
+    if multi_parquet_dir is not None:
+        data = load_multi_data_parquet(multi_parquet_dir)
+        skipped_parquet = multi_parquet_dir / "skipped_products.parquet"
+        skipped_df = pd.read_parquet(skipped_parquet) if skipped_parquet.exists() else pd.DataFrame()
+    else:
+        data = load_multi_data(multi_path)
+        skipped_df = pd.read_csv(skipped_path) if skipped_path.exists() else pd.DataFrame()
 
     resolved = {
         "manifest": str(manifest),
@@ -370,6 +424,7 @@ def main() -> int:
         "database": args.database,
         "run_id": run_id,
         "multi_sku_file": str(multi_path),
+        "multi_parquet_dir": str(multi_parquet_dir) if multi_parquet_dir is not None else None,
         "skipped_products_file": str(skipped_path) if skipped_path.exists() else None,
         "stats_forecast_file": str(stats_path) if stats_path is not None else None,
         "sheet_rows": {
@@ -407,22 +462,25 @@ def main() -> int:
             json.dumps({**resolved, "scope": "multi_sku_only"}),
         )
 
+        run_label = stats_path.stem.replace("stats_model_forecasts_", "") if stats_path is not None else str(run_id)
         cur.execute(
             """
             UPDATE dbo.dim_forecast_run SET source_file=?,run_label=COALESCE(run_label,?) WHERE run_id=?;
             IF @@ROWCOUNT=0 INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?);
             """,
-            multi_path.name,
-            stats_path.stem.replace("stats_model_forecasts_", ""),
+            multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name,
+            run_label,
             run_id,
             run_id,
-            multi_path.name,
-            stats_path.stem.replace("stats_model_forecasts_", ""),
+            multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name,
+            run_label,
         )
 
         clear_multi_run(cur, run_id)
-        rc = insert_multi_tables(cur, data, run_id, batch_id, multi_path.name)
-        rc["skipped_products"] = insert_skipped(cur, skipped_df, run_id, batch_id, skipped_path.name)
+        source_name = multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name
+        skipped_source_name = skipped_path.name if multi_parquet_dir is None else "skipped_products.parquet"
+        rc = insert_multi_tables(cur, data, run_id, batch_id, source_name)
+        rc["skipped_products"] = insert_skipped(cur, skipped_df, run_id, batch_id, skipped_source_name)
 
         cur.execute(
             """
@@ -457,7 +515,7 @@ def main() -> int:
         "load_batch_id": batch_id,
         "run_id": run_id,
         "scope": "multi_sku_only",
-        "source_multi_file": multi_path.name,
+        "source_multi_file": multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name,
         "rowcounts": rc,
     }
     result_file = run_dir / "load_multi_sku_only_to_sql_result.json"

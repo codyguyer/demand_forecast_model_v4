@@ -1,4 +1,4 @@
-# DB-Direct Output Roadmap
+﻿# DB-Direct Output Roadmap
 
 Last updated: 2026-02-12
 Owner: Demand Forecast team
@@ -32,17 +32,17 @@ Track migration from Excel-first outputs to safe direct SQL writes, while preser
 - Added timestamped run_id generator: `src/demand_forecast/run_ids.py`.
 - Added shared SQL writer/stage-run tracking utilities: `src/demand_forecast/sql/writer.py`.
 - Added one-command orchestrator: `scripts/run_full_pipeline_sql.py`.
-- Added forecast-only SQL loader: `scripts/load_forecast_only_to_sql.py`.
+- Added forecast-only SQL loader: `scripts/sql/load_forecast_only_to_sql.py`.
 - Added DB migration for stage-run table + view update: `db_architecture/sql_migrations/20260212_pipeline_stage_run_and_view_update.sql`.
 - Existing order + multi loaders continue to support DB load per run_id:
-  - `scripts/load_order_summary_only_to_sql.py`
-  - `scripts/load_multi_sku_only_to_sql.py`
+  - `scripts/sql/load_order_summary_only_to_sql.py`
+  - `scripts/sql/load_multi_sku_only_to_sql.py`
 - Added stage metadata table and indexes: `dbo.fact_pipeline_stage_run`.
 - Forecast-stage scripts default to SQL read path and support explicit run_id override.
 - Forecast-stage scripts now support `--write-mode {db,excel,both}` with default `db`.
 - Added SKU subset support to order selector: `scripts/forecast/run_order_selector.py --sku-pairs`.
 - Completed subset sign-off run (`RUN_20260212_161500Z`) with stage success + loader success and SQL report output.
-- Actuals loader now supports incremental completed-month load by default: `scripts/load_actuals_only_to_sql.py`.
+- Actuals loader now supports incremental completed-month load by default: `scripts/sql/load_actuals_only_to_sql.py`.
 
 ## Required Run Metadata (Month/Year Focus)
 These fields must be persisted for each stage and be easy to filter:
@@ -80,3 +80,5 @@ These fields must be persisted for each stage and be easy to filter:
 
 ## Open Questions (Need Decision)
 Resolved in "Agreed Decisions (Updated 2026-02-12)" above.
+
+

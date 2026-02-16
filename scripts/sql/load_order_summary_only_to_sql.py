@@ -9,9 +9,9 @@ from scripts.forecast.run_forecasts import (
     COL_DIVISION,
     COL_PRODUCT,
     NOTES_FILE,
-    load_orders_map,
     normalize_key,
 )
+from scripts.forecast.run_multi_sku_engine import _load_manual_order_overrides
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.runtime_paths import create_run_dir, publish_to_processed, resolve_optional_input_file
 
@@ -21,14 +21,24 @@ SQL_DEFAULTS = load_sql_defaults()
 
 
 def s(v):
-    if pd.isna(v):
+    if isinstance(v, (list, tuple, dict, set)):
+        return str(v)
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     t = str(v).strip()
     return t or None
 
 
 def f(v):
-    if pd.isna(v):
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
         return None
     try:
         return float(v)
@@ -62,6 +72,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--order-file", default=None)
+    ap.add_argument("--order-parquet-file", default=None)
     ap.add_argument("--notes-file", default=None)
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
@@ -72,20 +83,28 @@ def main() -> int:
     if not args.server:
         raise ValueError("--server is required")
 
+    parquet_file = Path(args.order_parquet_file).resolve() if args.order_parquet_file else None
+    if parquet_file is None:
+        parquet_file = resolve_optional_input_file("order_search_summary.parquet")
     order_file = Path(args.order_file).resolve() if args.order_file else resolve_optional_input_file("order_search_summary.xlsx")
-    if order_file is None or not order_file.exists():
-        raise FileNotFoundError("order_search_summary.xlsx not found")
+    if parquet_file is None and (order_file is None or not order_file.exists()):
+        raise FileNotFoundError("order_search_summary.parquet or order_search_summary.xlsx not found")
     notes_file = Path(args.notes_file).resolve() if args.notes_file else NOTES_FILE
     notes_file_str = str(notes_file) if notes_file and Path(notes_file).exists() else None
 
-    df = pd.read_excel(order_file)
+    if parquet_file is not None and parquet_file.exists():
+        df = pd.read_parquet(parquet_file)
+        source_file_name = parquet_file.name
+    else:
+        df = pd.read_excel(order_file)
+        source_file_name = order_file.name
     required = {COL_PRODUCT, COL_DIVISION, "Chosen_Order", "Chosen_Seasonal_Order"}
     if not required.issubset(df.columns):
         raise ValueError(f"Missing required columns in {order_file}: {sorted(required - set(df.columns))}")
 
     # Apply same manual order override behavior used by forecast script.
     if notes_file_str:
-        override_map = load_orders_map(str(order_file), overrides_path=notes_file_str)
+        override_map = _load_manual_order_overrides(notes_file_str)
         for i, r in df.iterrows():
             key = normalize_key(r[COL_PRODUCT], r[COL_DIVISION])
             if key in override_map:
@@ -110,7 +129,7 @@ def main() -> int:
                 f(r.get("Chosen_AIC")),
                 f(r.get("Chosen_BIC")),
                 args.run_id,
-                order_file.name,
+                source_file_name,
                 int(ix) + 2,
             )
         )
@@ -118,7 +137,8 @@ def main() -> int:
     run_dir = create_run_dir("load_order_summary_only_to_sql")
     preview = {
         "run_id": args.run_id,
-        "order_file": str(order_file),
+        "order_file": str(order_file) if order_file is not None else None,
+        "order_parquet_file": str(parquet_file) if parquet_file is not None else None,
         "notes_file": notes_file_str,
         "row_count": len(rows),
     }
@@ -169,7 +189,7 @@ def main() -> int:
     finally:
         conn.close()
 
-    result = {"run_id": args.run_id, "row_count": len(rows), "load_batch_id": batch_id, "order_file": order_file.name}
+    result = {"run_id": args.run_id, "row_count": len(rows), "load_batch_id": batch_id, "order_file": source_file_name}
     out = run_dir / "load_order_summary_only_to_sql_result.json"
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
     publish_to_processed(out, target_name="load_order_summary_only_to_sql_result.json")

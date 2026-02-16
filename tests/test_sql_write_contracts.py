@@ -71,7 +71,8 @@ def test_forecast_loader_idempotent_same_run_id():
     stats_file = _latest_stats_file()
     cmd = [
         sys.executable,
-        "scripts/load_forecast_only_to_sql.py",
+        "-m",
+        "scripts.sql.load_forecast_only_to_sql",
         "--run-id",
         run_id,
         "--forecast-file",
@@ -110,7 +111,8 @@ def test_new_run_id_does_not_modify_prior_run():
 
     cmd_a = [
         sys.executable,
-        "scripts/load_forecast_only_to_sql.py",
+        "-m",
+        "scripts.sql.load_forecast_only_to_sql",
         "--run-id",
         run_id_a,
         "--forecast-file",
@@ -118,7 +120,8 @@ def test_new_run_id_does_not_modify_prior_run():
     ]
     cmd_b = [
         sys.executable,
-        "scripts/load_forecast_only_to_sql.py",
+        "-m",
+        "scripts.sql.load_forecast_only_to_sql",
         "--run-id",
         run_id_b,
         "--forecast-file",

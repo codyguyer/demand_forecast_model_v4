@@ -1,7 +1,7 @@
-# Migration Backlog
+﻿# Migration Backlog
 
 This checklist tracks the incremental migration into `scripts/` and shared modules under `src/demand_forecast/`.
-For the DB-direct output plan and current forward-looking checklist, see `docs/db_direct_write_roadmap.md`.
+For the DB-direct output plan and current forward-looking checklist, see `docs/projects/archive/db_direct_write_roadmap.md`.
 
 ## Completed
 - Phase 1 scaffold:
@@ -71,9 +71,10 @@ For the DB-direct output plan and current forward-looking checklist, see `docs/d
     - Parity outputs moved to `outputs/parity_tests/`
 - Phase 7:
   - Removed root Python script entrypoints after wrapper/module migration.
-  - `scripts/run_*.py` wrappers now import `scripts.forecast.*` directly.
-  - SQL wrappers now import `scripts.sql.*` directly.
   - Forecast + SQL implementations are fully housed under `scripts/`.
+- Phase 8:
+  - Retired remaining root wrapper shims (`scripts/run_*.py`, SQL utility shims, and ingest shim).
+  - Updated orchestration/docs to use canonical script paths under `scripts/forecast/`, `scripts/sql/`, and `scripts/ingest/`.
 
 ## Next (recommended order)
 1. Add script-level parity tests for:
@@ -83,6 +84,7 @@ For the DB-direct output plan and current forward-looking checklist, see `docs/d
 3. Add optional type-check stage (mypy or pyright) after baseline lint/test signal stays green.
 
 ## Guardrails
-- Keep wrapper entrypoints under `scripts/` runnable during migration.
+- Keep canonical entrypoints under `scripts/forecast/`, `scripts/sql/`, and `scripts/ingest/` stable.
 - Require parity test coverage for each helper move.
 - Prefer behavior-preserving refactors before redesign.
+

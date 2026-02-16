@@ -1,4 +1,4 @@
-# Demand Forecast Prototype v4
+﻿# Demand Forecast Prototype v4
 
 Python workflows for selecting SARIMA/SARIMAX orders by SKU, evaluating challengers, and generating monthly forecast outputs.
 
@@ -22,7 +22,7 @@ Progress tracking:
 ## Repository contents
 - Forecast implementations: `scripts/forecast/run_order_selector.py`, `scripts/forecast/run_multi_sku_engine.py`, `scripts/forecast/run_forecasts.py`.
 - SQL implementations: `scripts/sql/*.py`.
-- Wrapper scripts: `scripts/run_order_selector.py`, `scripts/run_multi_sku_engine.py`, `scripts/run_forecasts.py`, and SQL utility wrappers.
+- Canonical CLI entrypoints live directly under `scripts/forecast/`, `scripts/sql/`, and `scripts/ingest/`.
 - SQL/database docs and setup: `db_architecture/`.
 - Runtime outputs and helper automation: `outputs/` and `data/processed/`.
 - Historical research and prior experiments: `Archive/` and `*Archive*` folders.
@@ -38,7 +38,7 @@ Generated handoff files are published to `data/processed/`:
 - `sarima_order_overrides.xlsx` is expected in `data/raw/` when manual order overrides are used.
 If you are sourcing from the raw Essbase exports, generate the combined actuals/bookings file with:
 ```bash
-python scripts/build_actuals_bookings_from_raw.py
+python -m scripts.ingest.build_actuals_bookings_from_raw
 ```
 Additional Salesforce inputs:
 - `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx` - monthly Salesforce summary metrics by `group_key` and `BU` (source for SARIMAX regressors and pipeline ML features).
@@ -69,7 +69,7 @@ pip install -r requirements.txt
 ## Typical workflow
 1) Search SARIMA/SARIMAX orders per SKU:
 ```bash
-python scripts/run_order_selector.py
+python -m scripts.forecast.run_order_selector
 ```
    - Default `--data-source sql`: SQL only (fails fast if required SQL payload is missing).
    - Default `--write-mode db`: creates run artifacts under `outputs/` and skips publish to `data/processed/`.
@@ -81,7 +81,7 @@ python scripts/run_order_selector.py
 
 2) Evaluate regressors and pick a model per SKU:
 ```bash
-python scripts/run_multi_sku_engine.py
+python -m scripts.forecast.run_multi_sku_engine
 ```
    - Default `--data-source sql`: SQL only (fails fast if required SQL payload is missing).
    - Default `--write-mode db`: creates run artifacts under `outputs/` and skips publish to `data/processed/`.
@@ -100,7 +100,7 @@ python scripts/run_multi_sku_engine.py
 
 3) Generate forecasts:
 ```bash
-python scripts/run_forecasts.py
+python -m scripts.forecast.run_forecasts
 ```
    - Default `--data-source sql`: SQL only (fails fast if required SQL payload is missing).
    - Default `--write-mode db`: creates run artifacts under `outputs/` and skips publish to `data/processed/`.
@@ -128,8 +128,9 @@ python scripts/run_full_pipeline_sql.py
 
 Data source options for all forecast-stage scripts:
 - `--data-source sql` (default): SQL only (fails fast if SQL payload is missing).
-- `--data-source auto`: SQL-first with Excel fallback.
+- `--data-source auto`: SQL-first; implicit Excel fallback only when `--fallback-policy auto`.
 - `--data-source excel`: Excel only.
+- `--fallback-policy {never,manual,auto}` (default `never`): controls whether SQL->Excel fallback is allowed in `auto` mode.
 
 Write mode options for all forecast-stage scripts:
 - `--write-mode db` (default): keep artifacts in `outputs/`, do not publish canonical files to `data/processed/`.
@@ -138,8 +139,8 @@ Write mode options for all forecast-stage scripts:
 
 When SQL has multiple `run_id` values, pin the run explicitly:
 ```bash
-python scripts/run_multi_sku_engine.py --data-source sql --model-run-id "<RUN_ID>"
-python scripts/run_forecasts.py --data-source sql --model-run-id "<RUN_ID>"
+python -m scripts.forecast.run_multi_sku_engine --data-source sql --model-run-id "<RUN_ID>"
+python -m scripts.forecast.run_forecasts --data-source sql --model-run-id "<RUN_ID>"
 ```
 If `--model-run-id` is omitted, scripts resolve the latest available SQL run by default.
 
@@ -155,17 +156,17 @@ Before swapping any script inputs to SQL, freeze the current Excel-based run sta
 
 Create a baseline manifest:
 ```bash
-python scripts/freeze_baseline_run.py --label "baseline_excel_before_sql"
+python -m scripts.sql.freeze_baseline_run --label "baseline_excel_before_sql"
 ```
 
 Optional strict mode (fails if optional files are missing):
 ```bash
-python scripts/freeze_baseline_run.py --label "baseline_excel_before_sql" --strict
+python -m scripts.sql.freeze_baseline_run --label "baseline_excel_before_sql" --strict
 ```
 
 Recommended when you want to block capture until the full-product engine rerun is done:
 ```bash
-python scripts/freeze_baseline_run.py --label "baseline_excel_before_sql" --min-order-rows 250 --min-recommended-rows 250
+python -m scripts.sql.freeze_baseline_run --label "baseline_excel_before_sql" --min-order-rows 250 --min-recommended-rows 250
 ```
 
 Output:
@@ -182,7 +183,7 @@ Use this while migrating to SQL to verify that a subset produces equivalent inpu
 
 Example:
 ```bash
-python scripts/order_selector_parity_test.py --server "YOUR_SQL_SERVER" --sku-pairs "224:D100,842:D200"
+python -m scripts.sql.order_selector_parity_test --server "YOUR_SQL_SERVER" --sku-pairs "224:D100,842:D200"
 ```
 
 To avoid passing server/database each run, create a local git-ignored file:
@@ -199,7 +200,7 @@ Example contents:
 
 Or sample the first N pairs from `order_search_summary.xlsx`:
 ```bash
-python scripts/order_selector_parity_test.py --server "YOUR_SQL_SERVER" --sample-from-order-summary 5
+python -m scripts.sql.order_selector_parity_test --server "YOUR_SQL_SERVER" --sample-from-order-summary 5
 ```
 
 Outputs are written under:
@@ -216,7 +217,7 @@ Artifacts:
 If `all_products_actuals_and_bookings.xlsx` is updated and you want only actuals refreshed in SQL:
 
 ```bash
-python scripts/load_actuals_only_to_sql.py
+python -m scripts.sql.load_actuals_only_to_sql
 ```
 
 This updates only:
@@ -231,7 +232,7 @@ Modes:
 If `multi_sku_engine.xlsx` is updated and you want to refresh only multi-sku result tables:
 
 ```bash
-python scripts/load_multi_sku_only_to_sql.py
+python -m scripts.sql.load_multi_sku_only_to_sql
 ```
 
 This updates only the target `run_id` rows in:
@@ -246,7 +247,7 @@ This updates only the target `run_id` rows in:
 If `order_search_summary.xlsx` is updated and you want to refresh only order selections for a specific run:
 
 ```bash
-python scripts/load_order_summary_only_to_sql.py --run-id "<RUN_ID>"
+python -m scripts.sql.load_order_summary_only_to_sql --run-id "<RUN_ID>"
 ```
 
 This updates only:
@@ -257,7 +258,7 @@ Validate `run_forecasts` stage inputs (actuals/regressors, orders, model choices
 between Excel and SQL for a SKU subset:
 
 ```bash
-python scripts/run_forecasts_input_parity_test.py --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"
+python -m scripts.sql.run_forecasts_input_parity_test --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"
 ```
 
 Outputs are written to:
@@ -355,6 +356,7 @@ ML challenger (optional):
 - `ML_GBR_PIPELINE` is evaluated when Salesforce pipeline history and summary data are available for the SKU:
   - Baseline GBR on lagged actuals + calendar/trend.
   - Adjustment GBR on residuals using pipeline + summary features.
+  - Baseline snapshot forecasts used by pipeline-ML are generated inside `run_forecasts.py` via an in-script helper (`baseline_forecast_for_snapshot`) to keep forecast-stage execution self-contained.
   - Metrics use the same 12-month holdout as other models.
 - If pipeline data is missing or incomplete, the engine falls back to legacy `ML_GBR`:
   - GradientBoostingRegressor using lagged target features and calendar/trend.
@@ -482,6 +484,8 @@ Forecast variants:
 - SBA (intermittent-demand baseline).
 - ML and Prophet challengers (if enabled).
 - Blended softmax forecast (if holdout history is available), which blends the best-performing model family per horizon.
+  - If a family has a missing/non-finite forecast at a horizon, blend weights are re-normalized across the remaining available families.
+  - A horizon row is kept as long as at least one family has a finite forecast (the row is only skipped when no family is usable).
 
 Stability and post-processing:
 - Forecast horizon is 12 months (`FORECAST_HORIZON = 12`).
@@ -489,6 +493,7 @@ Stability and post-processing:
 - ETS forecasts are validated for stability to avoid extreme or negative values for nonnegative series.
 - The output adds a `recommended_model` boolean based on the chosen model in `multi_sku_engine.xlsx`.
 - The final output keeps only the recommended model and the blended softmax forecast.
+  - Because blend now re-normalizes over available families, month-level gaps from a single failed family should not be dropped from recommended output.
 - Columns `lower_ci`, `upper_ci`, `model_group`, and `model_label` are removed.
 - A `forecast_description` column is appended for business-facing context.
 - The `regressor_names` column remains for traceability.
@@ -521,3 +526,5 @@ python -m unittest discover -s tests -p "test_*.py"
 GitHub Actions CI is defined in `.github/workflows/ci.yml` and enforces:
 - `ruff check .`
 - `python -m unittest discover -s tests -p "test_*.py"` (includes parity tests)
+
+
