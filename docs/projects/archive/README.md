@@ -10,3 +10,7 @@ This folder contains roadmap/backlog documents that are complete and retained fo
 
 Active continuation plan:
 - `docs/projects/active/fragility_scalability_roadmap_phase2.md`
+- `docs/projects/active/sarima_order_selection_implementation_plan.md`
+
+Notes:
+- `migration_backlog.md` remains archived for historical context and implementation traceability.

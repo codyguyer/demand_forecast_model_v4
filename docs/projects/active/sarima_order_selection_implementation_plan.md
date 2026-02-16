@@ -2,7 +2,8 @@
 
 Last updated: 2026-02-16
 Scope: `scripts/forecast/run_order_selector.py`
-Related research brief: `Mission Control/05_Research_Agent/03_Options_Analysis/2026-02-16_sarima_order_selection_deep_research.md`
+Related research brief: `Mission_Control/05_Research_Agent/03_Options_Analysis/2026-02-16_sarima_order_selection_deep_research.md`
+Related project dossier: `Mission_Control/02_Projects/Dossiers/Active/Current/forecast_model_improvements.md`
 
 ## Goal
 Implement a hybrid selection policy:
@@ -127,4 +128,3 @@ Baseline comparator: current `holdout_first` policy.
 3. Publish results in Research Agent options brief + project dossier.
 4. If all pass, set default policy to `hybrid_cv_primary`.
 5. Keep `holdout_first` available for one release cycle.
-
