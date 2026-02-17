@@ -41,8 +41,17 @@ If you are sourcing from the raw Essbase exports, generate the combined actuals/
 python -m scripts.ingest.build_actuals_bookings_from_raw
 ```
 Additional Salesforce inputs:
-- `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx` - monthly Salesforce summary metrics by `group_key` and `BU` (source for SARIMAX regressors and pipeline ML features).
+- `data/processed/salesforce/Salesforce Pipeline Monthly Summary.xlsx` - monthly Salesforce summary metrics by `group_key` and `BU` (source for SARIMAX regressors and pipeline ML features).
 - `data/raw/salesforce/Merged Salesforce Pipeline *.xlsx` - historical pipeline snapshots used by the pipeline GB model.
+- `data/raw/salesforce/closed_opportunities_allBUs.xlsx` - closed-opportunity history used for 24-month win/loss and close-velocity features.
+
+Salesforce script entrypoints (v4 canonical):
+- `python -m scripts.salesforce.merge_pipeline --root data/raw/salesforce --output-dir data/raw/salesforce`
+- `python -m scripts.salesforce.build_pipeline_report --data-source sql` (default SQL; add `--fallback-to-excel` for optional fallback)
+- `python -m scripts.salesforce.run_train --data-source sql`
+- `python -m scripts.salesforce.run_score --data-source sql`
+- `python -m scripts.sql.refresh_salesforce_pipeline_to_sql`
+- `python -m scripts.sql.load_salesforce_closed_opps_to_sql`
 
 Minimum required columns in `all_products_actuals_and_bookings.xlsx`:
 - `Product` - SKU or product identifier.
@@ -92,6 +101,7 @@ python -m scripts.forecast.run_multi_sku_engine
      - `dbo.dim_product`
      - `dbo.fact_salesforce_pipeline_snapshot_raw`
      - `dbo.fact_sf_product_reference_raw`
+     - `dbo.fact_salesforce_closed_opportunities_raw`
      - `dbo.fact_sarima_order_overrides_raw`
    - Excel mode reads `all_products_actuals_and_bookings.xlsx` and `order_search_summary.xlsx`
    - Outputs `multi_sku_engine.xlsx`
@@ -114,6 +124,7 @@ python -m scripts.forecast.run_forecasts
      - `dbo.dim_product`
      - `dbo.fact_salesforce_pipeline_snapshot_raw`
      - `dbo.fact_sf_product_reference_raw`
+     - `dbo.fact_salesforce_closed_opportunities_raw`
      - `dbo.fact_sarima_order_overrides_raw`
    - Excel mode reads `all_products_actuals_and_bookings.xlsx`, `order_search_summary.xlsx`, and `multi_sku_engine.xlsx`
    - Outputs `stats_model_forecasts_YYYY-Mon.xlsx`
@@ -253,6 +264,9 @@ python -m scripts.sql.load_order_summary_only_to_sql --run-id "<RUN_ID>"
 This updates only:
 - `dbo.fact_order_search_summary`
 
+Loader guardrails:
+- `load_order_summary_only_to_sql` normalizes SARIMA order tuple formats (for example parquet list-like values) into canonical tuple strings before writing SQL.
+
 ## Forecast-stage input parity test
 Validate `run_forecasts` stage inputs (actuals/regressors, orders, model choices, holdout scoreboard)
 between Excel and SQL for a SKU subset:
@@ -264,6 +278,14 @@ python -m scripts.sql.run_forecasts_input_parity_test --run-id "<RUN_ID>" --sku-
 Outputs are written to:
 - `data/processed/parity_tests/<timestamp>_run_forecasts_inputs/`
 
+Forecast SQL lineage guardrails:
+- `load_forecast_only_to_sql` now fails closed by default when forecast rows for a `run_id` do not have matching SKU lineage in:
+  - `dbo.fact_order_search_summary`
+  - `dbo.fact_model_summary`
+  - `dbo.fact_holdout_forecast_actuals`
+- Use `--allow-missing-lineage` only for deliberate break-glass backfills.
+- `load_to_sql_server` enforces the same lineage checks for compiled forecast writes and also blocks mixed non-target `run_id` rows by default.
+
 ## Model logic and assumptions (new analyst guide)
 
 This section explains how each script makes decisions, along with thresholds, assumptions, and fallbacks.
@@ -273,7 +295,7 @@ This section explains how each script makes decisions, along with thresholds, as
 - Month fields are coerced to datetime and treated as month-start dates.
 - Pre-launch zeros in `Actuals` are treated as missing: for each Product/Division, any zero before the first positive actual is replaced with NaN. A revised file `all_products_actuals_and_bookings_revised.xlsx` is written by the engine/forecast scripts.
 - If a series has no positive actuals, all actuals are set to NaN and the SKU is effectively skipped downstream.
-- SARIMAX regressors are sourced from `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx` (by `group_key`, `BU`, and Month) instead of the actuals file.
+- SARIMAX regressors are sourced from `data/processed/salesforce/Salesforce Pipeline Monthly Summary.xlsx` (by `group_key`, `BU`, and Month) instead of the actuals file.
 
 ### 1) SARIMA/SARIMAX order search (`run_order_selector.py`)
 Purpose: choose a stable (p,d,q)(P,D,Q,s) order per SKU using SARIMAX with optional exogenous regressors.

@@ -87,6 +87,7 @@ from src.demand_forecast.observability import write_stage_metrics
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 SALESFORCE_RAW_DIR = BASE_DIR / "data" / "raw" / "salesforce"
+SALESFORCE_PROCESSED_DIR = BASE_DIR / "data" / "processed" / "salesforce"
 SALESFORCE_INTERIM_DIR = BASE_DIR / "data" / "interim" / "salesforce"
 LEGACY_SALESFORCE_DIR = BASE_DIR / "salesforce_data"
 
@@ -108,7 +109,9 @@ PIPELINE_FILES = sorted(SALESFORCE_RAW_DIR.glob("Merged Salesforce Pipeline *.xl
 if not PIPELINE_FILES:
     PIPELINE_FILES = sorted(LEGACY_SALESFORCE_DIR.glob("Merged Salesforce Pipeline *.xlsx"))
 SUMMARY_REPORT_NAME = "Salesforce Pipeline Monthly Summary.xlsx"
-SUMMARY_PATH = SALESFORCE_INTERIM_DIR / SUMMARY_REPORT_NAME
+SUMMARY_PATH = SALESFORCE_PROCESSED_DIR / SUMMARY_REPORT_NAME
+if not SUMMARY_PATH.exists():
+    SUMMARY_PATH = SALESFORCE_INTERIM_DIR / SUMMARY_REPORT_NAME
 if not SUMMARY_PATH.exists():
     SUMMARY_PATH = LEGACY_SALESFORCE_DIR / SUMMARY_REPORT_NAME
 PRODUCT_CATALOG_PATH = BASE_DIR / "product_catalog_master.xlsx"

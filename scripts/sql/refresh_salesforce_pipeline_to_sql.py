@@ -2,7 +2,9 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 import uuid
+import zipfile
 from pathlib import Path
 
 import pandas as pd
@@ -13,10 +15,11 @@ BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
 DEFAULT_PIPELINE_ROOT = BASE / "data" / "raw" / "salesforce"
 DEFAULT_LEGACY_PIPELINE_ROOT = BASE / "salesforce_data"
-DEFAULT_MERGE_SCRIPT = DEFAULT_LEGACY_PIPELINE_ROOT / "Salesforce Archive" / "merge_pipeline.py"
-DEFAULT_SUMMARY_SCRIPT = DEFAULT_LEGACY_PIPELINE_ROOT / "Salesforce Archive" / "build_pipeline_report.py"
-DEFAULT_SUMMARY_FILE = BASE / "data" / "interim" / "salesforce" / "Salesforce Pipeline Monthly Summary.xlsx"
+DEFAULT_MERGE_SCRIPT = BASE / "scripts" / "salesforce" / "merge_pipeline.py"
+DEFAULT_SUMMARY_SCRIPT = BASE / "scripts" / "salesforce" / "build_pipeline_report.py"
+DEFAULT_SUMMARY_FILE = BASE / "data" / "processed" / "salesforce" / "Salesforce Pipeline Monthly Summary.xlsx"
 DEFAULT_REFERENCE_FILE = BASE / "data" / "raw" / "sf_product_reference_key.csv"
+DEFAULT_CLOSED_OPPS_FILE = BASE / "data" / "raw" / "salesforce" / "closed_opportunities_allBUs.xlsx"
 DEFAULT_MERGED_GLOB = "Merged Salesforce Pipeline *.xlsx"
 
 
@@ -25,6 +28,21 @@ def s(v):
         return None
     t = str(v).strip()
     return t or None
+
+
+def _read_excel_with_retries(path: Path, retries: int = 3, sleep_seconds: float = 1.0) -> pd.DataFrame:
+    last_exc = None
+    for attempt in range(1, retries + 1):
+        try:
+            return pd.read_excel(path, sheet_name=0)
+        except (zipfile.BadZipFile, PermissionError, OSError) as exc:
+            last_exc = exc
+            if attempt == retries:
+                break
+            time.sleep(sleep_seconds * attempt)
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"Failed to read Excel file: {path}")
 
 
 def d(v, month=False):
@@ -74,6 +92,7 @@ def assert_required_tables(cur):
         "fact_salesforce_monthly_summary_raw",
         "fact_salesforce_pipeline_snapshot_raw",
         "fact_sf_product_reference_raw",
+        "fact_salesforce_closed_opportunities_raw",
     ]
     missing = [t for t in required if not table_exists(cur, t)]
     if missing:
@@ -106,19 +125,29 @@ def discover_bu_inputs(root: Path):
 
 
 def run_script(script_path: Path, args):
-    cmd = [sys.executable, str(script_path), *args]
-    subprocess.run(cmd, check=True)
+    module_cmd = None
+    try:
+        rel = script_path.resolve().relative_to(BASE.resolve())
+        if rel.suffix == ".py":
+            module_name = ".".join(rel.with_suffix("").parts)
+            module_cmd = [sys.executable, "-m", module_name, *args]
+    except Exception:
+        module_cmd = None
+
+    cmd = module_cmd or [sys.executable, str(script_path), *args]
+    subprocess.run(cmd, check=True, cwd=str(BASE))
 
 
-def load_salesforce_rows(summary_file: Path, merged_files, reference_file: Path):
-    summary_df = pd.read_excel(summary_file, sheet_name=0)
+def load_salesforce_rows(summary_file: Path, merged_files, reference_file: Path, closed_opps_file: Path):
+    summary_df = _read_excel_with_retries(summary_file)
     ref_df = pd.read_csv(reference_file)
+    closed_df = _read_excel_with_retries(closed_opps_file) if closed_opps_file.exists() else pd.DataFrame()
 
     pipeline_by_file = {}
     for fp in merged_files:
-        pipeline_by_file[fp] = pd.read_excel(fp, sheet_name=0)
+        pipeline_by_file[fp] = _read_excel_with_retries(fp)
 
-    return summary_df, pipeline_by_file, ref_df
+    return summary_df, pipeline_by_file, ref_df, closed_df
 
 
 def build_monthly_rows(summary_df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
@@ -174,6 +203,25 @@ def build_reference_rows(ref_df: pd.DataFrame, source_file: str, batch_id: uuid.
     return rows
 
 
+def build_closed_rows(closed_df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
+    rows = []
+    for ix, r in closed_df.iterrows():
+        payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
+        rows.append(
+            (
+                source_file,
+                int(ix) + 2,
+                d(r.get("Close Date"), month=True),
+                s(r.get("Opportunity ID")) if "Opportunity ID" in closed_df.columns else None,
+                s(r.get("Product Code")),
+                s(r.get("Business Unit")),
+                json.dumps(payload, default=str),
+                str(batch_id),
+            )
+        )
+    return rows
+
+
 def parse_args():
     ap = argparse.ArgumentParser(
         description="Refresh Salesforce BU pipeline files, rebuild merged summaries, and load Salesforce raw tables to SQL Server."
@@ -186,6 +234,7 @@ def parse_args():
     ap.add_argument("--summary-script", default=str(DEFAULT_SUMMARY_SCRIPT))
     ap.add_argument("--summary-file", default=str(DEFAULT_SUMMARY_FILE))
     ap.add_argument("--reference-file", default=str(DEFAULT_REFERENCE_FILE))
+    ap.add_argument("--closed-opps-file", default=str(DEFAULT_CLOSED_OPPS_FILE))
     ap.add_argument("--skip-merge", action="store_true")
     ap.add_argument("--skip-summary", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
@@ -201,6 +250,7 @@ def main():
     summary_script = Path(args.summary_script).resolve()
     summary_file = Path(args.summary_file).resolve()
     summary_file.parent.mkdir(parents=True, exist_ok=True)
+    closed_opps_file = Path(args.closed_opps_file).resolve()
     reference_file_arg = Path(args.reference_file)
     if reference_file_arg.is_absolute():
         reference_file = reference_file_arg.resolve()
@@ -215,6 +265,8 @@ def main():
         raise FileNotFoundError(f"Pipeline root folder not found: {pipeline_root}")
     if not reference_file.exists():
         raise FileNotFoundError(f"Reference file not found: {reference_file}")
+    if not closed_opps_file.exists():
+        raise FileNotFoundError(f"Closed opportunities file not found: {closed_opps_file}")
 
     bu_inputs = discover_bu_inputs(pipeline_root)
     merged_files_before = sorted(pipeline_root.glob(DEFAULT_MERGED_GLOB))
@@ -243,6 +295,10 @@ def main():
                 str(summary_file),
                 "--reference",
                 str(reference_file),
+                "--closed-opps",
+                str(closed_opps_file),
+                "--data-source",
+                "excel",
             ],
         )
 
@@ -252,17 +308,24 @@ def main():
     if not summary_file.exists():
         raise FileNotFoundError(f"Monthly summary file not found: {summary_file}")
 
-    summary_df, pipeline_by_file, ref_df = load_salesforce_rows(summary_file, merged_files, reference_file)
+    summary_df, pipeline_by_file, ref_df, closed_df = load_salesforce_rows(
+        summary_file,
+        merged_files,
+        reference_file,
+        closed_opps_file,
+    )
 
     monthly_rowcount = len(summary_df)
     pipeline_rowcounts_by_file = {fp.name: len(df) for fp, df in pipeline_by_file.items()}
     pipeline_rowcount_total = sum(pipeline_rowcounts_by_file.values())
     reference_rowcount = len(ref_df)
+    closed_rowcount = len(closed_df)
 
     resolved = {
         "pipeline_root": str(pipeline_root),
         "summary_file": str(summary_file),
         "reference_file": str(reference_file),
+        "closed_opps_file": str(closed_opps_file),
         "merged_files": [fp.name for fp in merged_files],
         "merged_from_bu_inputs": merged_performed,
         "bu_inputs_found": [str(fp) for _, fp in bu_inputs],
@@ -271,6 +334,7 @@ def main():
             "pipeline_total": pipeline_rowcount_total,
             "pipeline_by_file": pipeline_rowcounts_by_file,
             "sf_reference": reference_rowcount,
+            "closed_opportunities": closed_rowcount,
         },
     }
 
@@ -327,11 +391,21 @@ def main():
             "INSERT INTO dbo.fact_sf_product_reference_raw (source_file,source_row_number,business_unit_code,salesforce_product_name,group_key,units,load_batch_id) VALUES (?,?,?,?,?,?,?)",
         )
 
+        closed_rows = build_closed_rows(closed_df, closed_opps_file.name, batch_id)
+        replace_raw(
+            cur,
+            "fact_salesforce_closed_opportunities_raw",
+            closed_opps_file.name,
+            closed_rows,
+            "INSERT INTO dbo.fact_salesforce_closed_opportunities_raw (source_file,source_row_number,close_month,opportunity_id,product_code,business_unit,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?,?)",
+        )
+
         result = {
             "load_scope": "salesforce_pipeline_only",
             "monthly_summary_rows": monthly_rowcount,
             "pipeline_rows": pipeline_total,
             "reference_rows": len(reference_rows),
+            "closed_rows": len(closed_rows),
             "merged_files": [fp.name for fp in merged_files],
         }
 
@@ -366,6 +440,7 @@ def main():
                     "monthly_summary": monthly_rowcount,
                     "pipeline_total": pipeline_total,
                     "sf_reference": len(reference_rows),
+                    "closed_opportunities": len(closed_rows),
                 },
             },
             indent=2,

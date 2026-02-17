@@ -56,10 +56,11 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 # CONFIG
 # --------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parents[2]
+SALESFORCE_PROCESSED_DIR = BASE_DIR / "data" / "processed" / "salesforce"
 SALESFORCE_INTERIM_DIR = BASE_DIR / "data" / "interim" / "salesforce"
 LEGACY_SALESFORCE_DIR = BASE_DIR / "salesforce_data"
 SUMMARY_REPORT_NAME = "Salesforce Pipeline Monthly Summary.xlsx"
-SUMMARY_PATH = SALESFORCE_INTERIM_DIR / SUMMARY_REPORT_NAME
+SUMMARY_PATH = SALESFORCE_PROCESSED_DIR / SUMMARY_REPORT_NAME
 SQL_DEFAULTS = load_sql_defaults()
 
 SEASONAL_PERIOD = 12  # monthly data with annual seasonality
@@ -615,7 +616,7 @@ def main() -> int:
         combined_candidate = resolve_optional_input_file("all_products_actuals_and_bookings.xlsx") or (BASE_DIR / "all_products_actuals_and_bookings.xlsx")
         summary_candidate = resolve_optional_input_file(
             SUMMARY_REPORT_NAME,
-            search_dirs=[SALESFORCE_INTERIM_DIR, LEGACY_SALESFORCE_DIR],
+            search_dirs=[SALESFORCE_PROCESSED_DIR, SALESFORCE_INTERIM_DIR, LEGACY_SALESFORCE_DIR],
         ) or SUMMARY_PATH
         preflight_checks.extend(
             check_excel_dependencies(
@@ -720,7 +721,7 @@ def main() -> int:
         )
         summary_path = resolve_optional_input_file(
             SUMMARY_REPORT_NAME,
-            search_dirs=[SALESFORCE_INTERIM_DIR, LEGACY_SALESFORCE_DIR],
+            search_dirs=[SALESFORCE_PROCESSED_DIR, SALESFORCE_INTERIM_DIR, LEGACY_SALESFORCE_DIR],
         )
         if summary_path is not None and summary_path.exists():
             summary_full = load_summary_report(summary_path)

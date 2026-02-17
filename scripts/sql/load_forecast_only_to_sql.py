@@ -106,6 +106,11 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--run-id", required=True, help="Target run_id for inserted forecast rows.")
     ap.add_argument("--forecast-file", default=None, help="Path to stats_model_forecasts_*.xlsx; defaults to latest.")
     ap.add_argument("--forecast-parquet-file", default=None, help="Path to forecast_library.parquet; preferred over --forecast-file.")
+    ap.add_argument(
+        "--allow-missing-lineage",
+        action="store_true",
+        help="Allow loading forecasts even when run_id lineage is missing in order/model/holdout tables.",
+    )
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
 
@@ -129,6 +134,32 @@ def resolve_forecast_parquet(path_arg: Optional[str]) -> Optional[Path]:
         return p.resolve() if p.is_absolute() else (BASE / p).resolve()
     candidates = sorted(BASE.glob("outputs/*_run_forecasts/forecast_library.parquet"))
     return candidates[-1].resolve() if candidates else None
+
+
+def _fetch_pair_set(cur, table_name: str, run_id: str) -> set[tuple[str, str]]:
+    cur.execute(
+        f"""
+        SELECT DISTINCT product_code, bu_code
+        FROM {table_name}
+        WHERE run_id = ?
+        """,
+        run_id,
+    )
+    out = set()
+    for row in cur.fetchall():
+        p = s(row[0])
+        u = s(row[1])
+        if p and u:
+            out.add((p, u))
+    return out
+
+
+def _missing_examples(missing: set[tuple[str, str]], limit: int = 10) -> str:
+    sample = sorted(missing)[:limit]
+    preview = ", ".join(f"{p}:{u}" for p, u in sample)
+    if len(missing) > limit:
+        preview += f", ... (+{len(missing) - limit} more)"
+    return preview
 
 
 def main() -> int:
@@ -192,6 +223,7 @@ def main() -> int:
                 int(ix) + 2,
             )
         )
+    forecast_pairs = {(row[0], row[1]) for row in rows}
 
     run_dir = create_run_dir("load_forecast_only_to_sql")
     preview = {
@@ -211,6 +243,24 @@ def main() -> int:
     conn = connect(args.server, args.database, args.driver)
     try:
         cur = conn.cursor()
+        if not args.allow_missing_lineage:
+            required_tables = {
+                "dbo.fact_order_search_summary": "order selection",
+                "dbo.fact_model_summary": "model summary",
+                "dbo.fact_holdout_forecast_actuals": "holdout scoreboard",
+            }
+            for table_name, label in required_tables.items():
+                lineage_pairs = _fetch_pair_set(cur, table_name, args.run_id)
+                missing = forecast_pairs - lineage_pairs
+                if missing:
+                    raise ValueError(
+                        f"Missing {label} lineage for run_id={args.run_id}: "
+                        f"{len(missing)} forecast SKU pair(s) are unmatched "
+                        f"({_missing_examples(missing)}). "
+                        "Load the missing stage artifacts first, or rerun with "
+                        "--allow-missing-lineage to bypass."
+                    )
+
         cur.execute(
             "INSERT INTO dbo.etl_load_audit (load_batch_id,load_status,initiated_by,source_manifest) VALUES (?,'RUNNING',SUSER_SNAME(),?)",
             batch_id,

@@ -1,5 +1,7 @@
 import argparse
+import ast
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -31,6 +33,38 @@ def s(v):
         return None
     t = str(v).strip()
     return t or None
+
+
+def _normalize_order_tuple(value, expected_len: int):
+    text = s(value)
+    if text is None:
+        return None
+
+    seq = None
+    if isinstance(value, (list, tuple)):
+        seq = list(value)
+    else:
+        try:
+            parsed = ast.literal_eval(text)
+            if isinstance(parsed, (list, tuple)):
+                seq = list(parsed)
+        except Exception:
+            seq = None
+
+    if seq is None:
+        nums = re.findall(r"-?\d+", text)
+        if len(nums) == expected_len:
+            seq = [int(n) for n in nums]
+
+    if seq is None:
+        return text
+    if len(seq) != expected_len:
+        return text
+    try:
+        seq_int = tuple(int(float(x)) for x in seq)
+    except Exception:
+        return text
+    return str(seq_int)
 
 
 def f(v):
@@ -121,8 +155,8 @@ def main() -> int:
                 p,
                 u,
                 s(r.get("Status")),
-                s(r.get("Chosen_Order")),
-                s(r.get("Chosen_Seasonal_Order")),
+                _normalize_order_tuple(r.get("Chosen_Order"), 3),
+                _normalize_order_tuple(r.get("Chosen_Seasonal_Order"), 4),
                 f(r.get("Chosen_ROCV_MAE")),
                 f(r.get("Chosen_InSample_MAE")),
                 f(r.get("Chosen_Holdout_MAE")),

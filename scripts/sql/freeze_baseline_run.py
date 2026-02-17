@@ -33,6 +33,7 @@ REQUIRED_INPUTS = [
 OPTIONAL_INPUTS = [
     "sarima_order_overrides.xlsx",
     "sf_product_reference_key.csv",
+    "data/processed/salesforce/Salesforce Pipeline Monthly Summary.xlsx",
     "data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx",
 ]
 
@@ -44,6 +45,16 @@ OUTPUT_PATTERNS = [
 ]
 
 PIPELINE_GLOB = "data/raw/salesforce/Merged Salesforce Pipeline *.xlsx"
+
+
+def resolve_optional_manifest_path(rel: str) -> Optional[Path]:
+    direct = (BASE_DIR / rel).resolve()
+    if direct.exists():
+        return direct
+    found = resolve_optional_input_file(rel)
+    if found is not None and found.exists():
+        return found
+    return None
 
 
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -220,8 +231,8 @@ def gather_files(
 
     optional_present: List[Path] = []
     for rel in optional:
-        found = resolve_optional_input_file(rel)
-        if found is not None and found.exists():
+        found = resolve_optional_manifest_path(rel)
+        if found is not None:
             optional_present.append(found)
 
     output_files: List[Path] = []
@@ -292,7 +303,7 @@ def main() -> int:
         stats_file,
         compiled_file,
     )
-    missing_optional = [rel for rel in OPTIONAL_INPUTS if resolve_optional_input_file(rel) is None]
+    missing_optional = [rel for rel in OPTIONAL_INPUTS if resolve_optional_manifest_path(rel) is None]
     if args.strict and missing_optional:
         errors.extend([f"Missing optional (strict mode): {p}" for p in missing_optional])
 

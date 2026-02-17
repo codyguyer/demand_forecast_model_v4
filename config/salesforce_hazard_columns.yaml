@@ -1,0 +1,37 @@
+# Raw Salesforce column name -> canonical snake_case name
+columns:
+  Month: month
+  Business Unit: business_unit
+  Account Name: account_name
+  Account Type: account_type
+  Opportunity Name: opportunity_name
+  Opportunity Owner: opportunity_owner
+  "Opportunity Owner: Department": owner_department
+  "Opportunity Owner: Manager": owner_manager
+  Stage: stage
+  Probability: probability
+  Close Date: close_date_expected
+  Demand Planning Created Date: created_date
+  Last Modified Date: last_modified_date
+  Demand Planning Last Modified: demand_planning_last_modified
+  Demand Planning Need By Date: demand_planning_need_by_date
+  Product Code: product_code
+  Current OSC Product Name: current_osc_product_name
+  Quantity: quantity
+  Total Price: total_price
+  Factored Revenue: factored_revenue
+  Factored Quantity: factored_quantity
+  Accessory: accessory
+  Upholstery Color: upholstery_color
+
+# Canonical fields that may be absent in some yearly files.
+# Any missing raw columns should be created with nulls.
+null_if_missing:
+  - product_code
+  - factored_quantity
+  - factored_revenue
+  - probability
+  - owner_department
+  - owner_manager
+  - accessory
+  - upholstery_color

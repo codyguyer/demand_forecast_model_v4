@@ -18,7 +18,7 @@ from scripts.forecast.run_order_selector import (
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 EXCEL_INPUT_FILE_NAME = "all_products_actuals_and_bookings.xlsx"
-EXCEL_SUMMARY_FILE = BASE_DIR / "data" / "interim" / "salesforce" / "Salesforce Pipeline Monthly Summary.xlsx"
+EXCEL_SUMMARY_FILE = BASE_DIR / "data" / "processed" / "salesforce" / "Salesforce Pipeline Monthly Summary.xlsx"
 DEFAULT_OUTPUT_DIR = BASE_DIR / "outputs" / "parity_tests"
 SQL_DEFAULTS = load_sql_defaults()
 EXOG_COLUMNS = [
@@ -132,7 +132,10 @@ def load_excel_input() -> pd.DataFrame:
 
 def load_excel_summary() -> pd.DataFrame:
     summary_path = EXCEL_SUMMARY_FILE
+    interim_path = BASE_DIR / "data" / "interim" / "salesforce" / "Salesforce Pipeline Monthly Summary.xlsx"
     legacy_path = BASE_DIR / "salesforce_data" / "Salesforce Pipeline Monthly Summary.xlsx"
+    if not summary_path.exists() and interim_path.exists():
+        summary_path = interim_path
     if not summary_path.exists() and legacy_path.exists():
         summary_path = legacy_path
     if not summary_path.exists():

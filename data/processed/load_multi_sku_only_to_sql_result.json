@@ -1,14 +1,14 @@
 {
-  "load_batch_id": "2842c590-5a1f-4c02-a701-91657841181a",
-  "run_id": "RUN_20260212_CASEWORK_REFRESH_OLDSET",
+  "load_batch_id": "8f96ff57-9895-4fe1-bf13-d0e542b2d2d3",
+  "run_id": "RUN_20260217_BRSENSOR_D300_FIX",
   "scope": "multi_sku_only",
-  "source_multi_file": "multi_sku_engine.xlsx",
+  "source_multi_file": "multi_sku_parquet",
   "rowcounts": {
-    "model_summary": 4,
-    "recommended_summary": 4,
-    "model_rankings": 84,
-    "holdout": 1008,
-    "holdout_detail": 1440,
+    "model_summary": 1,
+    "recommended_summary": 1,
+    "model_rankings": 6,
+    "holdout": 72,
+    "holdout_detail": 122,
     "skipped_products": 0
   }
 }

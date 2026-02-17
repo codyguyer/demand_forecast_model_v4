@@ -56,7 +56,8 @@ Acceptance benchmark for first reconciliation:
   - Preserves forecast history by `run_id` (no collapsing across runs).
   - Captures `source_file` + `source_row_number` for exact export ordering.
   - Loads model-evaluation detail from `multi_sku_engine.xlsx` under a run id.
-  - Loads Salesforce raw source rows into `dbo.fact_salesforce_monthly_summary_raw`, `dbo.fact_salesforce_pipeline_snapshot_raw`, and `dbo.fact_sf_product_reference_raw` as JSON payloads for full lineage.
+  - Enforces forecast lineage guardrails by default: compiled forecast rows must align to the target run's order/model/holdout lineage; mixed non-target run ids are blocked unless `--allow-missing-lineage` is explicitly passed.
+  - Loads Salesforce raw source rows into `dbo.fact_salesforce_monthly_summary_raw`, `dbo.fact_salesforce_pipeline_snapshot_raw`, `dbo.fact_sf_product_reference_raw`, and `dbo.fact_salesforce_closed_opportunities_raw` as JSON payloads for full lineage.
   - Loads SARIMA order override rows into `dbo.fact_sarima_order_overrides_raw`.
   - Writes load status + row counts to `dbo.etl_load_audit`.
 - `scripts/sql/reconcile_compiled_forecast.py`
@@ -113,6 +114,7 @@ What this does:
   - `dbo.fact_salesforce_pipeline_snapshot_raw`
   - `dbo.fact_salesforce_monthly_summary_raw`
   - `dbo.fact_sf_product_reference_raw`
+  - `dbo.fact_salesforce_closed_opportunities_raw`
 - Writes run status to `dbo.etl_load_audit` with `notes='salesforce_pipeline_only'`.
 
 Useful options:
@@ -193,6 +195,7 @@ ORDER BY run_id;
 5. Controlled overwrite behavior:
 - Run-scoped tables are replaced by run (`run_id`) on reload to avoid stale rows for that run.
 - Forecast history across different run ids is preserved.
+- Forecast-load lineage is fail-closed by default (order/model/holdout lineage must exist per SKU for the run id).
 
 6. Practical security for your stated single-user workflow:
 - Integrated auth (Trusted Connection) supported in loader and reconciliation.

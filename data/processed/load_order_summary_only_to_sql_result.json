@@ -1,6 +1,6 @@
 {
-  "run_id": "RUN_20260212_540_CHECK",
-  "row_count": 269,
-  "load_batch_id": "2d4de0b2-6ab4-46e9-8495-d4003355d970",
-  "order_file": "order_search_summary.xlsx"
+  "run_id": "RUN_20260217_ORDER_PARSE_CHECK",
+  "row_count": 1,
+  "load_batch_id": "11d0e4f9-8a78-40ef-b63b-6fddab4a5145",
+  "order_file": "order_search_summary.parquet"
 }

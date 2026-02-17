@@ -1,0 +1,256 @@
+"""Build a snapshot panel with push features."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from pathlib import Path
+from typing import Iterable
+
+import pandas as pd
+
+from .keys import normalize_series
+
+LOGGER = logging.getLogger(__name__)
+SUM_TOTAL_PRICE_ON_DEDUPE = True
+
+
+def _month_index(series: pd.Series) -> pd.Series:
+    return series.dt.year * 12 + series.dt.month
+
+
+def _ensure_line_key(df: pd.DataFrame) -> pd.DataFrame:
+    if "line_key" in df.columns:
+        return df
+    df = df.copy()
+    if "product_code" not in df.columns or "opp_key" not in df.columns:
+        df["line_key"] = pd.NA
+        return df
+    product_norm = normalize_series(df["product_code"])
+    opp_key = df["opp_key"]
+    raw = opp_key.astype(str) + "|" + product_norm
+    raw = raw.where(opp_key.notna() & product_norm.ne(""), None)
+    df["line_key"] = raw.map(
+        lambda x: hashlib.sha256(x.encode("utf-8")).hexdigest() if isinstance(x, str) else None
+    )
+    return df
+
+
+def _derive_is_won(df_closed: pd.DataFrame) -> pd.Series:
+    for col in ("is_won", "Closed_Won", "closed_won"):
+        if col in df_closed.columns:
+            return df_closed[col].astype(bool)
+    if "Stage" in df_closed.columns:
+        return df_closed["Stage"].astype(str).str.strip().eq("8-PO In House")
+    return pd.Series([False] * len(df_closed))
+
+
+def _dedupe_monthly(df: pd.DataFrame) -> pd.DataFrame:
+    required = {"opp_key", "product_code", "snapshot_month"}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing required columns for panel: {', '.join(sorted(missing))}")
+
+    df = df.copy()
+    df["snapshot_month"] = pd.to_datetime(df["snapshot_month"], errors="coerce")
+
+    sum_cols = [col for col in ["quantity", "factored_quantity", "factored_revenue"] if col in df.columns]
+
+    group_sizes = df.groupby(["opp_key", "product_code", "snapshot_month"]).size()
+    dup_groups = group_sizes[group_sizes > 1]
+    if not dup_groups.empty:
+        LOGGER.info("Duplicate groups detected: %d", len(dup_groups))
+        if "total_price" in df.columns:
+            price_checks = (
+                df.groupby(["opp_key", "product_code", "snapshot_month"])["total_price"]
+                .agg(["sum", "max"])
+                .reset_index()
+            )
+            mismatch = price_checks[price_checks["sum"] != price_checks["max"]]
+            if not mismatch.empty:
+                if SUM_TOTAL_PRICE_ON_DEDUPE:
+                    LOGGER.warning(
+                        "Duplicate groups with total_price sum != max (will sum): %d",
+                        len(mismatch),
+                    )
+                else:
+                    if len(mismatch) >= 10:
+                        LOGGER.warning(
+                            "Duplicate groups with total_price sum != max: %d", len(mismatch)
+                        )
+                    else:
+                        LOGGER.info(
+                            "Duplicate groups with total_price sum != max: %d", len(mismatch)
+                        )
+                review_keys = mismatch[["opp_key", "product_code", "snapshot_month"]]
+                review = df.merge(
+                    review_keys,
+                    on=["opp_key", "product_code", "snapshot_month"],
+                    how="inner",
+                )
+                review = review.reset_index().rename(columns={"index": "idx"})
+                keep_cols = [
+                    "opp_key",
+                    "product_code",
+                    "snapshot_month",
+                    "idx",
+                    "total_price",
+                    "quantity",
+                    "last_modified_date",
+                ]
+                for col in keep_cols:
+                    if col not in review.columns:
+                        review[col] = pd.NA
+                review = review[keep_cols]
+                review_path = Path("outputs/duplicate_groups_for_review.csv")
+                review_path.parent.mkdir(parents=True, exist_ok=True)
+                review.to_csv(review_path, index=False)
+                LOGGER.info("Wrote duplicate review CSV to %s", review_path)
+
+    def aggregate(group: pd.DataFrame) -> pd.Series:
+        result = {}
+        for col in sum_cols:
+            result[col] = pd.to_numeric(group[col], errors="coerce").sum()
+        if "total_price" in group.columns:
+            if SUM_TOTAL_PRICE_ON_DEDUPE:
+                result["total_price"] = pd.to_numeric(group["total_price"], errors="coerce").sum()
+            else:
+                result["total_price"] = pd.to_numeric(group["total_price"], errors="coerce").max()
+        if "business_unit" in group.columns:
+            bu = group["business_unit"].dropna()
+            result["business_unit"] = bu.iloc[0] if not bu.empty else pd.NA
+        if "last_modified_date" in group.columns:
+            last_modified = pd.to_datetime(group["last_modified_date"], errors="coerce")
+            if last_modified.notna().any():
+                idx = last_modified.idxmax()
+                result["last_modified_date"] = last_modified.max()
+            else:
+                idx = group.index[0]
+                result["last_modified_date"] = pd.NaT
+        else:
+            idx = group.index[0]
+        if "expected_close_date_clean" in group.columns:
+            result["expected_close_date_clean"] = group.loc[idx, "expected_close_date_clean"]
+        if "stage" in group.columns:
+            result["stage"] = group.loc[idx, "stage"]
+        if "created_date" in group.columns:
+            result["created_date"] = group.loc[idx, "created_date"]
+        if "opportunity_owner" in group.columns:
+            result["opportunity_owner"] = group.loc[idx, "opportunity_owner"]
+        if "opp_key_day" in group.columns:
+            result["opp_key_day"] = group.loc[idx, "opp_key_day"]
+        if "opp_key_month" in group.columns:
+            result["opp_key_month"] = group.loc[idx, "opp_key_month"]
+        return pd.Series(result)
+
+    grouped = (
+        df.groupby(["opp_key", "product_code", "snapshot_month"], dropna=False)
+        .apply(aggregate)
+        .reset_index()
+    )
+    return grouped
+
+
+def _compute_push_features(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df["expected_close_month"] = pd.to_datetime(
+        df.get("expected_close_date_clean"), errors="coerce"
+    ).dt.to_period("M").dt.to_timestamp()
+    df["months_to_expected_close"] = (
+        _month_index(df["expected_close_month"]) - _month_index(df["snapshot_month"])
+    )
+
+    df = _ensure_line_key(df)
+
+    df = df.sort_values(["line_key", "snapshot_month"])
+    df["pushed"] = False
+    df["push_size_months"] = 0
+    df["pushes_last_3"] = 0
+    df["pushes_last_6"] = 0
+
+    for line_key, group in df.groupby("line_key"):
+        if not line_key or group.empty:
+            continue
+        group = group.sort_values("snapshot_month").copy()
+        exp_month = group["expected_close_month"]
+        prev_exp = exp_month.shift(1)
+        pushed = exp_month > prev_exp
+        push_size = (_month_index(exp_month) - _month_index(prev_exp)).where(pushed, 0)
+
+        month_idx = _month_index(group["snapshot_month"])
+        pushed_flags = pushed.fillna(False).astype(int)
+        push_last_3 = []
+        push_last_6 = []
+        for idx, current in enumerate(month_idx):
+            if pd.isna(current):
+                push_last_3.append(0)
+                push_last_6.append(0)
+                continue
+            window_3 = month_idx >= (current - 2)
+            window_6 = month_idx >= (current - 5)
+            push_last_3.append(int(pushed_flags[window_3].sum()))
+            push_last_6.append(int(pushed_flags[window_6].sum()))
+
+        df.loc[group.index, "pushed"] = pushed.fillna(False).values
+        df.loc[group.index, "push_size_months"] = push_size.fillna(0).astype(int).values
+        df.loc[group.index, "pushes_last_3"] = push_last_3
+        df.loc[group.index, "pushes_last_6"] = push_last_6
+
+    return df
+
+
+def build_panel(df_snapshots: pd.DataFrame, df_closed: pd.DataFrame | None = None) -> pd.DataFrame:
+    if df_snapshots.empty:
+        LOGGER.info("No snapshot rows provided for panel build.")
+        return df_snapshots.copy()
+
+    deduped = _dedupe_monthly(df_snapshots)
+    deduped = _ensure_line_key(deduped)
+
+    if "snapshot_month" in deduped.columns:
+        deduped["snapshot_month"] = pd.to_datetime(deduped["snapshot_month"], errors="coerce")
+    if "created_date" in deduped.columns:
+        created = pd.to_datetime(deduped["created_date"], errors="coerce")
+        deduped["months_in_pipeline"] = (
+            _month_index(deduped["snapshot_month"]) - _month_index(created)
+        )
+
+    if "stage" in deduped.columns and "snapshot_month" in deduped.columns:
+        deduped = deduped.sort_values(["line_key", "snapshot_month"])
+        deduped["stage_prev"] = deduped.groupby("line_key")["stage"].shift(1)
+        month_idx = _month_index(deduped["snapshot_month"])
+        stage_change = deduped["stage"] != deduped["stage_prev"]
+        last_change = month_idx.where(stage_change).groupby(deduped["line_key"]).ffill()
+        deduped["stage_duration"] = (month_idx - last_change).fillna(0).astype(int)
+
+    if df_closed is not None and not df_closed.empty:
+        closed = df_closed.copy()
+        closed["is_won"] = _derive_is_won(closed)
+        if "opportunity_owner" not in closed.columns and "Opportunity Owner" in closed.columns:
+            closed["opportunity_owner"] = closed["Opportunity Owner"]
+        if "product_code" not in closed.columns and "Product Code" in closed.columns:
+            closed["product_code"] = closed["Product Code"]
+
+        if "opportunity_owner" in closed.columns and "opportunity_owner" in deduped.columns:
+            closed["owner_norm"] = normalize_series(closed["opportunity_owner"])
+            deduped["owner_norm"] = normalize_series(deduped["opportunity_owner"])
+            owner_rate = (
+                closed.groupby("owner_norm")["is_won"].mean().reset_index()
+                .rename(columns={"is_won": "owner_historical_win_rate"})
+            )
+            deduped = deduped.merge(owner_rate, on="owner_norm", how="left")
+            deduped = deduped.drop(columns=["owner_norm"])
+
+        if "product_code" in closed.columns and "product_code" in deduped.columns:
+            closed["product_norm"] = normalize_series(closed["product_code"])
+            deduped["product_norm"] = normalize_series(deduped["product_code"])
+            prod_rate = (
+                closed.groupby("product_norm")["is_won"].mean().reset_index()
+                .rename(columns={"is_won": "product_close_rate"})
+            )
+            deduped = deduped.merge(prod_rate, on="product_norm", how="left")
+            deduped = deduped.drop(columns=["product_norm"])
+
+    panel = _compute_push_features(deduped)
+    LOGGER.info("Panel rows: %d", len(panel))
+    return panel

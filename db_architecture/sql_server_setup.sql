@@ -475,6 +475,23 @@ BEGIN
 END
 GO
 
+IF OBJECT_ID(N'dbo.fact_salesforce_closed_opportunities_raw', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_salesforce_closed_opportunities_raw (
+        source_file NVARCHAR(260) NOT NULL,
+        source_row_number INT NOT NULL,
+        close_month DATE NULL,
+        opportunity_id NVARCHAR(100) NULL,
+        product_code NVARCHAR(100) NULL,
+        business_unit NVARCHAR(50) NULL,
+        row_payload_json NVARCHAR(MAX) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_sf_closed_opp_raw_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_fact_salesforce_closed_opportunities_raw PRIMARY KEY (source_file, source_row_number)
+    );
+END
+GO
+
 IF OBJECT_ID(N'dbo.fact_skipped_products_raw', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.fact_skipped_products_raw (

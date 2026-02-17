@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import uuid
+from collections import defaultdict
 from pathlib import Path
 
 import pandas as pd
@@ -81,6 +82,28 @@ def canonicalize_holdout_scoreboard(df: pd.DataFrame) -> pd.DataFrame:
         out.groupby(["Product", "Division", "Model", "Date"], dropna=False, as_index=False)
         .agg({"Actual": "mean", "Forecast": "mean"})
     )
+
+
+def _pairs_from_df(df: pd.DataFrame, product_col: str = "Product", division_col: str = "Division") -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    if df.empty or product_col not in df.columns or division_col not in df.columns:
+        return pairs
+    for _, row in df[[product_col, division_col]].drop_duplicates().iterrows():
+        p = s(row.get(product_col))
+        u = s(row.get(division_col))
+        if p and u:
+            pairs.add((p, u))
+    return pairs
+
+
+def _sample_pairs(pairs: set[tuple[str, str]], limit: int = 10) -> str:
+    if not pairs:
+        return ""
+    sample = sorted(pairs)[:limit]
+    text = ", ".join(f"{p}:{u}" for p, u in sample)
+    if len(pairs) > limit:
+        text += f", ... (+{len(pairs) - limit} more)"
+    return text
 
 
 def latest(pattern):
@@ -347,7 +370,7 @@ def clear_run(cur, run_id):
         cur.execute(f"DELETE FROM dbo.{t} WHERE run_id = ?", run_id)
     if table_exists(cur, "fact_holdout_forecast_actuals_detail"):
         cur.execute("DELETE FROM dbo.fact_holdout_forecast_actuals_detail WHERE run_id = ?", run_id)
-def load_run_tables(cur, data, run_id, batch_id, files):
+def load_run_tables(cur, data, run_id, batch_id, files, allow_missing_lineage=False):
     cur.execute(
         """
         UPDATE dbo.dim_forecast_run SET source_file=?,run_label=? WHERE run_id=?;
@@ -357,16 +380,45 @@ def load_run_tables(cur, data, run_id, batch_id, files):
     )
 
     frows = []
+    forecast_pairs_by_run: dict[str, set[tuple[str, str]]] = defaultdict(set)
     cur.execute("DELETE FROM dbo.fact_forecast_monthly WHERE source_file = ?", files["compiled"])
     for ix, r in data["forecast"].iterrows():
         p, u, fm, mt = s(r.get("product_id")), s(r.get("bu_id")), d(r.get("forecast_month"), month=True), s(r.get("model_type"))
         rid = s(r.get("run_id"))
         if not (p and u and fm and mt and rid):
             continue
+        forecast_pairs_by_run[rid].add((p, u))
         frows.append((p, u, fm, mt, None, None, f(r.get("forecast_value")), None, None, None, None, None, None, None, None,
                       s(r.get("regressor_names")), s(r.get("regressor_details")), s(r.get("model_status")), s(r.get("model_status_reason")),
                       rid, d(r.get("training_start")), d(r.get("training_end")), i(r.get("horizon_months_ahead")), b(r.get("recommended_model")),
                       s(r.get("product_bu_forecast_month_model_type")), files["compiled"], int(ix) + 2, str(batch_id)))
+
+    if not allow_missing_lineage:
+        target_forecast_pairs = forecast_pairs_by_run.get(run_id, set())
+        order_pairs = _pairs_from_df(data["order"], product_col="Product", division_col="Division")
+        model_pairs = _pairs_from_df(data["model_summary"], product_col="Product", division_col="Division")
+        holdout_pairs = _pairs_from_df(canonicalize_holdout_scoreboard(data["holdout"]), product_col="Product", division_col="Division")
+        lineage_pairs = order_pairs & model_pairs & holdout_pairs
+
+        missing = target_forecast_pairs - lineage_pairs
+        if missing:
+            raise ValueError(
+                f"Missing lineage for target run_id={run_id}: {len(missing)} forecast SKU pair(s) are unmatched "
+                f"({_sample_pairs(missing)}). Ensure order/model/holdout inputs are aligned before load, "
+                "or rerun with --allow-missing-lineage."
+            )
+
+        non_target = {rid: pairs for rid, pairs in forecast_pairs_by_run.items() if rid != run_id and pairs}
+        if non_target:
+            details = "; ".join(
+                f"{rid}: {_sample_pairs(pairs, limit=3)}" for rid, pairs in sorted(non_target.items())
+            )
+            raise ValueError(
+                f"Compiled forecast contains rows for run_id(s) other than target run_id={run_id}. "
+                f"Found {len(non_target)} non-target run_id(s): {details}. "
+                "Use a compiled forecast scoped to one run_id, or rerun with --allow-missing-lineage."
+            )
+
     many(cur, """INSERT INTO dbo.fact_forecast_monthly (product_code,bu_code,forecast_month,model_type,model_label,model_group,forecast_value,lower_ci,upper_ci,p_order,d_order,q_order,sp_order,sd_order,sq_order,regressor_names,regressor_details,model_status,model_status_reason,run_id,training_start,training_end,horizon_months_ahead,recommended_model,product_bu_forecast_month_model_type,source_file,source_row_number,load_batch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", frows)
 
     orows = []
@@ -506,6 +558,11 @@ def main():
     ap.add_argument("--compiled-forecast-file")
     ap.add_argument("--stats-forecast-file")
     ap.add_argument("--model-run-id")
+    ap.add_argument(
+        "--allow-missing-lineage",
+        action="store_true",
+        help="Allow load when compiled forecast rows are not fully aligned to target run lineage.",
+    )
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -586,7 +643,7 @@ def main():
         load_dimensions(cur, data)
         rc["actuals"] = load_actuals(cur, data, batch_id, files["actuals"])
         clear_run(cur, run_id)
-        rc.update(load_run_tables(cur, data, run_id, batch_id, files))
+        rc.update(load_run_tables(cur, data, run_id, batch_id, files, allow_missing_lineage=args.allow_missing_lineage))
         raw_rc.update(load_raw(cur, data, pipe_files, run_id, batch_id, files))
         cur.execute(
             """
