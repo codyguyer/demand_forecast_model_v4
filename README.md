@@ -2,6 +2,17 @@
 
 Python workflows for selecting SARIMA/SARIMAX orders by SKU, evaluating challengers, and generating monthly forecast outputs.
 
+## Source of Truth Policy
+
+This `README.md` is the consolidated functional source-of-truth for:
+- Forecast logic and assumptions.
+- Input contracts and required columns.
+- Operational run behavior and guardrails.
+
+Additional docs in `docs/reference/` are operator-focused runbooks/SOPs derived from this content.
+
+If this README and implementation code ever differ, implementation code is authoritative for runtime behavior, and README should be updated in the same change set.
+
 ## Current Status (Feb 2026)
 
 Current architecture:
@@ -136,6 +147,16 @@ python scripts/run_full_pipeline_sql.py
    - Generates a canonical run id like `RUN_YYYYMMDD_HHMMSSZ` unless `--run-id` is passed.
    - Runs all 3 forecast stages and then loads stage outputs to SQL for that run id.
    - Use `--sku-pairs "204:D100,224:D100"` for subset validation in stages 2/3.
+   - Pipeline gate defaults:
+     - `--gate-policy warn` (default): writes gate breaches but does not fail the run.
+     - `--gate-policy fail`: fails run when stage gates are breached.
+     - `--gate-policy off`: disables gate evaluation.
+   - Optional per-stage gates:
+     - `--max-skip-rate <0..1>` checks stage skip ratio.
+     - `--max-stage-runtime-seconds <float>` checks stage runtime.
+   - Health artifacts are written to:
+     - `outputs/<RUN_ID>_pipeline_health/health_summary.json`
+     - `outputs/<RUN_ID>_pipeline_health/health_stage_table.csv`
 
 Data source options for all forecast-stage scripts:
 - `--data-source sql` (default): SQL only (fails fast if SQL payload is missing).
@@ -158,9 +179,60 @@ If `--model-run-id` is omitted, scripts resolve the latest available SQL run by 
 Stage-run tracking:
 - Stage execution status is tracked in `dbo.fact_pipeline_stage_run` (run/stage/status/timestamp/subset metadata).
 
+Parquet-first internal handoff tracking:
+- Stage 1: `order_search_summary.parquet`
+- Stage 2: `multi_sku_parquet/*.parquet`
+- Stage 3: `forecast_library.parquet`
+- These Parquet artifacts are the primary internal handoff format for DB-first execution.
+- Canonical Excel publish to `data/processed/` remains optional (`--write-mode excel`/`both`).
+
+Rebuild/benchmark utilities for handoff workflow:
+```bash
+python -m scripts.sql.rebuild_stage_excels_from_parquet
+python -m scripts.phase5_handoff_benchmark
+```
+
 Detailed execution + validation runbook:
-- `docs/sql_first_runbook.md`
-- Short production SOP (recommended day-to-day): `docs/production_sop.md`
+- `docs/reference/sql_first_runbook.md`
+- Short production SOP (recommended day-to-day): `docs/reference/production_sop.md`
+- Default production workflow (DB-first core path): `docs/reference/forecast_model_workflow_v4.md`
+
+## Input Contracts (Authoritative Summary)
+
+Schema version:
+- `CONTRACT_SCHEMA_VERSION = "2026-02-12.v1"`
+
+Authoritative implementation:
+- `src/demand_forecast/contracts.py`
+
+Contract definitions:
+- `order_selector_input`
+  - Required: `Product`, `Division`, `Month`, `Actuals`
+  - Date normalization: `Month` -> month-start timestamp
+  - Unique key: `(Product, Division, Month)`
+- `multi_sku_input`
+  - Required: `Product`, `Division`, `Month`, `Actuals`, `Bookings`
+  - Date normalization: `Month` -> month-start timestamp
+  - Unique key: `(Product, Division, Month)`
+- `forecast_input`
+  - Required: `Product`, `Division`, `Month`, `Actuals`, `Bookings`
+  - Date normalization: `Month` -> month-start timestamp
+  - Unique key: `(Product, Division, Month)`
+- `model_summary`
+  - Required: `Product`, `Division`, `Chosen_Model`
+  - Unique key: `(Product, Division)`
+- `order_summary`
+  - Required: `Product`, `Division`, `Chosen_Order`, `Chosen_Seasonal_Order`
+  - Unique key: `(Product, Division)`
+
+Enforcement locations:
+- `scripts/forecast/run_order_selector.py`
+- `scripts/forecast/run_multi_sku_engine.py`
+- `scripts/forecast/run_forecasts.py`
+
+Contract metadata emitted per stage:
+- `outputs/<timestamp>_<stage>/preflight.json`
+- key: `contract_schema_version`
 
 ## Baseline freeze (Phase 1 for SQL migration)
 Before swapping any script inputs to SQL, freeze the current Excel-based run state so comparisons are reproducible.
@@ -481,6 +553,12 @@ History thresholds:
 - ML and Prophet are controlled by `ENABLE_ML_CHALLENGER` / `ENABLE_PROPHET_CHALLENGER` and package availability.
  - ML forecasting uses `ML_GBR_PIPELINE` when pipeline data is available; otherwise it falls back to the legacy `ML_GBR` model.
 
+Internal validation metrics used in this stage:
+- `ROCV_HORIZON = 12`
+- `ROCV_MAX_ORIGINS = 12`
+- `ROCV_TOLERANCE_PCT = 0.10`
+- These ROCV settings are used in forecast-stage model-group recommendation logic and diagnostics.
+
 Regressor selection for forecasting:
 - Uses the regressor name/lag in `multi_sku_engine.xlsx` if present.
 - If the chosen model was not SARIMAX and a regressor is missing, the engine selects a default regressor with the most usable history among:
@@ -533,6 +611,21 @@ Edit these at the top of each script to change behavior:
 - `run_order_selector.py`: order grid ranges, ROCV horizon/splits, holdout horizon, minimum series length.
 - `run_multi_sku_engine.py`: test horizon, ROCV horizon/min obs, acceptance thresholds, ETS seasonal period, ML/Prophet toggles, quiet output flags.
 - `run_forecasts.py`: forecast horizon, history thresholds for SARIMA/SARIMAX, ETS stability limits, exogenous filling behavior, ML/Prophet toggles, quiet output flags, output filtering.
+
+## Additional Operational Assumptions and Overrides
+
+`run_forecasts.py` supports an explicit model-summary override source:
+- `--model-summary-file <path_to_xlsx_or_parquet>`
+- When provided, this source is used instead of SQL `fact_model_summary` for chosen-model lookup.
+
+`run_full_pipeline_sql.py` includes SQL row-count contracts after each stage load:
+- Stage 1 requires rows in `dbo.fact_order_search_summary` for `run_id`.
+- Stage 2 requires rows in:
+  - `dbo.fact_model_summary`
+  - `dbo.fact_holdout_forecast_actuals`
+- Stage 3 requires rows in `dbo.fact_forecast_monthly`.
+
+A run fails when any stage load contract has fewer than required rows.
 
 ## Notes
 - Exogenous candidates include lagged Salesforce signals (`New_Opportunities`, `Open_Opportunities`, `Bookings`, `Median_Months_Since_Last_Activity`, `Open_Not_Modified_90_Days`, `Pct_Open_Not_Modified_90_Days`, `Early_to_Late_Ratio`); lag logic is explicitly defined in each script.

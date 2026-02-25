@@ -1,5 +1,9 @@
 ﻿# SQL-First Forecast Runbook
 
+> Derived document notice: This document is an operator-focused guide derived from `README.md`.
+> Canonical assumptions, model logic, contracts, and operational guardrails are maintained in `README.md`.
+> If this document and `README.md` differ, follow `README.md`.
+
 This runbook is for running the forecasting pipeline in SQL mode by default, with optional Excel fallback when explicitly requested.
 For day-to-day production operation, use the shorter checklist in `docs/reference/production_sop.md`.
 
@@ -101,5 +105,3 @@ Acceptance guidance:
 ## Rollback
 - Force Excel path immediately with `--data-source excel`.
 - Keep SQL load scripts unchanged; rerun parity after SQL refresh.
-
-

@@ -1,5 +1,9 @@
 # Input Contracts (Schema Version: 2026-02-12.v1)
 
+> Derived document notice: This document is an operator-focused guide derived from `README.md`.
+> Canonical assumptions, model logic, contracts, and operational guardrails are maintained in `README.md`.
+> If this document and `README.md` differ, follow `README.md`.
+
 This document defines load-time input contracts used by the forecast stages.
 
 ## Purpose

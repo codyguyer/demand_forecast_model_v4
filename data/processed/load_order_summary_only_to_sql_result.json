@@ -1,6 +1,6 @@
 {
-  "run_id": "RUN_20260217_ORDER_PARSE_CHECK",
+  "run_id": "RUN_20260217_STAINLESS_D300_FIX2",
   "row_count": 1,
-  "load_batch_id": "11d0e4f9-8a78-40ef-b63b-6fddab4a5145",
+  "load_batch_id": "dbdcf5f2-8e6f-42b2-a523-feedcba586ab",
   "order_file": "order_search_summary.parquet"
 }

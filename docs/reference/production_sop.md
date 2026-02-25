@@ -1,5 +1,9 @@
 ﻿# Production SOP (DB-First)
 
+> Derived document notice: This document is an operator-focused guide derived from `README.md`.
+> Canonical assumptions, model logic, contracts, and operational guardrails are maintained in `README.md`.
+> If this document and `README.md` differ, follow `README.md`.
+
 ## Goal
 Run the 3-stage forecast pipeline in DB-first mode with timestamped run IDs and SQL-backed outputs.
 
@@ -67,6 +71,3 @@ GROUP BY forecast_version;
 ```bash
 python -m scripts.sql.phase6_signoff_report --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"
 ```
-
-
-

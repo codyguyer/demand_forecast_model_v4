@@ -220,6 +220,11 @@ def _parse_args():
     parser.add_argument("--disable-ml", action="store_true", help="Disable ML challenger evaluation")
     parser.add_argument("--disable-prophet", action="store_true", help="Disable Prophet challenger evaluation")
     parser.add_argument(
+        "--disable-salesforce",
+        action="store_true",
+        help="Disable Salesforce summary/pipeline influence for counterfactual experiments.",
+    )
+    parser.add_argument(
         "--compare-model-selection",
         action="store_true",
         help="Generate old vs new model selection comparison reports after the run.",
@@ -2768,7 +2773,7 @@ def _pick_payload_value(payload: Dict[str, object], keys: List[str]) -> object:
     return None
 
 
-def _load_sql_actuals_and_summary(conn) -> Tuple[pd.DataFrame, pd.DataFrame]:
+def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> Tuple[pd.DataFrame, pd.DataFrame]:
     df = pd.read_sql_query(
         """
         SELECT product_code AS Product, bu_code AS Division, month_start AS Month,
@@ -2787,6 +2792,9 @@ def _load_sql_actuals_and_summary(conn) -> Tuple[pd.DataFrame, pd.DataFrame]:
         sum_cols=[COL_ACTUALS, COL_BOOKINGS],
     )
     df["Month"] = pd.to_datetime(df["Month"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+
+    if not include_salesforce:
+        return df, pd.DataFrame()
 
     sm = pd.read_sql_query(
         "SELECT month_value, group_key, bu_code, row_payload_json FROM dbo.fact_salesforce_monthly_summary_raw",
@@ -3047,6 +3055,8 @@ def main():
     sku_filter = _parse_sku_pairs(args.sku_pairs)
     enable_ml = ENABLE_ML_CHALLENGER and (not args.disable_ml)
     enable_prophet = ENABLE_PROPHET_CHALLENGER and (not args.disable_prophet)
+    if args.disable_salesforce:
+        print("Salesforce influence disabled - skipping Salesforce summary/pipeline inputs.")
     if enable_ml:
         print("ML challenger enabled - evaluating ML_GBR candidate.")
     else:
@@ -3091,7 +3101,7 @@ def main():
                     ExcelDependency(
                         name="product_catalog_workbook",
                         path=catalog_candidate,
-                        required=(args.data_source == "excel"),
+                        required=(args.data_source == "excel" and (not args.disable_salesforce) and enable_ml),
                     ),
                     ExcelDependency(
                         name="summary_workbook_optional",
@@ -3129,17 +3139,17 @@ def main():
                         SqlDependency(
                             table="dbo.dim_product",
                             required_columns=["product_code", "business_unit_code", "salesforce_feature_mode"],
-                            required=sql_required,
+                            required=sql_required and (not args.disable_salesforce) and enable_ml,
                         ),
                         SqlDependency(
                             table="dbo.fact_sf_product_reference_raw",
                             required_columns=["group_key", "business_unit_code", "salesforce_product_name"],
-                            required=sql_required,
+                            required=sql_required and (not args.disable_salesforce) and enable_ml,
                         ),
                         SqlDependency(
                             table="dbo.fact_salesforce_pipeline_snapshot_raw",
                             required_columns=["source_file", "month_value", "product_code", "business_unit", "row_payload_json"],
-                            required=sql_required,
+                            required=sql_required and (not args.disable_salesforce) and enable_ml,
                         ),
                         SqlDependency(
                             table="dbo.fact_pipeline_stage_run",
@@ -3200,11 +3210,15 @@ def main():
             sql_conn = _connect_sql(args.server, args.database, args.driver)
             sql_run_id = _resolve_sql_run_id(sql_conn, args.model_run_id)
             print(f"Using SQL run_id={sql_run_id}")
-            df_all, summary_full = _load_sql_actuals_and_summary(sql_conn)
+            df_all, summary_full = _load_sql_actuals_and_summary(
+                sql_conn,
+                include_salesforce=(not args.disable_salesforce),
+            )
             orders_map = load_orders_map_sql(sql_conn, sql_run_id, overrides_path=notes_file)
-            catalog = _load_product_catalog_sql(sql_conn)
-            pipeline_all = _load_pipeline_snapshots_sql(sql_conn)
-            sf_reference = _load_sf_product_reference_sql(sql_conn)
+            if not args.disable_salesforce:
+                catalog = _load_product_catalog_sql(sql_conn)
+                pipeline_all = _load_pipeline_snapshots_sql(sql_conn)
+                sf_reference = _load_sf_product_reference_sql(sql_conn)
             source_used = "sql"
         except Exception as exc:
             if args.data_source == "sql" or not allow_auto_fallback:
@@ -3233,28 +3247,30 @@ def main():
             date_col=COL_DATE,
             sum_cols=[COL_ACTUALS, COL_BOOKINGS],
         )
-        if SUMMARY_PATH.exists():
-            summary_full = load_summary_report(SUMMARY_PATH)
-        else:
-            print(f"[WARN] Summary file not found: {SUMMARY_PATH}")
-        df_all = merge_summary_regressors(
-            df_all,
-            summary_full,
-            product_col=COL_PRODUCT,
-            division_col=COL_DIVISION,
-            date_col=COL_DATE,
-        )
+        if not args.disable_salesforce:
+            if SUMMARY_PATH.exists():
+                summary_full = load_summary_report(SUMMARY_PATH)
+            else:
+                print(f"[WARN] Summary file not found: {SUMMARY_PATH}")
+            df_all = merge_summary_regressors(
+                df_all,
+                summary_full,
+                product_col=COL_PRODUCT,
+                division_col=COL_DIVISION,
+                date_col=COL_DATE,
+            )
         print(f"Loading per-SKU SARIMA orders from {order_file}...")
         orders_map = load_orders_map(order_file, overrides_path=notes_file)
-        catalog = pd.read_excel(product_catalog_file)
-        if PIPELINE_FILES:
-            pipeline_frames = []
-            for path in PIPELINE_FILES:
-                df = pd.read_excel(path)
-                df["_source_file"] = path.name
-                pipeline_frames.append(df)
-            pipeline_all = pd.concat(pipeline_frames, ignore_index=True)
-        sf_reference = load_sf_product_reference()
+        if not args.disable_salesforce:
+            catalog = pd.read_excel(product_catalog_file)
+            if PIPELINE_FILES:
+                pipeline_frames = []
+                for path in PIPELINE_FILES:
+                    df = pd.read_excel(path)
+                    df["_source_file"] = path.name
+                    pipeline_frames.append(df)
+                pipeline_all = pd.concat(pipeline_frames, ignore_index=True)
+            sf_reference = load_sf_product_reference()
         source_used = "excel"
     print(f"Using input source: {source_used}")
     df_all = validate_dataframe_contract(
@@ -3426,7 +3442,7 @@ def main():
         feature_mode = None
         pipeline_history = pd.DataFrame()
         pipeline_skip_reason = ""
-        if enable_ml:
+        if enable_ml and (not args.disable_salesforce):
             try:
                 feature_mode = load_feature_mode(prod, str(div), catalog=catalog)
             except RuntimeError as exc:
@@ -3442,6 +3458,8 @@ def main():
                 )
             else:
                 pipeline_skip_reason = pipeline_skip_reason or "No pipeline files available."
+        elif enable_ml and args.disable_salesforce:
+            pipeline_skip_reason = "Salesforce influence disabled."
 
         # Engineer regressors
         df_sku = engineer_regressors(df_sku)

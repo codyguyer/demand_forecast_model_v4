@@ -214,8 +214,6 @@ def main() -> int:
             sql="SELECT COUNT(*) FROM dbo.fact_order_search_summary WHERE run_id = ?",
             params=[run_id],
         )
-    _run_stage(args, run_id, "order_selector", _stage1, subset_key_count=subset_count)
-
     # Stage 2: multi-SKU engine.
     def _stage2() -> None:
         cmd_multi = [
@@ -268,8 +266,6 @@ def main() -> int:
             sql="SELECT COUNT(*) FROM dbo.fact_holdout_forecast_actuals WHERE run_id = ?",
             params=[run_id],
         )
-    _run_stage(args, run_id, "multi_sku_engine", _stage2, subset_key_count=subset_count)
-
     # Stage 3: forecasts.
     def _stage3() -> None:
         cmd_fc = [
