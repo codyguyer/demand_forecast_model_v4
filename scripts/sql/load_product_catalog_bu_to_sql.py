@@ -1,0 +1,204 @@
+import argparse
+import json
+import sys
+import uuid
+from pathlib import Path
+
+import pandas as pd
+
+BASE = Path(__file__).resolve().parents[2]
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
+
+from src.demand_forecast.config import load_sql_defaults
+
+
+SQL_DEFAULTS = load_sql_defaults()
+
+
+def parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(
+        description="Load product_catalog_master.xlsx into dbo.dim_product_bu_attributes for BU-grain reporting joins."
+    )
+    ap.add_argument("--server", default=SQL_DEFAULTS.server)
+    ap.add_argument("--database", default=SQL_DEFAULTS.database)
+    ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
+    ap.add_argument(
+        "--catalog-file",
+        default=r"c:\Users\cguyer\OneDrive - Midmark Corporation\Documents\Sales Ops\Reporting\Ad Hoc Reports\Forecast Reports\product_catalog_master.xlsx",
+    )
+    ap.add_argument("--sheet-name", default="product_catalog_master")
+    ap.add_argument("--dry-run", action="store_true")
+    return ap.parse_args()
+
+
+def connect(server: str, database: str, driver: str):
+    import pyodbc
+
+    conn_str = (
+        f"Driver={{{driver}}};"
+        f"Server={server};"
+        f"Database={database};"
+        "Trusted_Connection=yes;TrustServerCertificate=yes;"
+    )
+    return pyodbc.connect(conn_str, autocommit=False)
+
+
+def table_exists(cur, table_name: str) -> bool:
+    cur.execute(
+        """
+        SELECT 1
+        FROM sys.tables t
+        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
+        WHERE s.name = 'dbo' AND t.name = ?
+        """,
+        table_name,
+    )
+    return cur.fetchone() is not None
+
+
+def many(cur, sql: str, rows: list[tuple]) -> None:
+    if not rows:
+        return
+    cur.fast_executemany = True
+    cur.executemany(sql, rows)
+
+
+def s(v):
+    if pd.isna(v):
+        return None
+    t = str(v).strip()
+    return t or None
+
+
+def normalize(df: pd.DataFrame) -> pd.DataFrame:
+    required = {
+        "group_key",
+        "business_unit_code",
+        "business_unit_name",
+        "sku_list",
+        "product_family",
+        "marketing_manager",
+        "salesforce_feature_mode",
+    }
+    missing = sorted(required - set(df.columns))
+    if missing:
+        raise ValueError(f"Catalog missing required columns: {missing}")
+
+    out = df[list(required)].copy()
+    for c in out.columns:
+        out[c] = out[c].map(s)
+
+    out["business_unit_code"] = out["business_unit_code"].replace({"Division": "D200"})
+    out["business_unit_name"] = out["business_unit_name"].replace({"Division": "D200"})
+    out["group_key"] = out["group_key"].astype(str).str.strip()
+    out["business_unit_code"] = out["business_unit_code"].astype(str).str.strip().str.upper()
+    out["sku_list"] = out["sku_list"].astype(str).str.strip()
+    out["salesforce_feature_mode"] = out["salesforce_feature_mode"].astype(str).str.strip().str.lower()
+    # Product retired from reporting scope.
+    out = out[out["group_key"].str.upper() != "CHRG-SVC371"].copy()
+    out = out.dropna(subset=["group_key", "business_unit_code"])
+    out = out.drop_duplicates(subset=["group_key", "business_unit_code"], keep="last")
+    return out
+
+
+def main() -> int:
+    args = parse_args()
+    path = Path(args.catalog_file).resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"Catalog file not found: {path}")
+
+    raw = pd.read_excel(path, sheet_name=args.sheet_name)
+    catalog = normalize(raw)
+    batch_id = str(uuid.uuid4())
+    rows = [
+        (
+            r["group_key"],
+            r["business_unit_code"],
+            r["business_unit_name"],
+            r["sku_list"],
+            r["product_family"],
+            r["marketing_manager"],
+            r["salesforce_feature_mode"],
+            path.name,
+            batch_id,
+        )
+        for _, r in catalog.iterrows()
+    ]
+
+    if args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "catalog_file": str(path),
+                    "rows_raw": int(len(raw)),
+                    "rows_normalized": int(len(catalog)),
+                    "distinct_bu": sorted(catalog["business_unit_code"].dropna().unique().tolist()),
+                    "distinct_mode": sorted(catalog["salesforce_feature_mode"].dropna().unique().tolist()),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    conn = connect(args.server, args.database, args.driver)
+    try:
+        cur = conn.cursor()
+        required = ["etl_load_audit", "dim_product_bu_attributes"]
+        missing = [t for t in required if not table_exists(cur, t)]
+        if missing:
+            raise RuntimeError(
+                "Missing required SQL objects. Re-run db_architecture/sql_server_setup.sql.\n"
+                + "\n".join(f"- dbo.{x}" for x in missing)
+            )
+
+        manifest = {
+            "load_scope": "product_catalog_bu_attributes",
+            "source_file": str(path),
+            "row_count": len(rows),
+        }
+        cur.execute(
+            "INSERT INTO dbo.etl_load_audit (load_batch_id,load_status,initiated_by,source_manifest,notes) VALUES (?,'RUNNING',SUSER_SNAME(),?,?)",
+            batch_id,
+            json.dumps(manifest),
+            "product_catalog_bu_attributes_loader",
+        )
+
+        cur.execute("DELETE FROM dbo.dim_product_bu_attributes")
+        many(
+            cur,
+            """
+            INSERT INTO dbo.dim_product_bu_attributes
+            (product_code,bu_code,bu_name,sku_list,product_family,marketing_manager,salesforce_feature_mode,source_file,load_batch_id)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """,
+            rows,
+        )
+
+        cur.execute(
+            "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS' WHERE load_batch_id=?",
+            batch_id,
+        )
+        conn.commit()
+    except Exception as ex:
+        conn.rollback()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='FAILED',error_message=? WHERE load_batch_id=?",
+                str(ex),
+                batch_id,
+            )
+            conn.commit()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+    print(json.dumps({"load_batch_id": batch_id, "rows_loaded": len(rows)}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

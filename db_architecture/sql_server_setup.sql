@@ -529,6 +529,128 @@ BEGIN
 END
 GO
 
+IF OBJECT_ID(N'dbo.fact_marketing_forecast_raw', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_marketing_forecast_raw (
+        source_file NVARCHAR(260) NOT NULL,
+        source_sheet NVARCHAR(128) NOT NULL,
+        source_row_number INT NOT NULL,
+        fiscal_year_raw NVARCHAR(20) NULL,
+        bu_raw NVARCHAR(50) NULL,
+        location_raw NVARCHAR(100) NULL,
+        geography_raw NVARCHAR(100) NULL,
+        product_raw NVARCHAR(200) NULL,
+        period_raw NVARCHAR(20) NULL,
+        forecast_dollars_fcst_only DECIMAL(28,10) NULL,
+        forecast_qty_fcst_only DECIMAL(28,10) NULL,
+        budget_dollars DECIMAL(28,10) NULL,
+        budget_qty DECIMAL(28,10) NULL,
+        row_payload_json NVARCHAR(MAX) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_marketing_forecast_raw_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_fact_marketing_forecast_raw PRIMARY KEY (source_file, source_sheet, source_row_number)
+    );
+END
+GO
+
+IF OBJECT_ID(N'dbo.dim_product_bu_attributes', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.dim_product_bu_attributes (
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        bu_name NVARCHAR(100) NULL,
+        sku_list NVARCHAR(MAX) NULL,
+        product_family NVARCHAR(100) NULL,
+        marketing_manager NVARCHAR(100) NULL,
+        salesforce_feature_mode NVARCHAR(50) NULL,
+        source_file NVARCHAR(260) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_dim_product_bu_attributes_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_dim_product_bu_attributes PRIMARY KEY (product_code, bu_code)
+    );
+END
+GO
+
+CREATE OR ALTER VIEW dbo.vw_marketing_forecast_monthly_2026
+AS
+WITH parsed AS (
+    SELECT
+        source_file,
+        source_sheet,
+        source_row_number,
+        CASE UPPER(LTRIM(RTRIM(period_raw)))
+            WHEN N'JAN' THEN 1
+            WHEN N'FEB' THEN 2
+            WHEN N'MAR' THEN 3
+            WHEN N'APR' THEN 4
+            WHEN N'MAY' THEN 5
+            WHEN N'JUN' THEN 6
+            WHEN N'JUL' THEN 7
+            WHEN N'AUG' THEN 8
+            WHEN N'SEP' THEN 9
+            WHEN N'OCT' THEN 10
+            WHEN N'NOV' THEN 11
+            WHEN N'DEC' THEN 12
+            ELSE NULL
+        END AS period_month_num,
+        CASE
+            WHEN UPPER(LTRIM(RTRIM(fiscal_year_raw))) LIKE N'FY[0-9][0-9]'
+                THEN 2000 + TRY_CONVERT(INT, RIGHT(UPPER(LTRIM(RTRIM(fiscal_year_raw))), 2))
+            ELSE 2026
+        END AS calendar_year,
+        CASE
+            WHEN UPPER(LTRIM(RTRIM(bu_raw))) = N'DIVISION' THEN N'D200'
+            ELSE UPPER(LTRIM(RTRIM(bu_raw)))
+        END AS bu_code,
+        UPPER(LTRIM(RTRIM(location_raw))) AS location_code,
+        UPPER(LTRIM(RTRIM(geography_raw))) AS geography,
+        UPPER(LTRIM(RTRIM(product_raw))) AS product_code_raw,
+        forecast_dollars_fcst_only AS forecast_dollars,
+        forecast_qty_fcst_only AS forecast_quantity,
+        budget_dollars,
+        budget_qty,
+        fiscal_year_raw,
+        period_raw,
+        load_batch_id,
+        load_dtm
+    FROM dbo.fact_marketing_forecast_raw
+)
+SELECT
+    source_file,
+    source_sheet,
+    source_row_number,
+    DATEFROMPARTS(calendar_year, period_month_num, 1) AS forecast_month,
+    bu_code,
+    location_code,
+    geography,
+    product_code_raw,
+    forecast_dollars,
+    forecast_quantity,
+    budget_dollars,
+    budget_qty,
+    fiscal_year_raw,
+    period_raw,
+    load_batch_id,
+    load_dtm
+FROM parsed
+WHERE period_month_num IS NOT NULL
+  AND calendar_year = 2026
+  AND geography = N'AMERICAS';
+GO
+
+CREATE OR ALTER VIEW dbo.vw_product_catalog_bu_reporting
+AS
+SELECT
+    product_code AS group_key,
+    bu_code AS business_unit_code,
+    bu_name AS business_unit_name,
+    sku_list,
+    product_family,
+    marketing_manager,
+    salesforce_feature_mode
+FROM dbo.dim_product_bu_attributes;
+GO
+
 CREATE OR ALTER VIEW dbo.vw_notes_overrides_raw
 AS
 SELECT
