@@ -98,9 +98,13 @@ python -m scripts.sql.load_to_sql_server `
 Use this when you receive new BU pipeline workbooks and want to refresh only the Salesforce pipeline datasets in SQL (without reloading forecast/model tables).
 
 Expected layout under `data/raw/salesforce/`:
-- `Dental/*.xlsx` (files like `YYMM Dental Pipeline.xlsx`)
-- `Medical/*.xlsx` (files like `YYMM Medical Pipeline.xlsx`)
-- `Vet/*.xlsx` (files like `YYMM Pipeline.xlsx`)
+- `Dental Open Pipeline History/*.xlsx` (files like `YYMM Dental Pipeline.xlsx`)
+- `Medical Open Pipeline History/*.xlsx` (files like `YYMM Medical Pipeline.xlsx`)
+- `Vet Open Pipeline History/*.xlsx` (files like `YYMM Pipeline.xlsx`)
+- `Closed Opportunities/*.xls` (BU exports: Dental/Medical/Vet)
+- `closed_opportunities_allBUs.xlsx` (consolidated output rebuilt by refresh step)
+
+Legacy folders `Dental/Medical/Vet` are temporarily supported by script fallback.
 
 Run from repo root:
 ```powershell
@@ -109,12 +113,13 @@ python -m scripts.sql.refresh_salesforce_pipeline_to_sql --server "YOUR_SQL_SERV
 
 What this does:
 - Merges BU files into `data/raw/salesforce/Merged Salesforce Pipeline YYYY.xlsx` (when BU files are present).
+- Rebuilds `data/raw/salesforce/closed_opportunities_allBUs.xlsx` from BU files in `data/raw/salesforce/Closed Opportunities/`.
 - Rebuilds `data/interim/salesforce/Salesforce Pipeline Monthly Summary.xlsx`.
 - Replaces raw Salesforce rows in:
   - `dbo.fact_salesforce_pipeline_snapshot_raw`
   - `dbo.fact_salesforce_monthly_summary_raw`
   - `dbo.fact_sf_product_reference_raw`
-  - `dbo.fact_salesforce_closed_opportunities_raw`
+  - `dbo.fact_salesforce_closed_opportunities_raw` (loaded from the freshly rebuilt consolidated closed-opportunities workbook)
 - Writes run status to `dbo.etl_load_audit` with `notes='salesforce_pipeline_only'`.
 
 Useful options:
@@ -160,6 +165,11 @@ Selection logic in `dbo.vw_forecast_upload_monthly`:
 - If multiple model rows exist in a run for the same Product/BU/month, prefer model type containing `BLEND`.
 - If no blend row is present, prefer `recommended_model = 1`.
 - If still tied, keep the most recent row by `load_dtm` then `run_id`.
+- `forecast_version` remains `current` and `prior`.
+- `current` and `prior` are month-stitched snapshots:
+  - For closed months in the anchor FY, use the run from that same month (`run_month_start = forecast_month`) when available.
+  - For future months beyond the anchor month, use the anchor-month run values.
+  - No carry-forward fill is applied when a month-specific snapshot is missing for a SKU/BU/month.
 
 ## Version history behavior
 

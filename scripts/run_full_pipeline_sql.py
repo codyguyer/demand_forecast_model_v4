@@ -1,6 +1,7 @@
 import argparse
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -13,6 +14,7 @@ from src.demand_forecast.observability import (
     build_stage_health_row,
     evaluate_stage_gates,
     read_stage_metrics,
+    write_stage_metrics,
     write_pipeline_health,
 )
 from src.demand_forecast.sql import connect_sql, parse_sku_pairs_count, record_stage_run
@@ -52,6 +54,54 @@ def parse_args() -> argparse.Namespace:
         default="",
         help='Optional SKU subset for stages 2/3, e.g. "204:D100,224:D100".',
     )
+    ap.add_argument(
+        "--skip-input-refresh",
+        action="store_true",
+        help="Skip both pre-refresh steps (actuals + Salesforce).",
+    )
+    ap.add_argument(
+        "--skip-actuals-refresh",
+        action="store_true",
+        help="Skip pre-refresh actuals load step.",
+    )
+    ap.add_argument(
+        "--skip-salesforce-refresh",
+        action="store_true",
+        help="Skip pre-refresh Salesforce load step.",
+    )
+    ap.add_argument(
+        "--actuals-mode",
+        choices=["append_new_completed_months", "upsert_all", "replace_all"],
+        default="upsert_all",
+        help="Mode passed to scripts.sql.load_actuals_only_to_sql.",
+    )
+    ap.add_argument(
+        "--actuals-as-of-date",
+        default=None,
+        help="Optional as-of date (YYYY-MM-DD) for actuals completed-month logic.",
+    )
+    ap.add_argument(
+        "--salesforce-merge-years",
+        nargs="+",
+        type=int,
+        default=None,
+        help="Optional list of 4-digit years to pass to Salesforce refresh merge.",
+    )
+    ap.add_argument(
+        "--salesforce-skip-merge",
+        action="store_true",
+        help="Pass through --skip-merge to Salesforce refresh.",
+    )
+    ap.add_argument(
+        "--salesforce-skip-summary",
+        action="store_true",
+        help="Pass through --skip-summary to Salesforce refresh.",
+    )
+    ap.add_argument(
+        "--salesforce-skip-closed-opps-combine",
+        action="store_true",
+        help="Pass through --skip-closed-opps-combine to Salesforce refresh.",
+    )
     return ap.parse_args()
 
 
@@ -64,6 +114,38 @@ def _sql_args(args: argparse.Namespace) -> list[str]:
     if args.driver:
         out += ["--driver", args.driver]
     return out
+
+
+def _build_actuals_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.sql.load_actuals_only_to_sql",
+        "--mode",
+        args.actuals_mode,
+        *sql_args,
+    ]
+    if args.actuals_as_of_date:
+        cmd += ["--as-of-date", args.actuals_as_of_date]
+    return cmd
+
+
+def _build_salesforce_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.sql.refresh_salesforce_pipeline_to_sql",
+        *sql_args,
+    ]
+    if args.salesforce_merge_years:
+        cmd += ["--merge-years", *[str(y) for y in args.salesforce_merge_years]]
+    if args.salesforce_skip_merge:
+        cmd += ["--skip-merge"]
+    if args.salesforce_skip_summary:
+        cmd += ["--skip-summary"]
+    if args.salesforce_skip_closed_opps_combine:
+        cmd += ["--skip-closed-opps-combine"]
+    return cmd
 
 
 def _record_stage(
@@ -158,6 +240,31 @@ def _assert_contract_rows(
         )
 
 
+def _capture_refresh_stage_metrics(
+    *,
+    run_id: str,
+    stage_name: str,
+    runtime_seconds: float,
+    row_counts: dict[str, int],
+) -> Path:
+    run_dir = BASE / "outputs" / f"{run_id}_{stage_name}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    write_stage_metrics(
+        run_dir=run_dir,
+        stage_name=stage_name,
+        runtime_seconds=runtime_seconds,
+        metrics={
+            "sku_pairs_total": 0,
+            "skipped_sku_count": 0,
+            "output_rows": 0,
+            "input_rows": 0,
+            "row_counts": row_counts,
+        },
+        artifacts={},
+    )
+    return run_dir
+
+
 def main() -> int:
     args = parse_args()
     if args.max_skip_rate is not None and not (0.0 <= args.max_skip_rate <= 1.0):
@@ -171,6 +278,12 @@ def main() -> int:
     sql_args = _sql_args(args)
     stage_run_dirs: dict[str, Path] = {}
     stage_error: Optional[Exception] = None
+
+    def _refresh_actuals() -> None:
+        _run(_build_actuals_refresh_cmd(args, sql_args))
+
+    def _refresh_salesforce() -> None:
+        _run(_build_salesforce_refresh_cmd(args, sql_args))
 
     # Stage 1: order selector (reads SQL/excel based on --data-source, outputs workbook).
     def _stage1() -> None:
@@ -311,13 +424,104 @@ def main() -> int:
             params=[run_id],
         )
     try:
+        if not args.skip_input_refresh:
+            if not args.skip_actuals_refresh:
+                t0 = time.time()
+                _run_stage(args, run_id, "input_refresh_actuals", _refresh_actuals, subset_key_count=subset_count)
+                actuals_row_count = -1
+                if args.data_source in {"sql", "auto"}:
+                    actuals_row_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_actuals_monthly",
+                        [],
+                    )
+                stage_run_dirs["input_refresh_actuals"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_actuals",
+                    runtime_seconds=time.time() - t0,
+                    row_counts={"fact_actuals_monthly": actuals_row_count},
+                )
+            if not args.skip_salesforce_refresh:
+                t0 = time.time()
+                _run_stage(args, run_id, "input_refresh_salesforce", _refresh_salesforce, subset_key_count=subset_count)
+                sf_summary_count = -1
+                sf_pipeline_count = -1
+                sf_closed_count = -1
+                if args.data_source in {"sql", "auto"}:
+                    sf_summary_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_salesforce_monthly_summary_raw",
+                        [],
+                    )
+                    sf_pipeline_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_salesforce_pipeline_snapshot_raw",
+                        [],
+                    )
+                    sf_closed_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_salesforce_closed_opportunities_raw",
+                        [],
+                    )
+                stage_run_dirs["input_refresh_salesforce"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_salesforce",
+                    runtime_seconds=time.time() - t0,
+                    row_counts={
+                        "fact_salesforce_monthly_summary_raw": sf_summary_count,
+                        "fact_salesforce_pipeline_snapshot_raw": sf_pipeline_count,
+                        "fact_salesforce_closed_opportunities_raw": sf_closed_count,
+                    },
+                )
+
+            if (not args.skip_actuals_refresh) and args.data_source in {"sql", "auto"}:
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_actuals",
+                    object_name="dbo.fact_actuals_monthly",
+                    sql="SELECT COUNT(*) FROM dbo.fact_actuals_monthly",
+                    params=[],
+                )
+            if (not args.skip_salesforce_refresh) and args.data_source in {"sql", "auto"}:
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_salesforce",
+                    object_name="dbo.fact_salesforce_monthly_summary_raw",
+                    sql="SELECT COUNT(*) FROM dbo.fact_salesforce_monthly_summary_raw",
+                    params=[],
+                )
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_salesforce",
+                    object_name="dbo.fact_salesforce_pipeline_snapshot_raw",
+                    sql="SELECT COUNT(*) FROM dbo.fact_salesforce_pipeline_snapshot_raw",
+                    params=[],
+                )
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_salesforce",
+                    object_name="dbo.fact_salesforce_closed_opportunities_raw",
+                    sql="SELECT COUNT(*) FROM dbo.fact_salesforce_closed_opportunities_raw",
+                    params=[],
+                )
+
         _run_stage(args, run_id, "order_selector", _stage1, subset_key_count=subset_count)
         _run_stage(args, run_id, "multi_sku_engine", _stage2, subset_key_count=subset_count)
         _run_stage(args, run_id, "run_forecasts", _stage3, subset_key_count=subset_count)
     except Exception as exc:
         stage_error = exc
     stage_rows = []
-    for stage_name in ["order_selector", "multi_sku_engine", "run_forecasts"]:
+    for stage_name in [
+        "input_refresh_actuals",
+        "input_refresh_salesforce",
+        "order_selector",
+        "multi_sku_engine",
+        "run_forecasts",
+    ]:
         run_dir = stage_run_dirs.get(stage_name)
         if run_dir is None:
             continue

@@ -2,27 +2,34 @@
 Merge Dental, Medical, and Vet monthly Salesforce pipeline workbooks into yearly
 Excel files.
 
-The script looks for workbooks in ``Dental/``, ``Medical/``, and ``Vet/`` below
-the provided ``--root`` (defaults to the script folder). Each workbook name is
-expected to contain a YYMM code such as ``2201 Dental Pipeline.xlsx``. Output is
-one workbook per year named ``Merged Salesforce Pipeline 20YY.xlsx`` written to
-the root folder. Each output file has a single sheet that includes every month
-and business unit for that year. Two helper columns are added to the far left:
-``Month`` (YYYY-MM) and ``Business Unit`` (Dental=D200, Medical=D100, Vet=D300).
+The script looks for BU workbooks under:
+``Dental Open Pipeline History/``, ``Medical Open Pipeline History/``,
+and ``Vet Open Pipeline History/`` below the provided ``--root``.
+Legacy folder names (``Dental/``, ``Medical/``, ``Vet/``) are also
+accepted temporarily for backward compatibility.
 
-Columns are unified across all sources: standard pipeline columns are ordered
-first when present, extra columns are appended, and any columns that are empty
-for the entire year are dropped.
+Each workbook name is expected to contain a YYMM code such as
+``2201 Dental Pipeline.xlsx``. Output is one workbook per year named
+``Merged Salesforce Pipeline 20YY.xlsx`` written to the root folder.
+Each output file has a single sheet that includes every month and
+business unit for that year. Two helper columns are added to the far
+left: ``Month`` (YYYY-MM) and ``Business Unit`` (Dental=D200,
+Medical=D100, Vet=D300).
+
+Columns are unified across all sources: standard pipeline columns are
+ordered first when present, extra columns are appended, and any columns
+that are empty for the entire year are dropped.
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import re
 from collections import defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import List, Tuple
+from typing import Iterable, List, Optional, Set, Tuple
 
 import pandas as pd
 from src.demand_forecast.paths import REPO_ROOT
@@ -52,10 +59,24 @@ PRIORITY_COLUMNS = [
 
 EXPECTED_HEADER_TOKENS = {col.lower() for col in PRIORITY_COLUMNS}
 
+LOGGER = logging.getLogger(__name__)
+
 BUSINESS_UNIT_CONFIG = {
-    "Dental": {"pattern": "*Dental Pipeline.xlsx", "code": "D200"},
-    "Medical": {"pattern": "*Medical Pipeline.xlsx", "code": "D100"},
-    "Vet": {"pattern": "*Pipeline.xlsx", "code": "D300"},
+    "Dental": {
+        "pattern": "*Dental Pipeline.xlsx",
+        "code": "D200",
+        "folders": ["Dental Open Pipeline History", "Dental"],
+    },
+    "Medical": {
+        "pattern": "*Medical Pipeline.xlsx",
+        "code": "D100",
+        "folders": ["Medical Open Pipeline History", "Medical"],
+    },
+    "Vet": {
+        "pattern": "*Pipeline.xlsx",
+        "code": "D300",
+        "folders": ["Vet Open Pipeline History", "Vet"],
+    },
 }
 
 
@@ -146,16 +167,41 @@ def load_pipeline_file(path: Path, business_unit_code: str) -> Tuple[int, pd.Dat
     return year, df
 
 
-def discover_files(root: Path) -> List[Tuple[Path, str]]:
+def resolve_bu_folder(root: Path, folder_candidates: List[str]) -> Path | None:
+    """Return the first existing BU folder path from the configured candidates."""
+    for folder_name in folder_candidates:
+        folder = root / folder_name
+        if folder.is_dir():
+            return folder
+    return None
+
+
+def discover_files(root: Path, include_years: Optional[Set[int]] = None) -> List[Tuple[Path, str]]:
     """Find all pipeline workbooks and label them with business unit codes."""
     discovered: List[Tuple[Path, str]] = []
-    for folder_name, config in BUSINESS_UNIT_CONFIG.items():
-        folder = root / folder_name
-        if not folder.is_dir():
+    for bu_name, config in BUSINESS_UNIT_CONFIG.items():
+        folder_candidates = config["folders"]
+        folder = resolve_bu_folder(root, folder_candidates)
+        if folder is None:
             continue
+        if folder.name != folder_candidates[0]:
+            LOGGER.warning(
+                "Using legacy BU folder '%s' for %s. Rename to '%s' to align with the new layout.",
+                folder.name,
+                bu_name,
+                folder_candidates[0],
+            )
         for file_path in sorted(folder.glob(config["pattern"])):
-            if file_path.is_file() and re.search(r"\d{4}", file_path.stem):
-                discovered.append((file_path, config["code"]))
+            if not (file_path.is_file() and re.search(r"\d{4}", file_path.stem)):
+                continue
+            if include_years:
+                try:
+                    year, _ = extract_year_month(file_path)
+                except ValueError:
+                    continue
+                if year not in include_years:
+                    continue
+            discovered.append((file_path, config["code"]))
     return discovered
 
 
@@ -251,13 +297,20 @@ def parse_args() -> argparse.Namespace:
         "--root",
         type=Path,
         default=REPO_ROOT / "data" / "raw" / "salesforce",
-        help="Root folder that contains Dental/Medical/Vet subfolders.",
+        help="Root folder containing BU history folders under data/raw/salesforce.",
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
         default=None,
         help="Directory to write the merged workbooks to (defaults to --root).",
+    )
+    parser.add_argument(
+        "--years",
+        nargs="+",
+        type=int,
+        default=None,
+        help="Optional list of 4-digit years to merge (example: --years 2026).",
     )
     return parser.parse_args()
 
@@ -268,13 +321,15 @@ def resolve_root(script_dir: Path, requested: Path | None) -> Path:
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = parse_args()
     script_dir = Path(__file__).resolve().parent
     root_dir = resolve_root(script_dir, args.root)
     if not root_dir.exists():
         raise FileNotFoundError(f"Folder not found: {root_dir}")
 
-    files = discover_files(root_dir)
+    years_filter = set(args.years) if args.years else None
+    files = discover_files(root_dir, include_years=years_filter)
     yearly_frames = build_yearly_frames(files)
 
     output_dir = args.output_dir.resolve() if args.output_dir else root_dir

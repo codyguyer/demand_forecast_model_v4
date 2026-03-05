@@ -1,11 +1,13 @@
 import argparse
 import json
+import logging
 import subprocess
 import sys
 import time
 import uuid
 import zipfile
 from pathlib import Path
+from typing import Optional
 
 import pandas as pd
 from src.demand_forecast.config import load_sql_defaults
@@ -16,11 +18,14 @@ SQL_DEFAULTS = load_sql_defaults()
 DEFAULT_PIPELINE_ROOT = BASE / "data" / "raw" / "salesforce"
 DEFAULT_LEGACY_PIPELINE_ROOT = BASE / "salesforce_data"
 DEFAULT_MERGE_SCRIPT = BASE / "scripts" / "salesforce" / "merge_pipeline.py"
+DEFAULT_CLOSED_COMBINE_SCRIPT = BASE / "scripts" / "salesforce" / "combine_closed_opportunities.py"
 DEFAULT_SUMMARY_SCRIPT = BASE / "scripts" / "salesforce" / "build_pipeline_report.py"
 DEFAULT_SUMMARY_FILE = BASE / "data" / "processed" / "salesforce" / "Salesforce Pipeline Monthly Summary.xlsx"
 DEFAULT_REFERENCE_FILE = BASE / "data" / "raw" / "sf_product_reference_key.csv"
 DEFAULT_CLOSED_OPPS_FILE = BASE / "data" / "raw" / "salesforce" / "closed_opportunities_allBUs.xlsx"
+DEFAULT_CLOSED_OPPS_DIR = BASE / "data" / "raw" / "salesforce" / "Closed Opportunities"
 DEFAULT_MERGED_GLOB = "Merged Salesforce Pipeline *.xlsx"
+LOGGER = logging.getLogger(__name__)
 
 
 def s(v):
@@ -107,17 +112,49 @@ def replace_raw(cur, table, source_file, rows, sql):
     many(cur, sql, rows)
 
 
+BU_FOLDER_CONFIG = {
+    "Dental": {
+        "folders": ["Dental Open Pipeline History", "Dental"],
+        "pattern": "*Dental Pipeline.xlsx",
+    },
+    "Medical": {
+        "folders": ["Medical Open Pipeline History", "Medical"],
+        "pattern": "*Medical Pipeline.xlsx",
+    },
+    "Vet": {
+        "folders": ["Vet Open Pipeline History", "Vet"],
+        "pattern": "*Pipeline.xlsx",
+    },
+}
+
+
+def resolve_bu_folder(root: Path, folder_candidates: list[str]) -> Optional[Path]:
+    for folder_name in folder_candidates:
+        folder = root / folder_name
+        if folder.exists():
+            return folder
+    return None
+
+
 def discover_bu_inputs(root: Path):
     patterns = {
-        "Dental": "*Dental Pipeline.xlsx",
-        "Medical": "*Medical Pipeline.xlsx",
-        "Vet": "*Pipeline.xlsx",
+        "Dental": BU_FOLDER_CONFIG["Dental"]["pattern"],
+        "Medical": BU_FOLDER_CONFIG["Medical"]["pattern"],
+        "Vet": BU_FOLDER_CONFIG["Vet"]["pattern"],
     }
     files = []
     for bu, pattern in patterns.items():
-        folder = root / bu
-        if not folder.exists():
+        candidates = BU_FOLDER_CONFIG[bu]["folders"]
+        folder = resolve_bu_folder(root, candidates)
+        if folder is None:
             continue
+        if folder.name != candidates[0]:
+            LOGGER.warning(
+                "Using legacy BU folder '%s' for %s. Rename to '%s' to align with the new layout.",
+                folder.name,
+                bu,
+                candidates[0],
+            )
         for fp in sorted(folder.glob(pattern)):
             if fp.is_file():
                 files.append((bu, fp))
@@ -231,25 +268,38 @@ def parse_args():
     ap.add_argument("--driver", default=SQL_DEFAULTS.driver)
     ap.add_argument("--pipeline-root", default=str(DEFAULT_PIPELINE_ROOT))
     ap.add_argument("--merge-script", default=str(DEFAULT_MERGE_SCRIPT))
+    ap.add_argument("--combine-closed-opps-script", default=str(DEFAULT_CLOSED_COMBINE_SCRIPT))
     ap.add_argument("--summary-script", default=str(DEFAULT_SUMMARY_SCRIPT))
     ap.add_argument("--summary-file", default=str(DEFAULT_SUMMARY_FILE))
     ap.add_argument("--reference-file", default=str(DEFAULT_REFERENCE_FILE))
+    ap.add_argument("--closed-opps-dir", default=str(DEFAULT_CLOSED_OPPS_DIR))
     ap.add_argument("--closed-opps-file", default=str(DEFAULT_CLOSED_OPPS_FILE))
     ap.add_argument("--skip-merge", action="store_true")
+    ap.add_argument("--skip-closed-opps-combine", action="store_true")
     ap.add_argument("--skip-summary", action="store_true")
+    ap.add_argument(
+        "--merge-years",
+        nargs="+",
+        type=int,
+        default=None,
+        help="Optional list of 4-digit years to merge only (example: --merge-years 2026).",
+    )
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = parse_args()
     pipeline_root = Path(args.pipeline_root).resolve()
     if not pipeline_root.exists() and DEFAULT_LEGACY_PIPELINE_ROOT.exists():
         pipeline_root = DEFAULT_LEGACY_PIPELINE_ROOT
     merge_script = Path(args.merge_script).resolve()
+    combine_script = Path(args.combine_closed_opps_script).resolve()
     summary_script = Path(args.summary_script).resolve()
     summary_file = Path(args.summary_file).resolve()
     summary_file.parent.mkdir(parents=True, exist_ok=True)
+    closed_opps_dir = Path(args.closed_opps_dir).resolve()
     closed_opps_file = Path(args.closed_opps_file).resolve()
     reference_file_arg = Path(args.reference_file)
     if reference_file_arg.is_absolute():
@@ -265,8 +315,6 @@ def main():
         raise FileNotFoundError(f"Pipeline root folder not found: {pipeline_root}")
     if not reference_file.exists():
         raise FileNotFoundError(f"Reference file not found: {reference_file}")
-    if not closed_opps_file.exists():
-        raise FileNotFoundError(f"Closed opportunities file not found: {closed_opps_file}")
 
     bu_inputs = discover_bu_inputs(pipeline_root)
     merged_files_before = sorted(pipeline_root.glob(DEFAULT_MERGED_GLOB))
@@ -276,12 +324,36 @@ def main():
         if bu_inputs:
             if not merge_script.exists():
                 raise FileNotFoundError(f"Merge script not found: {merge_script}")
-            run_script(merge_script, ["--root", str(pipeline_root), "--output-dir", str(pipeline_root)])
+            merge_cmd = ["--root", str(pipeline_root), "--output-dir", str(pipeline_root)]
+            if args.merge_years:
+                merge_cmd += ["--years", *[str(y) for y in args.merge_years]]
+            run_script(merge_script, merge_cmd)
             merged_performed = True
         elif not merged_files_before:
             raise RuntimeError(
-                "No BU input files found under Dental/Medical/Vet and no pre-existing merged pipeline files found."
+                "No BU input files found under renamed BU history folders (or legacy Dental/Medical/Vet) and no pre-existing merged pipeline files found."
             )
+
+    closed_opps_combined = False
+    if not args.skip_closed_opps_combine:
+        if not combine_script.exists():
+            raise FileNotFoundError(f"Closed opportunities combine script not found: {combine_script}")
+        run_script(
+            combine_script,
+            [
+                "--input-dir",
+                str(closed_opps_dir),
+                "--output-file",
+                str(closed_opps_file),
+                "--strict",
+            ],
+        )
+        closed_opps_combined = True
+
+    if not closed_opps_file.exists():
+        raise FileNotFoundError(f"Closed opportunities file not found: {closed_opps_file}")
+
+    closed_opps_combined_rowcount = len(_read_excel_with_retries(closed_opps_file))
 
     if not args.skip_summary:
         if not summary_script.exists():
@@ -325,15 +397,19 @@ def main():
         "pipeline_root": str(pipeline_root),
         "summary_file": str(summary_file),
         "reference_file": str(reference_file),
+        "closed_opps_dir": str(closed_opps_dir),
         "closed_opps_file": str(closed_opps_file),
+        "closed_opps_combined": closed_opps_combined,
         "merged_files": [fp.name for fp in merged_files],
         "merged_from_bu_inputs": merged_performed,
+        "merge_years": args.merge_years,
         "bu_inputs_found": [str(fp) for _, fp in bu_inputs],
         "rowcounts": {
             "monthly_summary": monthly_rowcount,
             "pipeline_total": pipeline_rowcount_total,
             "pipeline_by_file": pipeline_rowcounts_by_file,
             "sf_reference": reference_rowcount,
+            "closed_opportunities_combined_file": closed_opps_combined_rowcount,
             "closed_opportunities": closed_rowcount,
         },
     }
@@ -405,6 +481,7 @@ def main():
             "monthly_summary_rows": monthly_rowcount,
             "pipeline_rows": pipeline_total,
             "reference_rows": len(reference_rows),
+            "closed_combined_file_rows": closed_opps_combined_rowcount,
             "closed_rows": len(closed_rows),
             "merged_files": [fp.name for fp in merged_files],
         }

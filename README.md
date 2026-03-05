@@ -54,14 +54,16 @@ python -m scripts.ingest.build_actuals_bookings_from_raw
 Additional Salesforce inputs:
 - `data/processed/salesforce/Salesforce Pipeline Monthly Summary.xlsx` - monthly Salesforce summary metrics by `group_key` and `BU` (source for SARIMAX regressors and pipeline ML features).
 - `data/raw/salesforce/Merged Salesforce Pipeline *.xlsx` - historical pipeline snapshots used by the pipeline GB model.
+- `data/raw/salesforce/Dental Open Pipeline History/*.xlsx`, `data/raw/salesforce/Medical Open Pipeline History/*.xlsx`, `data/raw/salesforce/Vet Open Pipeline History/*.xlsx` - BU open-pipeline history source folders (legacy `Dental/Medical/Vet` folder names are temporarily supported).
 - `data/raw/salesforce/closed_opportunities_allBUs.xlsx` - closed-opportunity history used for 24-month win/loss and close-velocity features.
 
 Salesforce script entrypoints (v4 canonical):
 - `python -m scripts.salesforce.merge_pipeline --root data/raw/salesforce --output-dir data/raw/salesforce`
+- `python -m scripts.salesforce.combine_closed_opportunities --input-dir "data/raw/salesforce/Closed Opportunities" --output-file data/raw/salesforce/closed_opportunities_allBUs.xlsx`
 - `python -m scripts.salesforce.build_pipeline_report --data-source sql` (default SQL; add `--fallback-to-excel` for optional fallback)
 - `python -m scripts.salesforce.run_train --data-source sql`
 - `python -m scripts.salesforce.run_score --data-source sql`
-- `python -m scripts.sql.refresh_salesforce_pipeline_to_sql`
+- `python -m scripts.sql.refresh_salesforce_pipeline_to_sql` (auto-combines closed opportunities, rebuilds summary, and loads Salesforce raw tables including `dbo.fact_salesforce_closed_opportunities_raw`)
 - `python -m scripts.sql.load_salesforce_closed_opps_to_sql`
 
 Minimum required columns in `all_products_actuals_and_bookings.xlsx`:
@@ -87,6 +89,18 @@ pip install -r requirements.txt
 ```
 
 ## Typical workflow
+Month-close input refresh (run before forecast stages):
+```bash
+python -m scripts.ingest.build_actuals_bookings_from_raw
+python -m scripts.sql.load_actuals_only_to_sql --mode upsert_all --as-of-date 2026-03-02
+python -m scripts.sql.refresh_salesforce_pipeline_to_sql --merge-years 2026
+```
+Notes:
+- `build_actuals_bookings_from_raw` refreshes Essbase workbooks first, then rebuilds `all_products_actuals_and_bookings.xlsx`.
+- Use `--mode upsert_all` so corrected values for already-loaded months (for example February close adjustments) are updated in SQL.
+- `--merge-years 2026` limits Salesforce merge work to 2026 files; prior merged years remain untouched.
+- `refresh_salesforce_pipeline_to_sql` now rebuilds `closed_opportunities_allBUs.xlsx` from `data/raw/salesforce/Closed Opportunities/` before summary generation and SQL loads.
+
 1) Search SARIMA/SARIMAX orders per SKU:
 ```bash
 python -m scripts.forecast.run_order_selector
@@ -145,8 +159,18 @@ python -m scripts.forecast.run_forecasts
 python scripts/run_full_pipeline_sql.py
 ```
    - Generates a canonical run id like `RUN_YYYYMMDD_HHMMSSZ` unless `--run-id` is passed.
+   - Runs pre-refresh by default (fail-fast):
+     - `python -m scripts.sql.load_actuals_only_to_sql --mode upsert_all`
+     - `python -m scripts.sql.refresh_salesforce_pipeline_to_sql`
+   - If either refresh step or its SQL row contracts fail, the pipeline stops before stage 1.
    - Runs all 3 forecast stages and then loads stage outputs to SQL for that run id.
    - Use `--sku-pairs "204:D100,224:D100"` for subset validation in stages 2/3.
+   - Refresh controls:
+     - `--skip-input-refresh` skips both pre-refresh steps.
+     - `--skip-actuals-refresh` skips actuals refresh only.
+     - `--skip-salesforce-refresh` skips Salesforce refresh only.
+     - `--actuals-mode {append_new_completed_months,upsert_all,replace_all}` and optional `--actuals-as-of-date YYYY-MM-DD`.
+     - Salesforce passthroughs: `--salesforce-merge-years`, `--salesforce-skip-merge`, `--salesforce-skip-summary`, `--salesforce-skip-closed-opps-combine`.
    - Pipeline gate defaults:
      - `--gate-policy warn` (default): writes gate breaches but does not fail the run.
      - `--gate-policy fail`: fails run when stage gates are breached.
@@ -617,6 +641,12 @@ Edit these at the top of each script to change behavior:
 `run_forecasts.py` supports an explicit model-summary override source:
 - `--model-summary-file <path_to_xlsx_or_parquet>`
 - When provided, this source is used instead of SQL `fact_model_summary` for chosen-model lookup.
+
+`dbo.vw_forecast_upload_monthly` snapshot behavior:
+- `forecast_version` labels stay `current` and `prior`.
+- For closed months in the anchor fiscal year, each version uses month-specific run snapshots (`run_month_start = forecast_month`) when present.
+- For future months beyond the anchor month, each version uses its anchor-month run values.
+- Missing month-specific snapshots are left missing (no carry-forward substitution).
 
 `run_full_pipeline_sql.py` includes SQL row-count contracts after each stage load:
 - Stage 1 requires rows in `dbo.fact_order_search_summary` for `run_id`.

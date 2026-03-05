@@ -19,6 +19,7 @@ class TestScaffoldLayout(unittest.TestCase):
             "scripts/sql/order_selector_parity_test.py",
             "scripts/sql/freeze_baseline_run.py",
             "scripts/sql/refresh_salesforce_pipeline_to_sql.py",
+            "scripts/salesforce/combine_closed_opportunities.py",
             "scripts/sql/reconcile_compiled_forecast.py",
         ]
         for rel in entrypoints:

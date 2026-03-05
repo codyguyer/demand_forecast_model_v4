@@ -24,6 +24,7 @@ from src.demand_forecast.metrics import (
     weighted_mae as _weighted_mae,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
     ORDER_SELECTOR_INPUT_CONTRACT,
@@ -743,6 +744,21 @@ def main() -> int:
         pre_filter_rows = len(df_all)
         df_all = _filter_to_sku_pairs(df_all, sku_filter)
         print(f"Applied --sku-pairs filter: kept {len(df_all):,} of {pre_filter_rows:,} input rows.")
+    discontinued_map = load_discontinued_sku_map(BASE_DIR)
+    df_all, excluded_pairs = exclude_discontinued_rows(
+        df_all,
+        product_col="Product",
+        division_col="Division",
+        discontinued_map=discontinued_map,
+    )
+    if excluded_pairs:
+        excluded_rows = sum(int(p["row_count"]) for p in excluded_pairs)
+        excluded_skus = ", ".join(
+            f"{p['product']}:{p['division']} ({p['reason']})" for p in excluded_pairs
+        )
+        print(
+            f"Excluded {excluded_rows:,} rows for {len(excluded_pairs)} discontinued SKU pair(s): {excluded_skus}"
+        )
 
     exog_columns = [
         "Open_Opportunities",

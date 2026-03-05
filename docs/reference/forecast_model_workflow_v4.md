@@ -13,13 +13,17 @@ Core flow excludes legacy compile/reconcile reporting steps.
 ```bash
 python scripts/run_full_pipeline_sql.py
 ```
-2. Stage 1 runs `scripts/forecast/run_order_selector.py` with SQL-first inputs and writes stage artifacts under `outputs/`.
-3. Stage 1 parquet handoff (`order_search_summary.parquet`) is loaded to SQL (`dbo.fact_order_search_summary`) for the current `run_id`.
-4. Stage 2 runs `scripts/forecast/run_multi_sku_engine.py`, evaluates candidates, writes stage artifacts under `outputs/`, and emits parquet handoffs in `multi_sku_parquet/`.
-5. Stage 2 parquet handoffs are loaded to SQL model/holdout tables for the same `run_id`.
-6. Stage 3 runs `scripts/forecast/run_forecasts.py`, writes `forecast_library.parquet` and forecast artifacts under `outputs/`.
-7. Stage 3 parquet handoff is loaded to SQL forecast tables for the same `run_id`.
-8. Stage status is recorded in `dbo.fact_pipeline_stage_run` and pipeline health artifacts are written to `outputs/<RUN_ID>_pipeline_health/`.
+2. Input refresh runs first (fail-fast):
+   - `scripts/sql/load_actuals_only_to_sql.py` (default mode `upsert_all`)
+   - `scripts/sql/refresh_salesforce_pipeline_to_sql.py`
+3. SQL row contracts validate refreshed inputs. If required tables are empty, pipeline stops before forecast stages.
+4. Stage 1 runs `scripts/forecast/run_order_selector.py` with SQL-first inputs and writes stage artifacts under `outputs/`.
+5. Stage 1 parquet handoff (`order_search_summary.parquet`) is loaded to SQL (`dbo.fact_order_search_summary`) for the current `run_id`.
+6. Stage 2 runs `scripts/forecast/run_multi_sku_engine.py`, evaluates candidates, writes stage artifacts under `outputs/`, and emits parquet handoffs in `multi_sku_parquet/`.
+7. Stage 2 parquet handoffs are loaded to SQL model/holdout tables for the same `run_id`.
+8. Stage 3 runs `scripts/forecast/run_forecasts.py`, writes `forecast_library.parquet` and forecast artifacts under `outputs/`.
+9. Stage 3 parquet handoff is loaded to SQL forecast tables for the same `run_id`.
+10. Stage status is recorded in `dbo.fact_pipeline_stage_run` and pipeline health artifacts are written to `outputs/<RUN_ID>_pipeline_health/`.
 
 ## Operational Defaults
 - `--data-source sql`

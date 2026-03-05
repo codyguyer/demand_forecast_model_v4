@@ -2,7 +2,9 @@ import argparse
 import json
 import sys
 import uuid
+from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 import pandas as pd
 
@@ -24,6 +26,11 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--source-file", required=True, help="Path to Marketing Forecast Data (copy).xlsx")
     ap.add_argument("--sheet", default="2026 Data")
     ap.add_argument("--start-row", type=int, default=6, help="1-based row where data starts (default: 6).")
+    ap.add_argument(
+        "--snapshot-month",
+        default=None,
+        help="Snapshot month in YYYY-MM. Defaults to current local month.",
+    )
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
 
@@ -116,7 +123,26 @@ def read_source(path: Path, sheet: str, start_row: int) -> pd.DataFrame:
     return data
 
 
-def build_rows(df: pd.DataFrame, source_file: str, source_sheet: str, start_row: int, batch_id: str) -> list[tuple]:
+def parse_snapshot_month(snapshot_month: Optional[str]) -> str:
+    if snapshot_month is None:
+        now = datetime.now()
+        return f"{now.year:04d}-{now.month:02d}-01"
+    text = snapshot_month.strip()
+    try:
+        parsed = datetime.strptime(text, "%Y-%m")
+    except ValueError as ex:
+        raise ValueError(f"Invalid --snapshot-month '{snapshot_month}'. Use YYYY-MM.") from ex
+    return f"{parsed.year:04d}-{parsed.month:02d}-01"
+
+
+def build_rows(
+    df: pd.DataFrame,
+    source_file: str,
+    source_sheet: str,
+    start_row: int,
+    snapshot_month_start: str,
+    batch_id: str,
+) -> list[tuple]:
     rows = []
     for i, r in df.iterrows():
         payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
@@ -124,6 +150,7 @@ def build_rows(df: pd.DataFrame, source_file: str, source_sheet: str, start_row:
             (
                 source_file,
                 source_sheet,
+                snapshot_month_start,
                 int(start_row + i),
                 s(r["fiscal_year_raw"]),
                 s(r["bu_raw"]),
@@ -171,6 +198,7 @@ def main() -> int:
         raise FileNotFoundError(f"Source file not found: {source_path}")
 
     df = read_source(source_path, args.sheet, args.start_row)
+    snapshot_month_start = parse_snapshot_month(args.snapshot_month)
     batch_id = str(uuid.uuid4())
     dup_summary = duplicate_key_summary(df)
     if dup_summary["duplicate_key_count"] > 0:
@@ -183,7 +211,7 @@ def main() -> int:
                 indent=2,
             )
         )
-    rows = build_rows(df, source_path.name, args.sheet, args.start_row, batch_id)
+    rows = build_rows(df, source_path.name, args.sheet, args.start_row, snapshot_month_start, batch_id)
 
     if args.dry_run:
         print(
@@ -192,6 +220,7 @@ def main() -> int:
                     "source_file": str(source_path),
                     "sheet": args.sheet,
                     "start_row": args.start_row,
+                    "snapshot_month": snapshot_month_start,
                     "rows_after_parse": len(df),
                     "rows_to_write": len(rows),
                     "duplicate_key_count": dup_summary["duplicate_key_count"],
@@ -223,6 +252,7 @@ def main() -> int:
             "source_file": str(source_path),
             "source_sheet": args.sheet,
             "start_row": args.start_row,
+            "snapshot_month": snapshot_month_start,
             "row_count": len(rows),
             "duplicate_key_count": dup_summary["duplicate_key_count"],
             "duplicate_row_count": dup_summary["duplicate_row_count"],
@@ -236,17 +266,18 @@ def main() -> int:
         )
 
         cur.execute(
-            "DELETE FROM dbo.fact_marketing_forecast_raw WHERE source_file = ? AND source_sheet = ?",
+            "DELETE FROM dbo.fact_marketing_forecast_raw WHERE source_file = ? AND source_sheet = ? AND snapshot_month = ?",
             source_path.name,
             args.sheet,
+            snapshot_month_start,
         )
         many(
             cur,
             """
             INSERT INTO dbo.fact_marketing_forecast_raw
-            (source_file,source_sheet,source_row_number,fiscal_year_raw,bu_raw,location_raw,geography_raw,product_raw,period_raw,
+            (source_file,source_sheet,snapshot_month,source_row_number,fiscal_year_raw,bu_raw,location_raw,geography_raw,product_raw,period_raw,
              forecast_dollars_fcst_only,forecast_qty_fcst_only,budget_dollars,budget_qty,row_payload_json,load_batch_id)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             rows,
         )

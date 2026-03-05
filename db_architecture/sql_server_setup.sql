@@ -534,6 +534,7 @@ BEGIN
     CREATE TABLE dbo.fact_marketing_forecast_raw (
         source_file NVARCHAR(260) NOT NULL,
         source_sheet NVARCHAR(128) NOT NULL,
+        snapshot_month DATE NOT NULL,
         source_row_number INT NOT NULL,
         fiscal_year_raw NVARCHAR(20) NULL,
         bu_raw NVARCHAR(50) NULL,
@@ -548,8 +549,56 @@ BEGIN
         row_payload_json NVARCHAR(MAX) NULL,
         load_batch_id UNIQUEIDENTIFIER NULL,
         load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_marketing_forecast_raw_load_dtm DEFAULT (SYSUTCDATETIME()),
-        CONSTRAINT PK_fact_marketing_forecast_raw PRIMARY KEY (source_file, source_sheet, source_row_number)
+        CONSTRAINT PK_fact_marketing_forecast_raw PRIMARY KEY (source_file, source_sheet, snapshot_month, source_row_number)
     );
+END
+GO
+
+IF COL_LENGTH('dbo.fact_marketing_forecast_raw', 'snapshot_month') IS NULL
+    ALTER TABLE dbo.fact_marketing_forecast_raw ADD snapshot_month DATE NULL;
+GO
+
+IF COL_LENGTH('dbo.fact_marketing_forecast_raw', 'snapshot_month') IS NOT NULL
+BEGIN
+    UPDATE dbo.fact_marketing_forecast_raw
+    SET snapshot_month = DATEFROMPARTS(YEAR(load_dtm), MONTH(load_dtm), 1)
+    WHERE snapshot_month IS NULL;
+
+    ALTER TABLE dbo.fact_marketing_forecast_raw
+        ALTER COLUMN snapshot_month DATE NOT NULL;
+END
+GO
+
+IF EXISTS (
+    SELECT 1
+    FROM sys.key_constraints
+    WHERE parent_object_id = OBJECT_ID(N'dbo.fact_marketing_forecast_raw')
+      AND [type] = 'PK'
+      AND [name] = N'PK_fact_marketing_forecast_raw'
+)
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM sys.index_columns ic
+        INNER JOIN sys.columns c
+            ON c.object_id = ic.object_id
+           AND c.column_id = ic.column_id
+        INNER JOIN sys.key_constraints kc
+            ON kc.parent_object_id = ic.object_id
+           AND kc.unique_index_id = ic.index_id
+        WHERE kc.parent_object_id = OBJECT_ID(N'dbo.fact_marketing_forecast_raw')
+          AND kc.[type] = 'PK'
+          AND c.[name] = N'snapshot_month'
+    )
+    BEGIN
+        PRINT 'PK_fact_marketing_forecast_raw already includes snapshot_month.';
+    END
+    ELSE
+    BEGIN
+        ALTER TABLE dbo.fact_marketing_forecast_raw DROP CONSTRAINT PK_fact_marketing_forecast_raw;
+        ALTER TABLE dbo.fact_marketing_forecast_raw
+            ADD CONSTRAINT PK_fact_marketing_forecast_raw PRIMARY KEY (source_file, source_sheet, snapshot_month, source_row_number);
+    END
 END
 GO
 
@@ -577,6 +626,7 @@ WITH parsed AS (
     SELECT
         source_file,
         source_sheet,
+        snapshot_month,
         source_row_number,
         CASE UPPER(LTRIM(RTRIM(period_raw)))
             WHEN N'JAN' THEN 1
@@ -614,12 +664,46 @@ WITH parsed AS (
         load_batch_id,
         load_dtm
     FROM dbo.fact_marketing_forecast_raw
+),
+base AS (
+    SELECT
+        source_file,
+        source_sheet,
+        snapshot_month,
+        source_row_number,
+        DATEFROMPARTS(calendar_year, period_month_num, 1) AS forecast_month,
+        bu_code,
+        location_code,
+        geography,
+        product_code_raw,
+        forecast_dollars,
+        forecast_quantity,
+        budget_dollars,
+        budget_qty,
+        fiscal_year_raw,
+        period_raw,
+        load_batch_id,
+        load_dtm
+    FROM parsed
+    WHERE period_month_num IS NOT NULL
+      AND calendar_year = 2026
+      AND geography = N'AMERICAS'
+),
+ranked AS (
+    SELECT
+        b.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY b.forecast_month, b.bu_code, b.location_code, b.geography, b.product_code_raw
+            ORDER BY b.snapshot_month DESC, b.load_dtm DESC, b.source_row_number DESC
+        ) AS rn
+    FROM base b
 )
 SELECT
     source_file,
     source_sheet,
+    snapshot_month,
     source_row_number,
-    DATEFROMPARTS(calendar_year, period_month_num, 1) AS forecast_month,
+    forecast_month,
     bu_code,
     location_code,
     geography,
@@ -632,10 +716,107 @@ SELECT
     period_raw,
     load_batch_id,
     load_dtm
-FROM parsed
-WHERE period_month_num IS NOT NULL
-  AND calendar_year = 2026
-  AND geography = N'AMERICAS';
+FROM ranked
+WHERE rn = 1;
+GO
+
+CREATE OR ALTER VIEW dbo.vw_marketing_forecast_monthly_2026_history
+AS
+WITH parsed AS (
+    SELECT
+        source_file,
+        source_sheet,
+        snapshot_month,
+        source_row_number,
+        CASE UPPER(LTRIM(RTRIM(period_raw)))
+            WHEN N'JAN' THEN 1
+            WHEN N'FEB' THEN 2
+            WHEN N'MAR' THEN 3
+            WHEN N'APR' THEN 4
+            WHEN N'MAY' THEN 5
+            WHEN N'JUN' THEN 6
+            WHEN N'JUL' THEN 7
+            WHEN N'AUG' THEN 8
+            WHEN N'SEP' THEN 9
+            WHEN N'OCT' THEN 10
+            WHEN N'NOV' THEN 11
+            WHEN N'DEC' THEN 12
+            ELSE NULL
+        END AS period_month_num,
+        CASE
+            WHEN UPPER(LTRIM(RTRIM(fiscal_year_raw))) LIKE N'FY[0-9][0-9]'
+                THEN 2000 + TRY_CONVERT(INT, RIGHT(UPPER(LTRIM(RTRIM(fiscal_year_raw))), 2))
+            ELSE 2026
+        END AS calendar_year,
+        CASE
+            WHEN UPPER(LTRIM(RTRIM(bu_raw))) = N'DIVISION' THEN N'D200'
+            ELSE UPPER(LTRIM(RTRIM(bu_raw)))
+        END AS bu_code,
+        UPPER(LTRIM(RTRIM(location_raw))) AS location_code,
+        UPPER(LTRIM(RTRIM(geography_raw))) AS geography,
+        UPPER(LTRIM(RTRIM(product_raw))) AS product_code_raw,
+        forecast_dollars_fcst_only AS forecast_dollars,
+        forecast_qty_fcst_only AS forecast_quantity,
+        budget_dollars,
+        budget_qty,
+        fiscal_year_raw,
+        period_raw,
+        load_batch_id,
+        load_dtm
+    FROM dbo.fact_marketing_forecast_raw
+),
+base AS (
+    SELECT
+        source_file,
+        source_sheet,
+        snapshot_month,
+        source_row_number,
+        DATEFROMPARTS(calendar_year, period_month_num, 1) AS forecast_month,
+        bu_code,
+        location_code,
+        geography,
+        product_code_raw,
+        forecast_dollars,
+        forecast_quantity,
+        budget_dollars,
+        budget_qty,
+        fiscal_year_raw,
+        period_raw,
+        load_batch_id,
+        load_dtm
+    FROM parsed
+    WHERE period_month_num IS NOT NULL
+      AND calendar_year = 2026
+      AND geography = N'AMERICAS'
+),
+latest AS (
+    SELECT
+        b.*,
+        MAX(b.snapshot_month) OVER (
+            PARTITION BY b.forecast_month, b.bu_code, b.location_code, b.geography, b.product_code_raw
+        ) AS latest_snapshot_month
+    FROM base b
+)
+SELECT
+    source_file,
+    source_sheet,
+    snapshot_month,
+    source_row_number,
+    forecast_month,
+    bu_code,
+    location_code,
+    geography,
+    product_code_raw,
+    forecast_dollars,
+    forecast_quantity,
+    budget_dollars,
+    budget_qty,
+    fiscal_year_raw,
+    period_raw,
+    load_batch_id,
+    load_dtm,
+    CASE WHEN snapshot_month = latest_snapshot_month THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS is_latest_snapshot
+FROM latest;
 GO
 
 CREATE OR ALTER VIEW dbo.vw_product_catalog_bu_reporting
@@ -736,12 +917,20 @@ anchor AS (
     SELECT MAX(run_month_start) AS current_run_month_start
     FROM with_bucket
 ),
-target_months AS (
-    SELECT N'current' AS version_label, current_run_month_start AS run_month_start
+version_anchor AS (
+    SELECT
+        N'current' AS version_label,
+        current_run_month_start AS anchor_month_start,
+        DATEFROMPARTS(YEAR(current_run_month_start), 1, 1) AS fy_start
     FROM anchor
+    WHERE current_run_month_start IS NOT NULL
     UNION ALL
-    SELECT N'prior' AS version_label, DATEADD(MONTH, -1, current_run_month_start) AS run_month_start
+    SELECT
+        N'prior' AS version_label,
+        DATEADD(MONTH, -1, current_run_month_start) AS anchor_month_start,
+        DATEFROMPARTS(YEAR(DATEADD(MONTH, -1, current_run_month_start)), 1, 1) AS fy_start
     FROM anchor
+    WHERE current_run_month_start IS NOT NULL
 ),
 run_inventory AS (
     SELECT
@@ -753,40 +942,44 @@ run_inventory AS (
     FROM with_bucket wb
     GROUP BY wb.product_code, wb.bu_code, wb.run_id, wb.run_month_start
 ),
-selected_runs AS (
+run_pick AS (
     SELECT
-        tm.version_label,
+        va.version_label,
         ri.product_code,
         ri.bu_code,
+        ri.run_month_start,
         ri.run_id,
         ROW_NUMBER() OVER (
-            PARTITION BY tm.version_label, ri.product_code, ri.bu_code
+            PARTITION BY va.version_label, ri.product_code, ri.bu_code, ri.run_month_start
             ORDER BY ri.run_load_dtm DESC, ri.run_id DESC
         ) AS rn
-    FROM target_months tm
+    FROM version_anchor va
     INNER JOIN run_inventory ri
-        ON ri.run_month_start = tm.run_month_start
+        ON ri.run_month_start >= va.fy_start
+       AND ri.run_month_start <= va.anchor_month_start
 ),
 scoped AS (
     SELECT
         wb.*,
-        sr.version_label,
+        rp.version_label,
+        rp.run_month_start AS selected_run_month_start,
         UPPER(LTRIM(RTRIM(COALESCE(NULLIF(wb.model_type, N''), NULLIF(wb.model_label, N''), N'')))) AS normalized_model_type,
         COUNT(*) OVER (
-            PARTITION BY wb.product_code, wb.bu_code, wb.forecast_month, wb.run_id
+            PARTITION BY rp.version_label, wb.product_code, wb.bu_code, wb.forecast_month, wb.run_id
         ) AS model_rows_in_run
     FROM with_bucket wb
-    INNER JOIN selected_runs sr
-        ON sr.run_id = wb.run_id
-       AND sr.product_code = wb.product_code
-       AND sr.bu_code = wb.bu_code
-       AND sr.rn = 1
+    INNER JOIN run_pick rp
+        ON rp.run_id = wb.run_id
+       AND rp.product_code = wb.product_code
+       AND rp.bu_code = wb.bu_code
+       AND rp.run_month_start = wb.run_month_start
+       AND rp.rn = 1
 ),
-ranked AS (
+ranked_in_run AS (
     SELECT
         s.*,
         ROW_NUMBER() OVER (
-            PARTITION BY s.version_label, s.product_code, s.bu_code, s.forecast_month
+            PARTITION BY s.version_label, s.product_code, s.bu_code, s.selected_run_month_start, s.forecast_month
             ORDER BY
                 CASE
                     WHEN s.model_rows_in_run > 1 AND s.normalized_model_type LIKE N'%BLEND%' THEN 0
@@ -798,10 +991,26 @@ ranked AS (
         ) AS rn
     FROM scoped s
 ),
-selected AS (
+selected_in_run AS (
     SELECT *
-    FROM ranked
+    FROM ranked_in_run
     WHERE rn = 1
+),
+final_rows AS (
+    SELECT sir.*
+    FROM selected_in_run sir
+    INNER JOIN version_anchor va
+        ON va.version_label = sir.version_label
+    WHERE sir.forecast_month >= va.fy_start
+      AND sir.forecast_month <= va.anchor_month_start
+      AND sir.selected_run_month_start = sir.forecast_month
+    UNION ALL
+    SELECT sir.*
+    FROM selected_in_run sir
+    INNER JOIN version_anchor va
+        ON va.version_label = sir.version_label
+    WHERE sir.forecast_month > va.anchor_month_start
+      AND sir.selected_run_month_start = va.anchor_month_start
 ),
 selected_output AS (
     SELECT
@@ -835,69 +1044,7 @@ selected_output AS (
         source_row_number,
         load_batch_id,
         load_dtm
-    FROM selected
-),
-current_base AS (
-    SELECT *
-    FROM selected_output
-    WHERE version_label = N'current'
-),
-prior_base AS (
-    SELECT *
-    FROM selected_output
-    WHERE version_label = N'prior'
-),
-current_with_backfill AS (
-    SELECT cb.*
-    FROM current_base cb
-    UNION ALL
-    SELECT
-        N'current' AS version_label,
-        pb.product_code,
-        pb.bu_code,
-        pb.forecast_month,
-        pb.model_type,
-        pb.model_label,
-        pb.model_group,
-        pb.forecast_value,
-        pb.lower_ci,
-        pb.upper_ci,
-        pb.p_order,
-        pb.d_order,
-        pb.q_order,
-        pb.sp_order,
-        pb.sd_order,
-        pb.sq_order,
-        pb.regressor_names,
-        pb.regressor_details,
-        pb.model_status,
-        pb.model_status_reason,
-        pb.run_id,
-        pb.training_start,
-        pb.training_end,
-        pb.horizon_months_ahead,
-        pb.recommended_model,
-        pb.product_bu_forecast_month_model_type,
-        pb.source_file,
-        pb.source_row_number,
-        pb.load_batch_id,
-        pb.load_dtm
-    FROM prior_base pb
-    CROSS JOIN anchor a
-    WHERE pb.forecast_month < a.current_run_month_start
-      AND YEAR(pb.forecast_month) = YEAR(a.current_run_month_start)
-      AND NOT EXISTS (
-          SELECT 1
-          FROM current_base cb
-          WHERE cb.product_code = pb.product_code
-            AND cb.bu_code = pb.bu_code
-            AND cb.forecast_month = pb.forecast_month
-      )
-),
-final_rows AS (
-    SELECT * FROM current_with_backfill
-    UNION ALL
-    SELECT * FROM prior_base
+    FROM final_rows
 )
 SELECT
     CONCAT(

@@ -14,12 +14,21 @@ python scripts/run_full_pipeline_sql.py
 
 Behavior:
 - Generates `RUN_YYYYMMDD_HHMMSSZ` if `--run-id` is not provided.
+- Runs pre-refresh input steps first (fail-fast):
+  1. `scripts.sql.load_actuals_only_to_sql` (default `--mode upsert_all`)
+  2. `scripts.sql.refresh_salesforce_pipeline_to_sql`
+- Applies SQL integrity row contracts after refresh and stops before stage 1 if required input tables are empty.
 - Runs:
   1. `run_order_selector.py`
   2. `run_multi_sku_engine.py`
   3. `run_forecasts.py`
 - Loads each stage output to SQL using the same `run_id`.
 - Logs stage status in `dbo.fact_pipeline_stage_run`.
+
+Refresh overrides:
+- `--skip-input-refresh`
+- `--skip-actuals-refresh`
+- `--skip-salesforce-refresh`
 
 ## Subset Validation Command
 ```bash

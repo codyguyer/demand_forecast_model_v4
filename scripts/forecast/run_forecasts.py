@@ -50,6 +50,7 @@ from src.demand_forecast.exog import (
 )
 from src.demand_forecast.metrics import compute_wape, month_diff, safe_nanmean
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
     FORECAST_INPUT_CONTRACT,
@@ -3501,6 +3502,21 @@ def main():
         df_all["_div_norm"] = df_all[COL_DIVISION].astype(str).apply(normalize_code)
         df_all = df_all[df_all.apply(lambda r: (r["_prod_norm"], r["_div_norm"]) in sku_filter, axis=1)].drop(
             columns=["_prod_norm", "_div_norm"]
+        )
+    discontinued_map = load_discontinued_sku_map(BASE_DIR)
+    df_all, excluded_pairs = exclude_discontinued_rows(
+        df_all,
+        product_col=COL_PRODUCT,
+        division_col=COL_DIVISION,
+        discontinued_map=discontinued_map,
+    )
+    if excluded_pairs:
+        excluded_rows = sum(int(p["row_count"]) for p in excluded_pairs)
+        excluded_skus = ", ".join(
+            f"{p['product']}:{p['division']} ({p['reason']})" for p in excluded_pairs
+        )
+        print(
+            f"Excluded {excluded_rows:,} rows for {len(excluded_pairs)} discontinued SKU pair(s): {excluded_skus}"
         )
     sku_groups = df_all.groupby([COL_PRODUCT, COL_DIVISION], dropna=False)
     total_skus = len(sku_groups)
