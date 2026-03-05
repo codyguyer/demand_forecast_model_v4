@@ -360,6 +360,8 @@ BEGIN
         bic DECIMAL(28,10) NULL,
         regressor_name NVARCHAR(200) NULL,
         regressor_lag INT NULL,
+        regressor_corr_pearson DECIMAL(28,10) NULL,
+        regressor_corr_spearman DECIMAL(28,10) NULL,
         accepted_by_rules BIT NULL,
         wape DECIMAL(28,10) NULL,
         passes_accuracy BIT NULL,

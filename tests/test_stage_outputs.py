@@ -46,7 +46,15 @@ class TestStageOutputs(unittest.TestCase):
                 pq / "recommended_model_summary.parquet",
                 index=False,
             )
-            pd.DataFrame({"Product": ["100"], "Division": ["D100"], "Model": ["SARIMA"]}).to_parquet(
+            pd.DataFrame(
+                {
+                    "Product": ["100"],
+                    "Division": ["D100"],
+                    "Model": ["SARIMA"],
+                    "Regressor_Corr_Pearson": [None],
+                    "Regressor_Corr_Spearman": [None],
+                }
+            ).to_parquet(
                 pq / "model_rankings.parquet",
                 index=False,
             )
@@ -79,6 +87,9 @@ class TestStageOutputs(unittest.TestCase):
             with pd.ExcelFile(out_xlsx) as xls:
                 self.assertIn("Model_Summary", xls.sheet_names)
                 self.assertIn("recommended_model_summary", xls.sheet_names)
+                rankings = pd.read_excel(out_xlsx, sheet_name="Model_Rankings")
+                self.assertIn("Regressor_Corr_Pearson", rankings.columns)
+                self.assertIn("Regressor_Corr_Spearman", rankings.columns)
 
 
 if __name__ == "__main__":

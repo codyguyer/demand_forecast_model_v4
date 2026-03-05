@@ -40,6 +40,7 @@ Acceptance benchmark for first reconciliation:
   - `dbo.fact_model_summary`
   - `dbo.fact_recommended_model_summary`
   - `dbo.fact_model_rankings`
+    - Includes nullable `regressor_corr_pearson` and `regressor_corr_spearman` from `Model_Rankings` SARIMAX rows.
   - `dbo.fact_holdout_forecast_actuals`
 - Load auditing:
   - `dbo.etl_load_audit`

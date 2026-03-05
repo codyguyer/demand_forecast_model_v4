@@ -834,8 +834,24 @@ def _regressor_failure_metrics(model_name):
         "BIC": np.nan,
         "ROCV_MAE": np.nan,
         "Regressor_coef": np.nan,
-        "Regressor_pvalue": np.nan
+        "Regressor_pvalue": np.nan,
+        "Regressor_corr_pearson": np.nan,
+        "Regressor_corr_spearman": np.nan,
     }
+
+
+def _compute_regressor_correlations(y_train, exog_train_raw):
+    """Return Pearson/Spearman correlations on aligned non-null train rows."""
+    y_num = pd.to_numeric(pd.Series(y_train), errors="coerce")
+    x_num = pd.to_numeric(pd.Series(exog_train_raw), errors="coerce")
+    aligned = pd.concat([y_num.rename("y"), x_num.rename("x")], axis=1).dropna()
+    if len(aligned) < 8:
+        return np.nan, np.nan
+    if aligned["y"].nunique(dropna=True) <= 1 or aligned["x"].nunique(dropna=True) <= 1:
+        return np.nan, np.nan
+    pearson = aligned["y"].corr(aligned["x"], method="pearson")
+    spearman = aligned["y"].corr(aligned["x"], method="spearman")
+    return float(pearson) if pd.notna(pearson) else np.nan, float(spearman) if pd.notna(spearman) else np.nan
 
 
 def build_rocv_spec(y_series, exog_series=None, min_obs=ROCV_MIN_OBS, horizon=ROCV_HORIZON):
@@ -1491,7 +1507,9 @@ def evaluate_single_model(
             "BIC": np.nan,
             "ROCV_MAE": np.nan,
             "Regressor_coef": np.nan,
-            "Regressor_pvalue": np.nan
+            "Regressor_pvalue": np.nan,
+            "Regressor_corr_pearson": np.nan,
+            "Regressor_corr_spearman": np.nan,
         }
         return (metrics, pd.DataFrame()) if return_holdout else metrics
 
@@ -1535,6 +1553,10 @@ def evaluate_single_model(
 
         # ROCV
         rocv_mae = rolling_origin_cv_precomputed(rocv_spec, order=order, seasonal_order=seasonal_order)
+        corr_pearson, corr_spearman = _compute_regressor_correlations(
+            y_train,
+            pd.Series(exog).astype(float).iloc[:train_end],
+        )
 
         # Extract regressor coefficient & pvalue (first exog param)
         reg_coef = np.nan
@@ -1554,7 +1576,9 @@ def evaluate_single_model(
             "BIC": float(res.bic),
             "ROCV_MAE": float(rocv_mae) if rocv_mae is not None else np.nan,
             "Regressor_coef": reg_coef,
-            "Regressor_pvalue": reg_pval
+            "Regressor_pvalue": reg_pval,
+            "Regressor_corr_pearson": corr_pearson,
+            "Regressor_corr_spearman": corr_spearman,
         }
         if not return_holdout:
             return metrics
@@ -1585,7 +1609,9 @@ def evaluate_single_model(
                 "BIC": np.nan,
                 "ROCV_MAE": np.nan,
                 "Regressor_coef": np.nan,
-                "Regressor_pvalue": np.nan
+                "Regressor_pvalue": np.nan,
+                "Regressor_corr_pearson": np.nan,
+                "Regressor_corr_spearman": np.nan,
             }
             return (metrics, pd.DataFrame()) if return_holdout else metrics
 
@@ -1605,7 +1631,9 @@ def evaluate_single_model(
             "BIC": float(res.bic),
             "ROCV_MAE": float(rocv_mae) if rocv_mae is not None else np.nan,
             "Regressor_coef": np.nan,
-            "Regressor_pvalue": np.nan
+            "Regressor_pvalue": np.nan,
+            "Regressor_corr_pearson": np.nan,
+            "Regressor_corr_spearman": np.nan,
         }
         if not return_holdout:
             return metrics
@@ -3610,6 +3638,8 @@ def main():
                 "BIC": baseline_metrics["BIC"],
                 "Regressor_Name": None,
                 "Regressor_Lag": None,
+                "Regressor_Corr_Pearson": np.nan,
+                "Regressor_Corr_Spearman": np.nan,
                 "Accepted_by_rules": False  # baseline not part of acceptance set
             })
         else:
@@ -3643,6 +3673,8 @@ def main():
             "BIC": ets_metrics["BIC"],
             "Regressor_Name": None,
             "Regressor_Lag": None,
+            "Regressor_Corr_Pearson": np.nan,
+            "Regressor_Corr_Spearman": np.nan,
             "Accepted_by_rules": False
         })
 
@@ -3672,6 +3704,8 @@ def main():
             "BIC": sba_metrics["BIC"],
             "Regressor_Name": None,
             "Regressor_Lag": None,
+            "Regressor_Corr_Pearson": np.nan,
+            "Regressor_Corr_Spearman": np.nan,
             "Accepted_by_rules": False
         })
 
@@ -3734,6 +3768,8 @@ def main():
                             "BIC": metrics_row["BIC"],
                             "Regressor_Name": reg_name,
                             "Regressor_Lag": lag,
+                            "Regressor_Corr_Pearson": metrics_row.get("Regressor_corr_pearson", np.nan),
+                            "Regressor_Corr_Spearman": metrics_row.get("Regressor_corr_spearman", np.nan),
                             "Accepted_by_rules": False,
                         }
                     )
@@ -3828,6 +3864,8 @@ def main():
                 "BIC": ml_metrics["BIC"],
                 "Regressor_Name": None,
                 "Regressor_Lag": None,
+                "Regressor_Corr_Pearson": np.nan,
+                "Regressor_Corr_Spearman": np.nan,
                 "Accepted_by_rules": False,
                 "Skip_Reason": ml_metrics.get("Skip_Reason", ""),
             })
@@ -3858,6 +3896,8 @@ def main():
                 "BIC": prophet_metrics["BIC"],
                 "Regressor_Name": None,
                 "Regressor_Lag": None,
+                "Regressor_Corr_Pearson": np.nan,
+                "Regressor_Corr_Spearman": np.nan,
                 "Accepted_by_rules": False,
                 "Skip_Reason": prophet_metrics.get("Skip_Reason", ""),
             })
@@ -3886,6 +3926,8 @@ def main():
                 "BIC": blend_metrics["BIC"],
                 "Regressor_Name": None,
                 "Regressor_Lag": None,
+                "Regressor_Corr_Pearson": np.nan,
+                "Regressor_Corr_Spearman": np.nan,
                 "Accepted_by_rules": False,
                 "Skip_Reason": "",
             })

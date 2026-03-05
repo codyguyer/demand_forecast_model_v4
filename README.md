@@ -554,6 +554,7 @@ Outputs (summary and debug):
 Outputs:
 - `multi_sku_engine.xlsx` contains the chosen model, baseline metrics, improvement %, and selected regressor name/lag.
 - `Model_Rankings` sheet includes all candidates and whether each passed the accuracy and ROCV gates.
+- `Model_Rankings` also includes `Regressor_Corr_Pearson` and `Regressor_Corr_Spearman` for SARIMAX rows, computed on the training window using raw lagged regressor values aligned to actuals; non-regressor rows are blank.
 - `recommended_model_summary` sheet includes the recommended model, reason, and threshold fields used by the new selection logic.
 - `Holdout_Forecast_Actuals` is the monthly canonical scoreboard (1 row per Product/BU/Model/Month).
 - `Holdout_Forecast_Actuals_Detail` preserves detailed holdout rows (including pipeline ML snapshot-level rows when available).

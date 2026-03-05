@@ -10,6 +10,29 @@ import scripts.forecast.run_multi_sku_engine as multi
 
 
 class TestMultiSkuParallelHelpers(unittest.TestCase):
+    def test_compute_regressor_correlations_happy_path(self) -> None:
+        idx = pd.date_range("2024-01-01", periods=12, freq="MS")
+        y = pd.Series(np.arange(12, dtype=float), index=idx)
+        x = pd.Series(np.arange(12, dtype=float), index=idx)
+        pearson, spearman = multi._compute_regressor_correlations(y, x)
+        self.assertAlmostEqual(pearson, 1.0, places=6)
+        self.assertAlmostEqual(spearman, 1.0, places=6)
+
+    def test_compute_regressor_correlations_returns_nan_for_short_or_constant(self) -> None:
+        short_idx = pd.date_range("2024-01-01", periods=7, freq="MS")
+        y_short = pd.Series(np.arange(7, dtype=float), index=short_idx)
+        x_short = pd.Series(np.arange(7, dtype=float), index=short_idx)
+        p_short, s_short = multi._compute_regressor_correlations(y_short, x_short)
+        self.assertTrue(np.isnan(p_short))
+        self.assertTrue(np.isnan(s_short))
+
+        idx = pd.date_range("2024-01-01", periods=12, freq="MS")
+        y = pd.Series(np.arange(12, dtype=float), index=idx)
+        x_const = pd.Series(np.ones(12), index=idx)
+        p_const, s_const = multi._compute_regressor_correlations(y, x_const)
+        self.assertTrue(np.isnan(p_const))
+        self.assertTrue(np.isnan(s_const))
+
     def test_resolve_worker_count_caps_to_task_count(self) -> None:
         workers = multi._resolve_worker_count(max_workers=99, task_count=4, n_obs=60)
         self.assertEqual(workers, 4)
@@ -61,6 +84,73 @@ class TestMultiSkuParallelHelpers(unittest.TestCase):
             result = multi._execute_sarimax_task(task)
         self.assertEqual(result["metrics_row"]["Model"], "SARIMAX_Bookings_l1")
         self.assertFalse(result["holdout_df"].empty)
+
+    def test_evaluate_single_model_sets_correlation_keys_on_failure_paths(self) -> None:
+        idx = pd.date_range("2024-01-01", periods=10, freq="MS")
+        y = pd.Series(np.arange(10, dtype=float), index=idx)
+        x = pd.Series(np.arange(10, dtype=float), index=idx)
+        metrics = multi.evaluate_single_model(
+            y=y,
+            exog=x,
+            model_name="SARIMAX_Bookings_l1",
+            horizon=6,
+            order=(1, 1, 1),
+            seasonal_order=(0, 1, 1, 12),
+            exog_invalid=True,
+        )
+        self.assertIn("Regressor_corr_pearson", metrics)
+        self.assertIn("Regressor_corr_spearman", metrics)
+        self.assertTrue(np.isnan(metrics["Regressor_corr_pearson"]))
+        self.assertTrue(np.isnan(metrics["Regressor_corr_spearman"]))
+
+        baseline_metrics = multi.evaluate_single_model(
+            y=y,
+            exog=None,
+            model_name="SARIMA_baseline",
+            horizon=6,
+            order=(1, 1, 1),
+            seasonal_order=(0, 1, 1, 12),
+        )
+        self.assertIn("Regressor_corr_pearson", baseline_metrics)
+        self.assertIn("Regressor_corr_spearman", baseline_metrics)
+        self.assertTrue(np.isnan(baseline_metrics["Regressor_corr_pearson"]))
+        self.assertTrue(np.isnan(baseline_metrics["Regressor_corr_spearman"]))
+
+    def test_evaluate_single_model_sets_correlation_keys_for_valid_sarimax(self) -> None:
+        idx = pd.date_range("2024-01-01", periods=24, freq="MS")
+        y = pd.Series(np.arange(24, dtype=float), index=idx)
+        x = pd.Series(np.arange(24, dtype=float), index=idx)
+
+        class _Forecast:
+            def __init__(self, index):
+                self.predicted_mean = pd.Series(np.zeros(len(index), dtype=float), index=index)
+
+        class _FakeResult:
+            def __init__(self):
+                self.params = pd.Series([0.1])
+                self.pvalues = pd.Series([0.05])
+                self.aic = 1.0
+                self.bic = 2.0
+
+            def get_forecast(self, steps, exog=None):
+                return _Forecast(exog.index if exog is not None else pd.RangeIndex(steps))
+
+        with patch.object(multi, "fit_sarimax", return_value=_FakeResult()), patch.object(
+            multi, "rolling_origin_cv_precomputed", return_value=1.23
+        ):
+            metrics = multi.evaluate_single_model(
+                y=y,
+                exog=x,
+                model_name="SARIMAX_Open_Opportunities_l1",
+                horizon=6,
+                order=(1, 1, 1),
+                seasonal_order=(0, 1, 1, 12),
+                exog_invalid=False,
+            )
+        self.assertIn("Regressor_corr_pearson", metrics)
+        self.assertIn("Regressor_corr_spearman", metrics)
+        self.assertAlmostEqual(metrics["Regressor_corr_pearson"], 1.0, places=6)
+        self.assertAlmostEqual(metrics["Regressor_corr_spearman"], 1.0, places=6)
 
 
 if __name__ == "__main__":
