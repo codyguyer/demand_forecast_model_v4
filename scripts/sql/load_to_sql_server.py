@@ -15,6 +15,7 @@ from src.demand_forecast.runtime_paths import (
     publish_to_processed,
     resolve_optional_input_file,
 )
+from src.demand_forecast.salesforce_stage_totals import build_stage_4_7_monthly_totals
 
 BASE = Path(__file__).resolve().parents[2]
 APP_CONFIG = load_app_config()
@@ -269,6 +270,7 @@ def assert_required_tables(cur):
         "fact_holdout_forecast_actuals",
         "fact_salesforce_monthly_summary_raw",
         "fact_salesforce_pipeline_snapshot_raw",
+        "fact_salesforce_monthly_totals_stage_4_7",
         "fact_sf_product_reference_raw",
         "fact_skipped_products_raw",
     ]
@@ -530,8 +532,33 @@ def replace_raw(cur, table, source_file, rows, sql):
     many(cur, sql, rows)
 
 
+def replace_stage_4_7_monthly_totals(cur, pipeline_df: pd.DataFrame, ref_df: pd.DataFrame, batch_id: uuid.UUID) -> int:
+    totals_df = build_stage_4_7_monthly_totals(pipeline_df, ref_df, normalize_value=s)
+    rows = []
+    for _, r in totals_df.iterrows():
+        rows.append(
+            (
+                d(r.get("month_value"), month=True),
+                s(r.get("group_key")),
+                s(r.get("bu_code")),
+                float(r.get("sum_quantity", 0) or 0),
+                float(r.get("sum_total_price", 0) or 0),
+                float(r.get("sum_factored_revenue", 0) or 0),
+                float(r.get("sum_factored_quantity", 0) or 0),
+                str(batch_id),
+            )
+        )
+    cur.execute("DELETE FROM dbo.fact_salesforce_monthly_totals_stage_4_7")
+    many(
+        cur,
+        "INSERT INTO dbo.fact_salesforce_monthly_totals_stage_4_7 (month_value,group_key,bu_code,sum_quantity,sum_total_price,sum_factored_revenue,sum_factored_quantity,load_batch_id) VALUES (?,?,?,?,?,?,?,?)",
+        rows,
+    )
+    return len(rows)
+
+
 def load_raw(cur, data, pipe_files, run_id, batch_id, files):
-    counts = {"sf_monthly": 0, "sf_pipeline": 0, "sf_reference": 0, "skipped_products": 0, "sarima_overrides": 0}
+    counts = {"sf_monthly": 0, "sf_pipeline": 0, "sf_reference": 0, "sf_stage_4_7_monthly_totals": 0, "skipped_products": 0, "sarima_overrides": 0}
 
     sm = []
     for ix, r in data["sf_monthly"].iterrows():
@@ -554,6 +581,7 @@ def load_raw(cur, data, pipe_files, run_id, batch_id, files):
         rf.append((files["sf_ref"], int(ix) + 2, s(r.get("business_unit_code")), s(r.get("salesforce_product_name")), s(r.get("group_key")), s(r.get("Units")), str(batch_id)))
     replace_raw(cur, "fact_sf_product_reference_raw", files["sf_ref"], rf, "INSERT INTO dbo.fact_sf_product_reference_raw (source_file,source_row_number,business_unit_code,salesforce_product_name,group_key,units,load_batch_id) VALUES (?,?,?,?,?,?,?)")
     counts["sf_reference"] = len(rf)
+    counts["sf_stage_4_7_monthly_totals"] = replace_stage_4_7_monthly_totals(cur, data["sf_pipeline"], data["sf_ref"], batch_id)
 
     if not data["skipped"].empty:
         kr = []
@@ -674,7 +702,7 @@ def main():
     batch_id = uuid.uuid4()
     conn = connect(args.server, args.database, args.driver)
     rc = {"actuals": 0, "forecast": 0, "order": 0, "model_summary": 0, "recommended_summary": 0, "model_rankings": 0, "holdout": 0, "holdout_detail": 0}
-    raw_rc = {"sf_monthly": 0, "sf_pipeline": 0, "sf_reference": 0, "skipped_products": 0, "sarima_overrides": 0}
+    raw_rc = {"sf_monthly": 0, "sf_pipeline": 0, "sf_reference": 0, "sf_stage_4_7_monthly_totals": 0, "skipped_products": 0, "sarima_overrides": 0}
     try:
         cur = conn.cursor()
         assert_required_tables(cur)

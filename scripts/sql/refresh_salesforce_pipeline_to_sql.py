@@ -13,6 +13,7 @@ from typing import Optional
 import pandas as pd
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.runtime_paths import resolve_input_file
+from src.demand_forecast.salesforce_stage_totals import build_stage_4_7_monthly_totals
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
@@ -121,6 +122,7 @@ def assert_required_tables(cur):
         "fact_salesforce_pipeline_snapshot_raw",
         "fact_sf_product_reference_raw",
         "fact_salesforce_closed_opportunities_raw",
+        "fact_salesforce_monthly_totals_stage_4_7",
     ]
     missing = [t for t in required if not table_exists(cur, t)]
     if missing:
@@ -276,6 +278,26 @@ def build_closed_rows(closed_df: pd.DataFrame, source_file: str, batch_id: uuid.
                 s(r.get("Product Code")),
                 s(r.get("Business Unit")),
                 json.dumps(payload, default=str),
+                str(batch_id),
+            )
+        )
+    return rows
+
+
+def build_stage_4_7_total_rows(pipeline_by_file, ref_df: pd.DataFrame, batch_id: uuid.UUID):
+    pipeline_df = pd.concat([df.copy() for df in pipeline_by_file.values()], ignore_index=True) if pipeline_by_file else pd.DataFrame()
+    totals_df = build_stage_4_7_monthly_totals(pipeline_df, ref_df, normalize_value=s)
+    rows = []
+    for _, r in totals_df.iterrows():
+        rows.append(
+            (
+                d(r.get("month_value"), month=True),
+                s(r.get("group_key")),
+                s(r.get("bu_code")),
+                float(r.get("sum_quantity", 0) or 0),
+                float(r.get("sum_total_price", 0) or 0),
+                float(r.get("sum_factored_revenue", 0) or 0),
+                float(r.get("sum_factored_quantity", 0) or 0),
                 str(batch_id),
             )
         )
@@ -490,6 +512,14 @@ def main():
             "INSERT INTO dbo.fact_sf_product_reference_raw (source_file,source_row_number,business_unit_code,salesforce_product_name,group_key,units,load_batch_id) VALUES (?,?,?,?,?,?,?)",
         )
 
+        stage_4_7_rows = build_stage_4_7_total_rows(pipeline_by_file, ref_df, batch_id)
+        cur.execute("DELETE FROM dbo.fact_salesforce_monthly_totals_stage_4_7")
+        many(
+            cur,
+            "INSERT INTO dbo.fact_salesforce_monthly_totals_stage_4_7 (month_value,group_key,bu_code,sum_quantity,sum_total_price,sum_factored_revenue,sum_factored_quantity,load_batch_id) VALUES (?,?,?,?,?,?,?,?)",
+            stage_4_7_rows,
+        )
+
         closed_rows = build_closed_rows(closed_df, closed_opps_file.name, batch_id)
         replace_raw(
             cur,
@@ -504,6 +534,7 @@ def main():
             "monthly_summary_rows": monthly_rowcount,
             "pipeline_rows": pipeline_total,
             "reference_rows": len(reference_rows),
+            "stage_4_7_monthly_totals_rows": len(stage_4_7_rows),
             "closed_combined_file_rows": closed_opps_combined_rowcount,
             "closed_rows": len(closed_rows),
             "merged_files": [fp.name for fp in merged_files],
@@ -540,6 +571,7 @@ def main():
                     "monthly_summary": monthly_rowcount,
                     "pipeline_total": pipeline_total,
                     "sf_reference": len(reference_rows),
+                    "sf_stage_4_7_monthly_totals": len(stage_4_7_rows),
                     "closed_opportunities": len(closed_rows),
                 },
             },

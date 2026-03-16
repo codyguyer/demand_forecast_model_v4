@@ -34,6 +34,7 @@ Acceptance benchmark for first reconciliation:
   - `dbo.product_bu_map`
   - `dbo.dim_forecast_run`
   - `dbo.fact_actuals_monthly`
+  - `dbo.fact_forecast_input_monthly`
   - `dbo.fact_forecast_monthly`
   - `dbo.fact_order_search_summary`
 - Model-evaluation detail facts:
@@ -50,6 +51,8 @@ Acceptance benchmark for first reconciliation:
   - `dbo.vw_forecast_upload_monthly`
   - `dbo.usp_export_forecast_upload_monthly`
   - `dbo.vw_latest_recommended_model_summary`
+  - `dbo.fact_salesforce_monthly_totals_stage_4_7`
+  - `dbo.vw_salesforce_monthly_totals_stage_4_7`
 
 ### Python ETL + validation
 - `scripts/sql/load_to_sql_server.py`
@@ -59,6 +62,9 @@ Acceptance benchmark for first reconciliation:
   - Loads model-evaluation detail from `multi_sku_engine.xlsx` under a run id.
   - Enforces forecast lineage guardrails by default: compiled forecast rows must align to the target run's order/model/holdout lineage; mixed non-target run ids are blocked unless `--allow-missing-lineage` is explicitly passed.
   - Loads Salesforce raw source rows into `dbo.fact_salesforce_monthly_summary_raw`, `dbo.fact_salesforce_pipeline_snapshot_raw`, `dbo.fact_sf_product_reference_raw`, and `dbo.fact_salesforce_closed_opportunities_raw` as JSON payloads for full lineage.
+  - Materializes `dbo.fact_salesforce_monthly_totals_stage_4_7` as the latest `Month` + `group_key` + `BU` stage-4-to-7 pipeline totals across Quantity, Total Price, Factored Revenue, and Factored Quantity.
+  - Exposes `dbo.vw_salesforce_monthly_totals_stage_4_7` as a thin compatibility view over that table.
+  - Loads `Forecasts_raw_data.xlsx` into `dbo.fact_forecast_input_monthly` with `snapshot_month` versioning.
   - Loads SARIMA order override rows into `dbo.fact_sarima_order_overrides_raw`.
   - Writes load status + row counts to `dbo.etl_load_audit`.
 - `scripts/sql/reconcile_compiled_forecast.py`

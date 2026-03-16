@@ -1,5 +1,7 @@
+import argparse
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Tuple
@@ -14,7 +16,6 @@ ACTUALS_RAW_PATH = DATA_DIR / "Actuals_raw_data.xlsx"
 BOOKINGS_RAW_PATH = DATA_DIR / "Bookings_raw_data.xlsx"
 PRODUCT_CATALOG_PATH = BASE_DIR / "data" / "raw" / "product_catalog_master.xlsx"
 OUTPUT_PATH = BASE_DIR / "data" / "raw" / "all_products_actuals_and_bookings.xlsx"
-REFRESH_BAT_PATH = DATA_DIR / "run_refresh_actuals_and_bookings.bat"
 
 ACTUALS_SHEETS = (
     ("Essbase_raw_data_qty", 5),
@@ -40,6 +41,18 @@ MONTH_MAP = {
     "NOV": 11,
     "DEC": 12,
 }
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Refresh raw Essbase actuals/bookings workbooks and rebuild all_products_actuals_and_bookings.xlsx."
+    )
+    parser.add_argument(
+        "--skip-refresh",
+        action="store_true",
+        help="Skip the Smart View refresh step and rebuild from the existing raw workbooks only.",
+    )
+    return parser.parse_args()
 
 
 def normalize_code(value: object) -> str:
@@ -201,14 +214,15 @@ def load_raw_sheets(
 
 
 def refresh_raw_workbooks() -> None:
-    if not REFRESH_BAT_PATH.exists():
-        raise FileNotFoundError(f"Missing refresh runner: {REFRESH_BAT_PATH}")
-    print(f"Refreshing raw workbooks via {REFRESH_BAT_PATH} ...")
-    subprocess.run([str(REFRESH_BAT_PATH)], cwd=str(DATA_DIR), check=True)
+    cmd = [sys.executable, "-m", "scripts.ingest.refresh_essbase_inputs"]
+    print(f"Refreshing raw workbooks via {' '.join(cmd)} ...")
+    subprocess.run(cmd, cwd=str(BASE_DIR), check=True)
 
 
 def main() -> None:
-    refresh_raw_workbooks()
+    args = parse_args()
+    if not args.skip_refresh:
+        refresh_raw_workbooks()
 
     if not ACTUALS_RAW_PATH.exists():
         raise FileNotFoundError(f"Missing actuals raw file: {ACTUALS_RAW_PATH}")

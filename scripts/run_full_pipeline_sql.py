@@ -2,6 +2,7 @@ import argparse
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -60,9 +61,29 @@ def parse_args() -> argparse.Namespace:
         help="Skip both pre-refresh steps (actuals + Salesforce).",
     )
     ap.add_argument(
+        "--skip-essbase-refresh",
+        action="store_true",
+        help="Skip pre-refresh Essbase workbook refresh step.",
+    )
+    ap.add_argument(
         "--skip-actuals-refresh",
         action="store_true",
         help="Skip pre-refresh actuals load step.",
+    )
+    ap.add_argument(
+        "--skip-budget-refresh",
+        action="store_true",
+        help="Skip pre-refresh budget load step.",
+    )
+    ap.add_argument(
+        "--skip-shipments-refresh",
+        action="store_true",
+        help="Skip pre-refresh shipments load step.",
+    )
+    ap.add_argument(
+        "--skip-forecasts-refresh",
+        action="store_true",
+        help="Skip pre-refresh forecasts input load step.",
     )
     ap.add_argument(
         "--skip-salesforce-refresh",
@@ -79,6 +100,36 @@ def parse_args() -> argparse.Namespace:
         "--actuals-as-of-date",
         default=None,
         help="Optional as-of date (YYYY-MM-DD) for actuals completed-month logic.",
+    )
+    ap.add_argument(
+        "--budget-file",
+        default=None,
+        help="Optional explicit path to Budget_raw_data.xlsx for the budget load.",
+    )
+    ap.add_argument(
+        "--budget-snapshot-month",
+        default=None,
+        help="Optional budget snapshot month (YYYY-MM). Defaults to current local month.",
+    )
+    ap.add_argument(
+        "--shipments-file",
+        default=None,
+        help='Optional explicit path to "Shipments (scheduled and unscheduled).xlsx" for the shipments load.',
+    )
+    ap.add_argument(
+        "--shipments-snapshot-month",
+        default=None,
+        help="Optional shipments snapshot month (YYYY-MM). Defaults to current local month.",
+    )
+    ap.add_argument(
+        "--forecasts-file",
+        default=None,
+        help="Optional explicit path to Forecasts_raw_data.xlsx for the forecasts load.",
+    )
+    ap.add_argument(
+        "--forecasts-snapshot-month",
+        default=None,
+        help="Optional forecasts snapshot month (YYYY-MM). Defaults to current local month.",
     )
     ap.add_argument(
         "--salesforce-merge-years",
@@ -130,6 +181,56 @@ def _build_actuals_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) ->
     return cmd
 
 
+def _build_essbase_refresh_cmd() -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "scripts.ingest.refresh_essbase_inputs",
+    ]
+
+
+def _build_budget_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.sql.load_budget_only_to_sql",
+        *sql_args,
+    ]
+    if args.budget_file:
+        cmd += ["--budget-file", args.budget_file]
+    if args.budget_snapshot_month:
+        cmd += ["--snapshot-month", args.budget_snapshot_month]
+    return cmd
+
+
+def _resolved_budget_snapshot_month(args: argparse.Namespace) -> str:
+    if args.budget_snapshot_month:
+        return f"{args.budget_snapshot_month.strip()}-01"
+    now = datetime.now()
+    return f"{now.year:04d}-{now.month:02d}-01"
+
+
+def _build_shipments_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.sql.load_shipments_only_to_sql",
+        *sql_args,
+    ]
+    if args.shipments_file:
+        cmd += ["--shipments-file", args.shipments_file]
+    if args.shipments_snapshot_month:
+        cmd += ["--snapshot-month", args.shipments_snapshot_month]
+    return cmd
+
+
+def _resolved_shipments_snapshot_month(args: argparse.Namespace) -> str:
+    if args.shipments_snapshot_month:
+        return f"{args.shipments_snapshot_month.strip()}-01"
+    now = datetime.now()
+    return f"{now.year:04d}-{now.month:02d}-01"
+
+
 def _build_salesforce_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
     cmd = [
         sys.executable,
@@ -146,6 +247,27 @@ def _build_salesforce_refresh_cmd(args: argparse.Namespace, sql_args: list[str])
     if args.salesforce_skip_closed_opps_combine:
         cmd += ["--skip-closed-opps-combine"]
     return cmd
+
+
+def _build_forecasts_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.sql.load_forecasts_only_to_sql",
+        *sql_args,
+    ]
+    if args.forecasts_file:
+        cmd += ["--forecasts-file", args.forecasts_file]
+    if args.forecasts_snapshot_month:
+        cmd += ["--snapshot-month", args.forecasts_snapshot_month]
+    return cmd
+
+
+def _resolved_forecasts_snapshot_month(args: argparse.Namespace) -> str:
+    if args.forecasts_snapshot_month:
+        return f"{args.forecasts_snapshot_month.strip()}-01"
+    now = datetime.now()
+    return f"{now.year:04d}-{now.month:02d}-01"
 
 
 def _record_stage(
@@ -280,7 +402,27 @@ def main() -> int:
     stage_error: Optional[Exception] = None
 
     def _refresh_actuals() -> None:
+        _run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.ingest.build_actuals_bookings_from_raw",
+                "--skip-refresh",
+            ]
+        )
         _run(_build_actuals_refresh_cmd(args, sql_args))
+
+    def _refresh_essbase() -> None:
+        _run(_build_essbase_refresh_cmd())
+
+    def _refresh_budget() -> None:
+        _run(_build_budget_refresh_cmd(args, sql_args))
+
+    def _refresh_shipments() -> None:
+        _run(_build_shipments_refresh_cmd(args, sql_args))
+
+    def _refresh_forecasts() -> None:
+        _run(_build_forecasts_refresh_cmd(args, sql_args))
 
     def _refresh_salesforce() -> None:
         _run(_build_salesforce_refresh_cmd(args, sql_args))
@@ -425,6 +567,15 @@ def main() -> int:
         )
     try:
         if not args.skip_input_refresh:
+            if not args.skip_essbase_refresh:
+                t0 = time.time()
+                _run_stage(args, run_id, "input_refresh_essbase", _refresh_essbase, subset_key_count=subset_count)
+                stage_run_dirs["input_refresh_essbase"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_essbase",
+                    runtime_seconds=time.time() - t0,
+                    row_counts={},
+                )
             if not args.skip_actuals_refresh:
                 t0 = time.time()
                 _run_stage(args, run_id, "input_refresh_actuals", _refresh_actuals, subset_key_count=subset_count)
@@ -440,6 +591,63 @@ def main() -> int:
                     stage_name="input_refresh_actuals",
                     runtime_seconds=time.time() - t0,
                     row_counts={"fact_actuals_monthly": actuals_row_count},
+                )
+            if not args.skip_budget_refresh:
+                t0 = time.time()
+                _run_stage(args, run_id, "input_refresh_budget", _refresh_budget, subset_key_count=subset_count)
+                budget_row_count = -1
+                if args.data_source in {"sql", "auto"}:
+                    budget_row_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_budget_monthly WHERE snapshot_month = ?",
+                        [_resolved_budget_snapshot_month(args)],
+                    )
+                stage_run_dirs["input_refresh_budget"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_budget",
+                    runtime_seconds=time.time() - t0,
+                    row_counts={"fact_budget_monthly": budget_row_count},
+                )
+            if not args.skip_shipments_refresh:
+                t0 = time.time()
+                _run_stage(args, run_id, "input_refresh_shipments", _refresh_shipments, subset_key_count=subset_count)
+                scheduled_shipments_count = -1
+                unscheduled_shipments_count = -1
+                if args.data_source in {"sql", "auto"}:
+                    scheduled_shipments_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_shipments_scheduled_monthly WHERE snapshot_month = ?",
+                        [_resolved_shipments_snapshot_month(args)],
+                    )
+                    unscheduled_shipments_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_shipments_unscheduled_snapshot WHERE snapshot_month = ?",
+                        [_resolved_shipments_snapshot_month(args)],
+                    )
+                stage_run_dirs["input_refresh_shipments"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_shipments",
+                    runtime_seconds=time.time() - t0,
+                    row_counts={
+                        "fact_shipments_scheduled_monthly": scheduled_shipments_count,
+                        "fact_shipments_unscheduled_snapshot": unscheduled_shipments_count,
+                    },
+                )
+            if not args.skip_forecasts_refresh:
+                t0 = time.time()
+                _run_stage(args, run_id, "input_refresh_forecasts", _refresh_forecasts, subset_key_count=subset_count)
+                forecasts_row_count = -1
+                if args.data_source in {"sql", "auto"}:
+                    forecasts_row_count = _query_row_count(
+                        args,
+                        "SELECT COUNT(*) FROM dbo.fact_forecast_input_monthly WHERE snapshot_month = ?",
+                        [_resolved_forecasts_snapshot_month(args)],
+                    )
+                stage_run_dirs["input_refresh_forecasts"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_forecasts",
+                    runtime_seconds=time.time() - t0,
+                    row_counts={"fact_forecast_input_monthly": forecasts_row_count},
                 )
             if not args.skip_salesforce_refresh:
                 t0 = time.time()
@@ -483,6 +691,41 @@ def main() -> int:
                     sql="SELECT COUNT(*) FROM dbo.fact_actuals_monthly",
                     params=[],
                 )
+            if (not args.skip_budget_refresh) and args.data_source in {"sql", "auto"}:
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_budget",
+                    object_name="dbo.fact_budget_monthly",
+                    sql="SELECT COUNT(*) FROM dbo.fact_budget_monthly WHERE snapshot_month = ?",
+                    params=[_resolved_budget_snapshot_month(args)],
+                )
+            if (not args.skip_shipments_refresh) and args.data_source in {"sql", "auto"}:
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_shipments",
+                    object_name="dbo.fact_shipments_scheduled_monthly",
+                    sql="SELECT COUNT(*) FROM dbo.fact_shipments_scheduled_monthly WHERE snapshot_month = ?",
+                    params=[_resolved_shipments_snapshot_month(args)],
+                )
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_shipments",
+                    object_name="dbo.fact_shipments_unscheduled_snapshot",
+                    sql="SELECT COUNT(*) FROM dbo.fact_shipments_unscheduled_snapshot WHERE snapshot_month = ?",
+                    params=[_resolved_shipments_snapshot_month(args)],
+                )
+            if (not args.skip_forecasts_refresh) and args.data_source in {"sql", "auto"}:
+                _assert_contract_rows(
+                    args,
+                    run_id,
+                    stage_name="input_refresh_forecasts",
+                    object_name="dbo.fact_forecast_input_monthly",
+                    sql="SELECT COUNT(*) FROM dbo.fact_forecast_input_monthly WHERE snapshot_month = ?",
+                    params=[_resolved_forecasts_snapshot_month(args)],
+                )
             if (not args.skip_salesforce_refresh) and args.data_source in {"sql", "auto"}:
                 _assert_contract_rows(
                     args,
@@ -516,7 +759,11 @@ def main() -> int:
         stage_error = exc
     stage_rows = []
     for stage_name in [
+        "input_refresh_essbase",
         "input_refresh_actuals",
+        "input_refresh_budget",
+        "input_refresh_shipments",
+        "input_refresh_forecasts",
         "input_refresh_salesforce",
         "order_selector",
         "multi_sku_engine",

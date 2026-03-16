@@ -15,8 +15,13 @@ python scripts/run_full_pipeline_sql.py
 Behavior:
 - Generates `RUN_YYYYMMDD_HHMMSSZ` if `--run-id` is not provided.
 - Runs pre-refresh input steps first (fail-fast):
-  1. `scripts.sql.load_actuals_only_to_sql` (default `--mode upsert_all`)
-  2. `scripts.sql.refresh_salesforce_pipeline_to_sql`
+  1. `scripts.ingest.refresh_essbase_inputs`
+  2. `scripts.ingest.build_actuals_bookings_from_raw --skip-refresh`
+  3. `scripts.sql.load_actuals_only_to_sql` (default `--mode upsert_all`)
+  4. `scripts.sql.load_budget_only_to_sql`
+  5. `scripts.sql.load_shipments_only_to_sql`
+  6. `scripts.sql.load_forecasts_only_to_sql`
+  7. `scripts.sql.refresh_salesforce_pipeline_to_sql`
 - Applies SQL integrity row contracts after refresh and stops before stage 1 if required input tables are empty.
 - Runs:
   1. `run_order_selector.py`
@@ -27,7 +32,11 @@ Behavior:
 
 Refresh overrides:
 - `--skip-input-refresh`
+- `--skip-essbase-refresh`
 - `--skip-actuals-refresh`
+- `--skip-budget-refresh`
+- `--skip-shipments-refresh`
+- `--skip-forecasts-refresh`
 - `--skip-salesforce-refresh`
 
 ## Subset Validation Command

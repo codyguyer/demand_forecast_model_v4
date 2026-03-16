@@ -166,6 +166,113 @@ IF COL_LENGTH('dbo.fact_actuals_monthly', 'load_batch_id') IS NULL
     ALTER TABLE dbo.fact_actuals_monthly ADD load_batch_id UNIQUEIDENTIFIER NULL;
 GO
 
+IF OBJECT_ID(N'dbo.fact_budget_monthly', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_budget_monthly (
+        budget_monthly_id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        budget_month DATE NOT NULL,
+        budget_value DECIMAL(28,10) NULL,
+        budget_measure NVARCHAR(20) NOT NULL,
+        uom_reference NVARCHAR(50) NULL,
+        snapshot_month DATE NOT NULL,
+        source_file NVARCHAR(260) NULL,
+        source_sheet NVARCHAR(128) NULL,
+        raw_product_code NVARCHAR(100) NULL,
+        raw_bu_code NVARCHAR(50) NULL,
+        raw_month NVARCHAR(20) NULL,
+        raw_fiscal_year NVARCHAR(20) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_budget_monthly_load_dtm DEFAULT (SYSUTCDATETIME())
+    );
+    CREATE INDEX IX_fact_budget_monthly_snapshot ON dbo.fact_budget_monthly(snapshot_month, product_code, bu_code, budget_month, budget_measure);
+END
+GO
+
+IF OBJECT_ID(N'dbo.fact_forecast_input_monthly', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_forecast_input_monthly (
+        forecast_input_monthly_id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        product_code NVARCHAR(100) NOT NULL,
+        bu_code NVARCHAR(20) NOT NULL,
+        forecast_month DATE NOT NULL,
+        forecast_value DECIMAL(28,10) NULL,
+        forecast_measure NVARCHAR(20) NOT NULL,
+        uom_reference NVARCHAR(50) NULL,
+        snapshot_month DATE NOT NULL,
+        source_file NVARCHAR(260) NOT NULL,
+        source_sheet NVARCHAR(128) NULL,
+        raw_product_code NVARCHAR(100) NULL,
+        raw_bu_code NVARCHAR(20) NULL,
+        raw_month NVARCHAR(20) NULL,
+        raw_fiscal_year NVARCHAR(20) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_forecast_input_monthly_load_dtm DEFAULT (SYSUTCDATETIME())
+    );
+    CREATE INDEX IX_fact_forecast_input_monthly_snapshot
+        ON dbo.fact_forecast_input_monthly(snapshot_month, product_code, bu_code, forecast_month, forecast_measure);
+END
+GO
+
+IF COL_LENGTH('dbo.fact_budget_monthly', 'uom_reference') IS NULL
+    ALTER TABLE dbo.fact_budget_monthly ADD uom_reference NVARCHAR(50) NULL;
+GO
+
+IF OBJECT_ID(N'dbo.fact_shipments_scheduled_monthly', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_shipments_scheduled_monthly (
+        shipments_scheduled_id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        shipment_month DATE NOT NULL,
+        shipment_value DECIMAL(28,10) NULL,
+        shipment_measure NVARCHAR(20) NOT NULL,
+        warranty_scope NVARCHAR(30) NOT NULL,
+        uom_reference NVARCHAR(50) NULL,
+        snapshot_month DATE NOT NULL,
+        source_file NVARCHAR(260) NULL,
+        source_sheet NVARCHAR(128) NULL,
+        raw_product_code NVARCHAR(100) NULL,
+        raw_bu_code NVARCHAR(50) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_shipments_scheduled_monthly_load_dtm DEFAULT (SYSUTCDATETIME())
+    );
+    CREATE INDEX IX_fact_shipments_scheduled_monthly_snapshot ON dbo.fact_shipments_scheduled_monthly(snapshot_month, product_code, bu_code, shipment_month, shipment_measure, warranty_scope);
+END
+GO
+
+IF COL_LENGTH('dbo.fact_shipments_scheduled_monthly', 'uom_reference') IS NULL
+    ALTER TABLE dbo.fact_shipments_scheduled_monthly ADD uom_reference NVARCHAR(50) NULL;
+GO
+
+IF OBJECT_ID(N'dbo.fact_shipments_unscheduled_snapshot', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_shipments_unscheduled_snapshot (
+        shipments_unscheduled_id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        bucket_name NVARCHAR(50) NOT NULL,
+        shipment_value DECIMAL(28,10) NULL,
+        shipment_measure NVARCHAR(20) NOT NULL,
+        warranty_scope NVARCHAR(30) NOT NULL,
+        uom_reference NVARCHAR(50) NULL,
+        snapshot_month DATE NOT NULL,
+        source_file NVARCHAR(260) NULL,
+        source_sheet NVARCHAR(128) NULL,
+        raw_product_code NVARCHAR(100) NULL,
+        raw_bu_code NVARCHAR(50) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_shipments_unscheduled_snapshot_load_dtm DEFAULT (SYSUTCDATETIME())
+    );
+    CREATE INDEX IX_fact_shipments_unscheduled_snapshot ON dbo.fact_shipments_unscheduled_snapshot(snapshot_month, product_code, bu_code, bucket_name, shipment_measure, warranty_scope);
+END
+GO
+
+IF COL_LENGTH('dbo.fact_shipments_unscheduled_snapshot', 'uom_reference') IS NULL
+    ALTER TABLE dbo.fact_shipments_unscheduled_snapshot ADD uom_reference NVARCHAR(50) NULL;
+GO
+
 IF OBJECT_ID(N'dbo.fact_forecast_monthly', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.fact_forecast_monthly (
@@ -477,6 +584,35 @@ BEGIN
         load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_sf_product_ref_raw_load_dtm DEFAULT (SYSUTCDATETIME()),
         CONSTRAINT PK_fact_sf_product_reference_raw PRIMARY KEY (source_file, source_row_number)
     );
+END
+GO
+
+IF OBJECT_ID(N'dbo.fact_salesforce_monthly_totals_stage_4_7', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_salesforce_monthly_totals_stage_4_7 (
+        month_value DATE NOT NULL,
+        group_key NVARCHAR(100) NOT NULL,
+        bu_code NVARCHAR(20) NOT NULL,
+        sum_quantity DECIMAL(28,10) NOT NULL CONSTRAINT DF_fact_sf_stage_4_7_sum_quantity DEFAULT ((0)),
+        sum_total_price DECIMAL(28,10) NOT NULL CONSTRAINT DF_fact_sf_stage_4_7_sum_total_price DEFAULT ((0)),
+        sum_factored_revenue DECIMAL(28,10) NOT NULL CONSTRAINT DF_fact_sf_stage_4_7_sum_factored_revenue DEFAULT ((0)),
+        sum_factored_quantity DECIMAL(28,10) NOT NULL CONSTRAINT DF_fact_sf_stage_4_7_sum_factored_quantity DEFAULT ((0)),
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_sf_stage_4_7_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_fact_salesforce_monthly_totals_stage_4_7 PRIMARY KEY (month_value, group_key, bu_code)
+    );
+END
+GO
+
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.fact_salesforce_monthly_totals_stage_4_7')
+      AND name = N'IX_fact_sf_stage_4_7_bu_month'
+)
+BEGIN
+    CREATE INDEX IX_fact_sf_stage_4_7_bu_month
+        ON dbo.fact_salesforce_monthly_totals_stage_4_7 (bu_code, month_value);
 END
 GO
 
@@ -841,6 +977,19 @@ SELECT
     salesforce_feature_mode,
     forecast_status
 FROM dbo.dim_product_bu_attributes;
+GO
+
+CREATE OR ALTER VIEW dbo.vw_salesforce_monthly_totals_stage_4_7
+AS
+SELECT
+    month_value AS [Month],
+    group_key,
+    bu_code AS BU,
+    sum_quantity AS Sum_Quantity,
+    sum_total_price AS Sum_Total_Price,
+    sum_factored_revenue AS Sum_Factored_Revenue,
+    sum_factored_quantity AS Sum_Factored_Quantity
+FROM dbo.fact_salesforce_monthly_totals_stage_4_7;
 GO
 
 CREATE OR ALTER VIEW dbo.vw_notes_overrides_raw

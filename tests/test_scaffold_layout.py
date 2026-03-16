@@ -16,9 +16,12 @@ class TestScaffoldLayout(unittest.TestCase):
             "scripts/forecast/run_forecasts.py",
             "scripts/sql/load_to_sql_server.py",
             "scripts/sql/load_actuals_only_to_sql.py",
+            "scripts/sql/load_budget_only_to_sql.py",
+            "scripts/sql/load_shipments_only_to_sql.py",
             "scripts/sql/order_selector_parity_test.py",
             "scripts/sql/freeze_baseline_run.py",
             "scripts/sql/refresh_salesforce_pipeline_to_sql.py",
+            "scripts/ingest/refresh_essbase_inputs.py",
             "scripts/salesforce/combine_closed_opportunities.py",
             "scripts/sql/reconcile_compiled_forecast.py",
         ]

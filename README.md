@@ -94,13 +94,22 @@ pip install -r requirements.txt
 ## Typical workflow
 Month-close input refresh (run before forecast stages):
 ```bash
+python -m scripts.ingest.refresh_essbase_inputs
 python -m scripts.ingest.build_actuals_bookings_from_raw
 python -m scripts.sql.load_actuals_only_to_sql --mode upsert_all --as-of-date 2026-03-02
+python -m scripts.sql.load_budget_only_to_sql --snapshot-month 2026-03
+python -m scripts.sql.load_shipments_only_to_sql --snapshot-month 2026-03
+python -m scripts.sql.load_forecasts_only_to_sql --snapshot-month 2026-03
 python -m scripts.sql.refresh_salesforce_pipeline_to_sql --merge-years 2026
 ```
 Notes:
-- `build_actuals_bookings_from_raw` refreshes Essbase workbooks first, then rebuilds `all_products_actuals_and_bookings.xlsx`.
+- `refresh_essbase_inputs` refreshes the raw Actuals, Bookings, Budget, Shipments, and Forecasts Essbase workbooks via Smart View automation.
+- Essbase credentials can live in `.local/essbase_credentials.json` using `config/essbase_credentials.example.json` as the template; `ESSBASE_USERNAME` and `ESSBASE_PASSWORD` remain valid fallbacks.
+- `build_actuals_bookings_from_raw` refreshes Essbase workbooks first by default; use `--skip-refresh` when the shared refresh step already ran.
 - Use `--mode upsert_all` so corrected values for already-loaded months (for example February close adjustments) are updated in SQL.
+- `load_budget_only_to_sql` appends a new budget snapshot version keyed by `snapshot_month`.
+- `load_shipments_only_to_sql` appends a new shipments snapshot version keyed by `snapshot_month`; shipments rows carry `warranty_scope` as `without_warranty` or `with_warranty`.
+- `load_forecasts_only_to_sql` appends a new forecasts-input snapshot version keyed by `snapshot_month`.
 - `--merge-years 2026` limits Salesforce merge work to 2026 files; prior merged years remain untouched.
 - `refresh_salesforce_pipeline_to_sql` now rebuilds `closed_opportunities_allBUs.xlsx` from `data/raw/salesforce/Closed Opportunities/` before summary generation and SQL loads.
 
@@ -163,16 +172,25 @@ python scripts/run_full_pipeline_sql.py
 ```
    - Generates a canonical run id like `RUN_YYYYMMDD_HHMMSSZ` unless `--run-id` is passed.
    - Runs pre-refresh by default (fail-fast):
+     - `python -m scripts.ingest.refresh_essbase_inputs`
+     - `python -m scripts.ingest.build_actuals_bookings_from_raw --skip-refresh`
      - `python -m scripts.sql.load_actuals_only_to_sql --mode upsert_all`
+     - `python -m scripts.sql.load_budget_only_to_sql`
+     - `python -m scripts.sql.load_shipments_only_to_sql`
      - `python -m scripts.sql.refresh_salesforce_pipeline_to_sql`
    - If either refresh step or its SQL row contracts fail, the pipeline stops before stage 1.
    - Runs all 3 forecast stages and then loads stage outputs to SQL for that run id.
    - Use `--sku-pairs "204:D100,224:D100"` for subset validation in stages 2/3.
    - Refresh controls:
      - `--skip-input-refresh` skips both pre-refresh steps.
+     - `--skip-essbase-refresh` skips Essbase workbook refresh only.
      - `--skip-actuals-refresh` skips actuals refresh only.
+     - `--skip-budget-refresh` skips budget refresh only.
+     - `--skip-shipments-refresh` skips shipments refresh only.
      - `--skip-salesforce-refresh` skips Salesforce refresh only.
      - `--actuals-mode {append_new_completed_months,upsert_all,replace_all}` and optional `--actuals-as-of-date YYYY-MM-DD`.
+     - Budget passthroughs: `--budget-file` and `--budget-snapshot-month YYYY-MM`.
+     - Shipments passthroughs: `--shipments-file` and `--shipments-snapshot-month YYYY-MM`.
      - Salesforce passthroughs: `--salesforce-merge-years`, `--salesforce-skip-merge`, `--salesforce-skip-summary`, `--salesforce-skip-closed-opps-combine`.
    - Pipeline gate defaults:
      - `--gate-policy warn` (default): writes gate breaches but does not fail the run.
@@ -337,6 +355,31 @@ Modes:
 - Default `append_new_completed_months`: only writes months newer than the latest completed month already loaded in SQL.
 - `--mode upsert_all`: upserts all workbook rows by Product/BU/Month.
 - `--mode replace_all`: truncates and reloads all rows (equivalent to legacy `--replace`).
+
+## Budget-only SQL refresh
+If `Budget_raw_data.xlsx` is updated and you want only budget refreshed in SQL:
+
+```bash
+python -m scripts.sql.load_budget_only_to_sql --snapshot-month 2026-03
+```
+
+This appends or replaces only the matching snapshot slice in:
+- `dbo.fact_budget_monthly`
+
+## Shipments-only SQL refresh
+If `Shipments (scheduled and unscheduled).xlsx` is updated and you want only shipments refreshed in SQL:
+
+```bash
+python -m scripts.sql.load_shipments_only_to_sql --snapshot-month 2026-03
+```
+
+This appends or replaces only the matching snapshot slice in:
+- `dbo.fact_shipments_scheduled_monthly`
+- `dbo.fact_shipments_unscheduled_snapshot`
+
+Warranty scope values:
+- `without_warranty`: rows sourced from `Scheduled Shipments` and `Unscheduled Shipments`
+- `with_warranty`: rows sourced from `Scheduled w Warranty` and `Unscheduled w Warranty`
 
 ## Multi-SKU-only SQL refresh
 If `multi_sku_engine.xlsx` is updated and you want to refresh only multi-sku result tables:

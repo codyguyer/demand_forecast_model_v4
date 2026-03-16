@@ -14,7 +14,12 @@ Core flow excludes legacy compile/reconcile reporting steps.
 python scripts/run_full_pipeline_sql.py
 ```
 2. Input refresh runs first (fail-fast):
+   - `scripts/ingest/refresh_essbase_inputs.py`
+   - `scripts/ingest/build_actuals_bookings_from_raw.py --skip-refresh`
    - `scripts/sql/load_actuals_only_to_sql.py` (default mode `upsert_all`)
+   - `scripts/sql/load_budget_only_to_sql.py`
+   - `scripts/sql/load_shipments_only_to_sql.py`
+   - `scripts/sql/load_forecasts_only_to_sql.py`
    - `scripts/sql/refresh_salesforce_pipeline_to_sql.py`
 3. SQL row contracts validate refreshed inputs. If required tables are empty, pipeline stops before forecast stages.
 4. Stage 1 runs `scripts/forecast/run_order_selector.py` with SQL-first inputs and writes stage artifacts under `outputs/`.

@@ -262,7 +262,10 @@ def main() -> int:
 
         target_sheets = [s for s in wb.Worksheets if s.Name.startswith(args.sheet_prefix)]
         if not target_sheets:
-            target_sheets = [wb.Worksheets.Item(1)]
+            # Some Essbase workbooks, such as the shipments workbook, do not use the
+            # canonical Essbase_raw_data* naming. In that case refresh every worksheet
+            # instead of silently falling back to only the first tab.
+            target_sheets = list(wb.Worksheets)
 
         excel_hwnd = int(excel.Hwnd)
         try:
@@ -275,6 +278,7 @@ def main() -> int:
             pass
 
         for ws in target_sheets:
+            print(f"Refreshing sheet: {ws.Name}")
             ws.Activate()
             clicked = False
             for _ in range(3):
@@ -329,6 +333,7 @@ def main() -> int:
 
             # Let Smart View UI settle before next sheet.
             time.sleep(1.0)
+            print(f"Finished sheet: {ws.Name}")
 
         wb.Save()
         print(f"Refresh completed and saved: {workbook_path}")
