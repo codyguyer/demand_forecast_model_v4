@@ -2,12 +2,14 @@
 import argparse
 import json
 import os
+import re
 import uuid
 from collections import defaultdict
 from pathlib import Path
 
 import pandas as pd
 from src.demand_forecast.config import load_app_config, load_sql_defaults
+from src.demand_forecast.discontinued import normalize_catalog_forecast_status
 from src.demand_forecast.runtime_paths import (
     create_run_dir,
     publish_to_processed,
@@ -19,13 +21,22 @@ APP_CONFIG = load_app_config()
 SQL_DEFAULTS = load_sql_defaults()
 DEFAULT_MANIFEST = SQL_DEFAULTS.manifest
 PROCESSED_DIR = BASE / APP_CONFIG.paths.data_processed.replace("/", os.sep)
+CANONICAL_RENAMES = [
+    (re.compile(r"folding kennels", flags=re.IGNORECASE), "Space Savers"),
+    (re.compile(r"artisan casework", flags=re.IGNORECASE), "Artizan Casework"),
+]
 
 
 def s(v):
     if pd.isna(v):
         return None
     t = str(v).strip()
-    return t or None
+    if not t:
+        return None
+    for pattern, replacement in CANONICAL_RENAMES:
+        if pattern.search(t):
+            return replacement
+    return t
 
 
 def f(v):
@@ -66,6 +77,19 @@ def d(v, month=False):
     if month:
         x = x.to_period("M").to_timestamp()
     return x.date()
+
+
+def _canonicalize_payload_obj(obj):
+    if isinstance(obj, dict):
+        return {k: _canonicalize_payload_obj(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_canonicalize_payload_obj(v) for v in obj]
+    if isinstance(obj, str):
+        for pattern, replacement in CANONICAL_RENAMES:
+            if pattern.search(obj):
+                return replacement
+        return obj
+    return obj
 
 
 def canonicalize_holdout_scoreboard(df: pd.DataFrame) -> pd.DataFrame:
@@ -285,7 +309,7 @@ def ensure_holdout_detail_table(cur):
 
 
 def load_dimensions(cur, data):
-    cat = data["catalog"]
+    cat = normalize_catalog_forecast_status(data["catalog"])
     act = data["actuals"]
     bu = {}
     for _, r in cat[["business_unit_code", "business_unit_name"]].drop_duplicates().iterrows():
@@ -310,17 +334,32 @@ def load_dimensions(cur, data):
         p = s(r["group_key"])
         if not p:
             continue
+        is_active = 0 if s(r.get("forecast_status")) == "archived" else 1
         prod_rows.append(
             (
-                s(r["business_unit_code"]), s(r["product_family"]), s(r["marketing_manager"]), s(r["salesforce_feature_mode"]), s(r["sku_list"]), p,
-                p, s(r["business_unit_code"]), s(r["product_family"]), s(r["marketing_manager"]), s(r["salesforce_feature_mode"]), s(r["sku_list"]),
+                s(r["business_unit_code"]),
+                s(r["product_family"]),
+                s(r["marketing_manager"]),
+                s(r["salesforce_feature_mode"]),
+                s(r["sku_list"]),
+                s(r.get("forecast_status")),
+                is_active,
+                p,
+                p,
+                s(r["business_unit_code"]),
+                s(r["product_family"]),
+                s(r["marketing_manager"]),
+                s(r["salesforce_feature_mode"]),
+                s(r["sku_list"]),
+                s(r.get("forecast_status")),
+                is_active,
             )
         )
     many(
         cur,
         """
-        UPDATE dbo.dim_product SET business_unit_code=?,product_family=?,marketing_manager=?,salesforce_feature_mode=?,sku_list=?,is_active=1,updated_at_utc=SYSUTCDATETIME() WHERE product_code=?;
-        IF @@ROWCOUNT=0 INSERT INTO dbo.dim_product (product_code,business_unit_code,product_family,marketing_manager,salesforce_feature_mode,sku_list,is_active) VALUES (?,?,?,?,?,?,1);
+        UPDATE dbo.dim_product SET business_unit_code=?,product_family=?,marketing_manager=?,salesforce_feature_mode=?,sku_list=?,forecast_status=?,is_active=?,updated_at_utc=SYSUTCDATETIME() WHERE product_code=?;
+        IF @@ROWCOUNT=0 INSERT INTO dbo.dim_product (product_code,business_unit_code,product_family,marketing_manager,salesforce_feature_mode,sku_list,forecast_status,is_active) VALUES (?,?,?,?,?,?,?,?);
         """,
         prod_rows,
     )
@@ -496,7 +535,8 @@ def load_raw(cur, data, pipe_files, run_id, batch_id, files):
 
     sm = []
     for ix, r in data["sf_monthly"].iterrows():
-        sm.append((files["sf_monthly"], int(ix) + 2, d(r.get("Month")), s(r.get("group_key")), s(r.get("BU")), json.dumps({k: (None if pd.isna(v) else v) for k, v in r.items()}, default=str), str(batch_id)))
+        payload = _canonicalize_payload_obj({k: (None if pd.isna(v) else v) for k, v in r.items()})
+        sm.append((files["sf_monthly"], int(ix) + 2, d(r.get("Month")), s(r.get("group_key")), s(r.get("BU")), json.dumps(payload, default=str), str(batch_id)))
     replace_raw(cur, "fact_salesforce_monthly_summary_raw", files["sf_monthly"], sm, "INSERT INTO dbo.fact_salesforce_monthly_summary_raw (source_file,source_row_number,month_value,group_key,bu_code,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?)")
     counts["sf_monthly"] = len(sm)
 
@@ -504,7 +544,7 @@ def load_raw(cur, data, pipe_files, run_id, batch_id, files):
         rows = []
         pdf = data["sf_pipeline"][data["sf_pipeline"]["__source_file"] == fp.name].reset_index(drop=True)
         for ix, r in pdf.iterrows():
-            payload = {k: (None if pd.isna(v) else v) for k, v in r.items() if k != "__source_file"}
+            payload = _canonicalize_payload_obj({k: (None if pd.isna(v) else v) for k, v in r.items() if k != "__source_file"})
             rows.append((fp.name, int(ix) + 2, d(r.get("Month")), s(r.get("Product Code")), s(r.get("Business Unit")), json.dumps(payload, default=str), str(batch_id)))
         replace_raw(cur, "fact_salesforce_pipeline_snapshot_raw", fp.name, rows, "INSERT INTO dbo.fact_salesforce_pipeline_snapshot_raw (source_file,source_row_number,month_value,product_code,business_unit,row_payload_json,load_batch_id) VALUES (?,?,?,?,?,?,?)")
         counts["sf_pipeline"] += len(rows)
@@ -526,7 +566,7 @@ def load_raw(cur, data, pipe_files, run_id, batch_id, files):
     for sheet_name, ndf in data.get("notes_sheets", {}).items():
         nr = []
         for ix, r in ndf.iterrows():
-            payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
+            payload = _canonicalize_payload_obj({k: (None if pd.isna(v) else v) for k, v in r.items()})
             nr.append(
                 (
                     files["notes"],

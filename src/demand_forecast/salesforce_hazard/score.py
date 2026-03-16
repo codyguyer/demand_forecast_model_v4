@@ -96,6 +96,77 @@ def _compute_value(df: pd.DataFrame) -> pd.Series:
     return np.where(measure_type.eq("units"), value_units, value_dollars)
 
 
+def _normalize_won_probabilities(df: pd.DataFrame, horizons: Iterable[int]) -> pd.DataFrame:
+    df = df.copy()
+    prob_cols = [f"p_close_won_m{h}" for h in horizons]
+    for col in prob_cols:
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).clip(lower=0, upper=1)
+    df["p_close_won_total_raw"] = df[prob_cols].sum(axis=1).fillna(0)
+    df["p_close_won_total"] = df["p_close_won_total_raw"].clip(lower=0, upper=1)
+    df["p_not_won_within_horizon"] = (1.0 - df["p_close_won_total"]).clip(lower=0, upper=1)
+    df["p_close_lost_or_not_won"] = df["p_not_won_within_horizon"]
+    return df
+
+
+def _attach_top_months(df: pd.DataFrame, horizons: Iterable[int], top_n: int = 4) -> pd.DataFrame:
+    df = df.copy()
+    snapshot_month = pd.to_datetime(df["snapshot_month"], errors="coerce")
+    for idx, (_, row) in enumerate(df.iterrows()):
+        ranked = []
+        for horizon in horizons:
+            prob = float(row.get(f"p_close_won_m{horizon}", 0) or 0)
+            forecast_month = (
+                pd.Timestamp(snapshot_month.iloc[idx]) + pd.DateOffset(months=horizon)
+                if pd.notna(snapshot_month.iloc[idx])
+                else pd.NaT
+            )
+            ranked.append((prob, forecast_month))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        for rank in range(top_n):
+            prob, forecast_month = ranked[rank]
+            df.at[df.index[idx], f"top_close_month_{rank + 1}"] = (
+                forecast_month.to_period("M").strftime("%Y-%m") if pd.notna(forecast_month) else pd.NA
+            )
+            df.at[df.index[idx], f"top_close_pct_{rank + 1}"] = prob
+    return df
+
+
+def _aggregate_opportunity_scores(df_latest: pd.DataFrame, horizons: Iterable[int]) -> pd.DataFrame:
+    group_cols = [
+        "opportunity_id",
+        "opp_key",
+        "business_unit",
+        "account_name",
+        "opportunity_name",
+        "snapshot_month",
+        "measure_type",
+    ]
+    available_group_cols = [col for col in group_cols if col in df_latest.columns]
+    weight = pd.to_numeric(df_latest.get("base_amount"), errors="coerce").fillna(0)
+    weighted = df_latest.copy()
+    weighted["_base_amount_weight"] = weight
+    weighted["_weight_denom"] = weight.where(weight.gt(0), 1.0)
+    agg_map = {"base_amount": "sum"}
+    for horizon in horizons:
+        weighted[f"_weighted_p_close_won_m{horizon}"] = (
+            pd.to_numeric(weighted.get(f"p_close_won_m{horizon}"), errors="coerce").fillna(0)
+            * weighted["_base_amount_weight"]
+        )
+        agg_map[f"_weighted_p_close_won_m{horizon}"] = "sum"
+        agg_map[f"expected_value_m{horizon}"] = "sum"
+    agg_map["_weight_denom"] = "sum"
+    grouped = weighted.groupby(available_group_cols, dropna=False).agg(agg_map).reset_index()
+    denom = grouped["_weight_denom"].where(grouped["_weight_denom"].gt(0), 1.0)
+    for horizon in horizons:
+        grouped[f"p_close_won_m{horizon}"] = grouped[f"_weighted_p_close_won_m{horizon}"] / denom
+    grouped = grouped.drop(
+        columns=["_weight_denom"] + [f"_weighted_p_close_won_m{horizon}" for horizon in horizons]
+    )
+    grouped = _normalize_won_probabilities(grouped, horizons)
+    grouped = _attach_top_months(grouped, horizons=horizons)
+    return grouped
+
+
 def score_latest_snapshot(
     df_panel: pd.DataFrame,
     df_uom: pd.DataFrame,
@@ -151,7 +222,7 @@ def score_latest_snapshot(
         values="p",
         aggfunc="first",
     ).reset_index()
-    probs_wide = probs_wide.rename(columns={h: f"p_m{h}" for h in horizons})
+    probs_wide = probs_wide.rename(columns={h: f"p_close_won_m{h}" for h in horizons})
 
     df_latest = df_latest.merge(probs_wide, on=["opp_key", "product_code", "snapshot_month"], how="left")
     df_latest = _attach_measure_type(df_latest, df_uom)
@@ -166,8 +237,17 @@ def score_latest_snapshot(
         )
 
     value = _compute_value(df_latest)
+    df_latest["base_amount"] = value
     for h in horizons:
-        df_latest[f"expected_m{h}"] = value * df_latest.get(f"p_m{h}")
+        df_latest[f"expected_value_m{h}"] = value * df_latest.get(f"p_close_won_m{h}")
+        df_latest[f"expected_units_m{h}"] = np.where(
+            df_latest["measure_type"].astype(str).str.lower().eq("units"),
+            df_latest[f"expected_value_m{h}"],
+            np.nan,
+        )
+
+    df_latest = _normalize_won_probabilities(df_latest, horizons)
+    df_latest = _attach_top_months(df_latest, horizons=horizons)
 
     bu_col = "business_unit"
     if bu_col not in df_latest.columns:
@@ -186,7 +266,12 @@ def score_latest_snapshot(
                     "product_code": df_latest["product_code"],
                     "forecast_month": forecast_month,
                     "measure_type": df_latest["measure_type"],
-                    "expected_value": df_latest[f"expected_m{h}"],
+                    "expected_value": df_latest[f"expected_value_m{h}"],
+                    "expected_units": np.where(
+                        df_latest["measure_type"].astype(str).str.lower().eq("units"),
+                        df_latest[f"expected_units_m{h}"],
+                        np.nan,
+                    ),
                 }
             )
         )
@@ -194,24 +279,33 @@ def score_latest_snapshot(
     agg_long = pd.concat(agg_records, ignore_index=True)
     df_agg = (
         agg_long.groupby([bu_col, "product_code", "forecast_month", "measure_type"], dropna=False)
-        .agg(expected_value=("expected_value", "sum"))
+        .agg(
+            expected_value=("expected_value", "sum"),
+            expected_units=("expected_units", "sum"),
+        )
         .reset_index()
     )
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     line_path = output_dir / "hazard_scores_latest.csv"
+    opp_path = output_dir / "hazard_scores_opportunity_latest.csv"
     agg_path = output_dir / "hazard_forecast_agg.csv"
     df_latest.to_csv(line_path, index=False)
+    df_opp = _aggregate_opportunity_scores(df_latest, horizons)
+    df_opp.to_csv(opp_path, index=False)
     df_agg.to_csv(agg_path, index=False)
 
     LOGGER.info("Saved line-level scores to %s", line_path)
+    LOGGER.info("Saved opportunity-level scores to %s", opp_path)
     LOGGER.info("Saved aggregate forecast to %s", agg_path)
 
     return {
         "latest_month": latest_month,
         "line_scores": df_latest,
+        "opportunity_scores": df_opp,
         "forecast_agg": df_agg,
         "line_scores_path": line_path,
+        "opportunity_scores_path": opp_path,
         "forecast_agg_path": agg_path,
     }

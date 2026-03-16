@@ -11,6 +11,7 @@ if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.discontinued import normalize_catalog_forecast_status
 
 
 SQL_DEFAULTS = load_sql_defaults()
@@ -85,7 +86,8 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Catalog missing required columns: {missing}")
 
-    out = df[list(required)].copy()
+    out = normalize_catalog_forecast_status(df)
+    out = out[list(required) + ["forecast_status"]].copy()
     for c in out.columns:
         out[c] = out[c].map(s)
 
@@ -120,6 +122,7 @@ def main() -> int:
             r["product_family"],
             r["marketing_manager"],
             r["salesforce_feature_mode"],
+            r["forecast_status"],
             path.name,
             batch_id,
         )
@@ -169,8 +172,8 @@ def main() -> int:
             cur,
             """
             INSERT INTO dbo.dim_product_bu_attributes
-            (product_code,bu_code,bu_name,sku_list,product_family,marketing_manager,salesforce_feature_mode,source_file,load_batch_id)
-            VALUES (?,?,?,?,?,?,?,?,?)
+            (product_code,bu_code,bu_name,sku_list,product_family,marketing_manager,salesforce_feature_mode,forecast_status,source_file,load_batch_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
             """,
             rows,
         )

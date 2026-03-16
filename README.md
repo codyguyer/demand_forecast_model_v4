@@ -46,6 +46,9 @@ Generated handoff files are published to `data/processed/`:
 - `order_search_summary.xlsx` - produced by `run_order_selector.py`.
 - `multi_sku_engine.xlsx` - produced by `run_multi_sku_engine.py`.
 - `product_catalog_master.xlsx` and `sf_product_reference_key.csv` are also expected in `data/raw/`.
+- `product_catalog_master.xlsx` now supports `forecast_status` at the Product/BU level:
+  - `active` or blank: included in forecast runs
+  - `archived`: preserved in master/history, excluded from new forecast runs and current-state forecast upload views
 - `sarima_order_overrides.xlsx` is expected in `data/raw/` when manual order overrides are used.
 If you are sourcing from the raw Essbase exports, generate the combined actuals/bookings file with:
 ```bash
@@ -648,6 +651,13 @@ Edit these at the top of each script to change behavior:
 - For closed months in the anchor fiscal year, each version uses month-specific run snapshots (`run_month_start = forecast_month`) when present.
 - For future months beyond the anchor month, each version uses its anchor-month run values.
 - Missing month-specific snapshots are left missing (no carry-forward substitution).
+- Archived Product/BU rows (`forecast_status = archived`, loaded into `dbo.dim_product.is_active = 0`) are excluded from this current-state view.
+
+Product archive behavior:
+- Maintain archive state in `product_catalog_master.xlsx` via `forecast_status`.
+- Archived Product/BU rows remain in master data and historical fact tables.
+- Archived Product/BU rows are excluded from new order selection, model evaluation, forecast generation, and current-state forecast upload views.
+- To unarchive, change `forecast_status` back to `active` (or blank) and rerun the relevant loaders/pipeline.
 
 `run_full_pipeline_sql.py` includes SQL row-count contracts after each stage load:
 - Stage 1 requires rows in `dbo.fact_order_search_summary` for `run_id`.

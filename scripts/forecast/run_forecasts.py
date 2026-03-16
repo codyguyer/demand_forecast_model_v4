@@ -39,6 +39,7 @@ from src.demand_forecast.data_prep import (
 )
 from src.demand_forecast.exog import (
     build_feature_frame,
+    build_future_frame,
     filter_pipeline_product,
     filter_summary_product,
     load_pipeline_history as _load_pipeline_history_shared,
@@ -574,14 +575,18 @@ def _load_product_catalog_sql(conn) -> pd.DataFrame:
         """
         SELECT product_code AS group_key,
                business_unit_code,
-               salesforce_feature_mode
+               salesforce_feature_mode,
+               CAST(is_active AS INT) AS is_active,
+               CASE WHEN CAST(is_active AS INT) = 0 THEN 'archived' ELSE 'active' END AS forecast_status
         FROM dbo.dim_product
         WHERE product_code IS NOT NULL
         """,
         conn,
     )
     if df.empty:
-        return pd.DataFrame(columns=["group_key", "business_unit_code", "salesforce_feature_mode"])
+        return pd.DataFrame(
+            columns=["group_key", "business_unit_code", "salesforce_feature_mode", "is_active", "forecast_status"]
+        )
     df["group_key_norm"] = df["group_key"].astype(str).apply(normalize_code)
     df["business_unit_code_str"] = df["business_unit_code"].astype(str).apply(normalize_code)
     return df
@@ -1596,6 +1601,79 @@ def baseline_forecast_for_snapshot(
         )
     except Exception:
         return None
+
+
+def _pipeline_adjustment_features(df: pd.DataFrame) -> List[str]:
+    features = [
+        "months_ahead",
+        "target_month_num",
+        "pipeline_primary",
+        "pipeline_stage_weighted_primary",
+        "delta_pipeline",
+        "pct_delta_pipeline",
+        "pipeline_coverage",
+        "pipeline_slip_adjusted_primary",
+        "pipeline_due_1m",
+        "pipeline_due_2m",
+        "pipeline_due_3m",
+        "pipeline_stage_weighted_due_1m",
+        "pipeline_stage_weighted_due_2m",
+        "pipeline_stage_weighted_due_3m",
+        "pipeline_slip_adjusted_due_1m",
+        "pipeline_slip_adjusted_due_2m",
+        "pipeline_slip_adjusted_due_3m",
+        "slippage_months",
+        "baseline_pred",
+    ]
+    summary_feature_prefix = "summary_"
+    summary_cols = [col for col in df.columns if col.startswith(summary_feature_prefix)]
+    candidate_summary = ["summary_primary", "summary_primary_coverage"] + summary_cols
+    features.extend([col for col in candidate_summary if col in df.columns and df[col].notna().any()])
+    return features
+
+
+def train_models(df: pd.DataFrame) -> ModelBundle:
+    """Train the pipeline adjustment model using baseline residuals."""
+    adjustment_features = _pipeline_adjustment_features(df)
+    df = df.copy()
+    df = df.dropna(subset=["actuals", "baseline_pred"])
+    df["residual"] = df["actuals"] - df["baseline_pred"]
+
+    adjustment_model = None
+    if adjustment_features and df[adjustment_features].notna().any().any():
+        adjustment_model = Pipeline(
+            steps=[
+                ("imputer", SimpleImputer(strategy="median")),
+                (
+                    "model",
+                    GradientBoostingRegressor(
+                        n_estimators=250,
+                        learning_rate=0.05,
+                        max_depth=3,
+                        random_state=42,
+                    ),
+                ),
+            ]
+        )
+        adjustment_model.fit(df[adjustment_features], df["residual"])
+
+    return ModelBundle(
+        adjustment_model=adjustment_model,
+        adjustment_features=adjustment_features,
+    )
+
+
+def predict_with_models(df: pd.DataFrame, bundle: ModelBundle) -> pd.DataFrame:
+    output = df.copy()
+    if bundle.adjustment_model is not None:
+        output["adjustment_pred"] = bundle.adjustment_model.predict(
+            output[bundle.adjustment_features]
+        )
+    else:
+        output["adjustment_pred"] = 0.0
+    output["final_pred"] = output["baseline_pred"] + output["adjustment_pred"]
+    output["final_pred"] = output["final_pred"].clip(lower=0.0)
+    return output
 
 
 def _prepare_prophet_df(y: pd.Series) -> pd.DataFrame:
@@ -3503,7 +3581,7 @@ def main():
         df_all = df_all[df_all.apply(lambda r: (r["_prod_norm"], r["_div_norm"]) in sku_filter, axis=1)].drop(
             columns=["_prod_norm", "_div_norm"]
         )
-    discontinued_map = load_discontinued_sku_map(BASE_DIR)
+    discontinued_map = load_discontinued_sku_map(BASE_DIR, catalog_df=catalog)
     df_all, excluded_pairs = exclude_discontinued_rows(
         df_all,
         product_col=COL_PRODUCT,

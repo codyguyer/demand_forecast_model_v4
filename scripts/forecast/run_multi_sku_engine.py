@@ -2885,14 +2885,18 @@ def _load_product_catalog_sql(conn) -> pd.DataFrame:
         """
         SELECT product_code AS group_key,
                business_unit_code,
-               salesforce_feature_mode
+               salesforce_feature_mode,
+               CAST(is_active AS INT) AS is_active,
+               CASE WHEN CAST(is_active AS INT) = 0 THEN 'archived' ELSE 'active' END AS forecast_status
         FROM dbo.dim_product
         WHERE product_code IS NOT NULL
         """,
         conn,
     )
     if df.empty:
-        return pd.DataFrame(columns=["group_key", "business_unit_code", "salesforce_feature_mode"])
+        return pd.DataFrame(
+            columns=["group_key", "business_unit_code", "salesforce_feature_mode", "is_active", "forecast_status"]
+        )
     df["group_key_norm"] = df["group_key"].astype(str).apply(normalize_code)
     df["business_unit_code_str"] = df["business_unit_code"].astype(str).apply(normalize_code)
     return df
@@ -3315,7 +3319,7 @@ def main():
         pre_filter_rows = len(df_all)
         df_all = _filter_to_sku_pairs(df_all, sku_filter)
         print(f"Applied --sku-pairs filter: kept {len(df_all):,} of {pre_filter_rows:,} input rows.")
-    discontinued_map = load_discontinued_sku_map(BASE_DIR)
+    discontinued_map = load_discontinued_sku_map(BASE_DIR, catalog_df=catalog)
     df_all, excluded_pairs = exclude_discontinued_rows(
         df_all,
         product_col=COL_PRODUCT,
@@ -3534,6 +3538,17 @@ def main():
         allow_sarimax = history_months >= 36 and allow_sarima
         baseline_rocv_spec = build_rocv_spec(y, exog_series=None)
         test_horizon = _compute_test_window(history_months)
+        train_len = history_months - test_horizon
+        df_ml_len = len(pd.concat([build_ml_features(df_sku), y.rename("y")], axis=1).dropna())
+        sku_log(
+            "  Debug history: "
+            f"history_months={history_months}, "
+            f"test_horizon={test_horizon}, "
+            f"train_len={train_len}, "
+            f"df_ml_len={df_ml_len}, "
+            f"allow_sarima={allow_sarima}, "
+            f"allow_sarimax={allow_sarimax}"
+        )
 
         if n < MIN_OBS_TOTAL:
             sku_log(f"  -> Skipping (only {n} observations; need at least {MIN_OBS_TOTAL}).")

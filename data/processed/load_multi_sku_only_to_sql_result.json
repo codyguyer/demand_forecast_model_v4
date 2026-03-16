@@ -1,14 +1,14 @@
 {
-  "load_batch_id": "cfc082dd-5326-4213-9e4a-7e21007b0224",
-  "run_id": "RUN_20260304_125834Z",
+  "load_batch_id": "e46d07db-3ae5-4798-9393-6df6e9cec7d6",
+  "run_id": "RUN_20260311_141341Z",
   "scope": "multi_sku_only",
   "source_multi_file": "multi_sku_parquet",
   "rowcounts": {
-    "model_summary": 4,
-    "recommended_summary": 4,
-    "model_rankings": 18,
-    "holdout": 120,
-    "holdout_detail": 276,
-    "skipped_products": 3
+    "model_summary": 1,
+    "recommended_summary": 1,
+    "model_rankings": 6,
+    "holdout": 48,
+    "holdout_detail": 48,
+    "skipped_products": 1
   }
 }

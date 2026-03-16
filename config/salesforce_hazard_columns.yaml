@@ -2,22 +2,31 @@
 columns:
   Month: month
   Business Unit: business_unit
+  Opportunity ID: opportunity_id
   Account Name: account_name
   Account Type: account_type
   Opportunity Name: opportunity_name
   Opportunity Owner: opportunity_owner
   "Opportunity Owner: Department": owner_department
   "Opportunity Owner: Manager": owner_manager
+  Opportunity Record Type: opportunity_record_type
+  Dealer: dealer
   Stage: stage
   Probability: probability
   Close Date: close_date_expected
+  Created Date: created_date
   Demand Planning Created Date: created_date
   Last Modified Date: last_modified_date
+  Last Stage Change Date: last_stage_change_date
   Demand Planning Last Modified: demand_planning_last_modified
   Demand Planning Need By Date: demand_planning_need_by_date
   Product Code: product_code
+  Product Category: product_category
+  Product Sub Family: product_sub_family
+  Product Family: product_family
   Current OSC Product Name: current_osc_product_name
   Quantity: quantity
+  Quantity W/ Decimal: quantity
   Total Price: total_price
   Factored Revenue: factored_revenue
   Factored Quantity: factored_quantity
@@ -35,3 +44,10 @@ null_if_missing:
   - owner_manager
   - accessory
   - upholstery_color
+  - opportunity_id
+  - opportunity_record_type
+  - dealer
+  - last_stage_change_date
+  - product_category
+  - product_sub_family
+  - product_family

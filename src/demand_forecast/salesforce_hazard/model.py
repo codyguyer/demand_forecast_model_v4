@@ -15,7 +15,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.ensemble import HistGradientBoostingClassifier
 
 LOGGER = logging.getLogger(__name__)
 
@@ -41,6 +42,16 @@ def _get_feature_columns(df: pd.DataFrame) -> Tuple[list[str], list[str]]:
         "snapshot_month",
         "line_key",
         "opp_key",
+        "opp_key_day",
+        "opp_key_month",
+        "opp_key_fallback_day",
+        "opp_key_fallback_month",
+        "opportunity_id",
+        "account_name",
+        "opportunity_name",
+        "created_date",
+        "expected_close_date_clean",
+        "expected_close_month",
     }
     columns = [col for col in df.columns if col not in exclude]
     numeric_cols = []
@@ -102,6 +113,37 @@ def _build_pipeline(
         n_jobs=None,
     )
     return Pipeline([("prep", preprocessor), ("clf", clf)])
+
+
+def _build_histgb_preprocessor(
+    numeric_cols: Iterable[str],
+    categorical_cols: Iterable[str],
+) -> ColumnTransformer:
+    num_pipe = Pipeline(
+        steps=[
+            ("impute", SimpleImputer(strategy="median")),
+        ]
+    )
+    cat_pipe = Pipeline(
+        steps=[
+            ("impute", SimpleImputer(strategy="most_frequent")),
+            (
+                "encode",
+                OrdinalEncoder(
+                    handle_unknown="use_encoded_value",
+                    unknown_value=-1,
+                    encoded_missing_value=-1,
+                ),
+            ),
+        ]
+    )
+    return ColumnTransformer(
+        transformers=[
+            ("num", num_pipe, list(numeric_cols)),
+            ("cat", cat_pipe, list(categorical_cols)),
+        ],
+        remainder="drop",
+    )
 
 
 def _calibration_by_decile(y_true: np.ndarray, y_prob: np.ndarray) -> pd.DataFrame:
@@ -314,6 +356,85 @@ def train_lightgbm(
         "log_loss": loss,
         "calibration": calibration,
         "feature_importance": importance,
+        "model_path": model_path,
+        "train_rows": len(df_train_split),
+        "val_rows": len(df_val_split),
+    }
+
+
+def train_hist_gradient_boosting(
+    df_train: pd.DataFrame,
+    cutoff_month: object,
+    model_path: Path | str = Path("models/hgbt_hazard_model.pkl"),
+) -> Dict[str, object]:
+    if df_train.empty:
+        raise ValueError("Training data is empty.")
+
+    df = df_train.copy()
+    df["snapshot_month"] = df["snapshot_month"].apply(_to_period_month)
+    cutoff = _to_period_month(cutoff_month)
+    if cutoff is None:
+        raise ValueError("cutoff_month could not be parsed.")
+
+    train_mask = df["snapshot_month"].apply(lambda x: x is not None and x <= cutoff)
+    val_mask = df["snapshot_month"].apply(lambda x: x is not None and x > cutoff)
+
+    df_train_split = df.loc[train_mask].copy()
+    df_val_split = df.loc[val_mask].copy()
+
+    if df_train_split.empty or df_val_split.empty:
+        raise ValueError("Time split resulted in empty train or validation set.")
+
+    numeric_cols, categorical_cols = _get_feature_columns(df_train_split)
+    if "horizon" not in numeric_cols and "horizon" not in categorical_cols:
+        raise ValueError("Expected 'horizon' column in training data.")
+
+    preprocessor = _build_histgb_preprocessor(numeric_cols, categorical_cols)
+    X_train = preprocessor.fit_transform(df_train_split[numeric_cols + categorical_cols])
+    y_train = df_train_split["y"].astype(int).to_numpy()
+    X_val = preprocessor.transform(df_val_split[numeric_cols + categorical_cols])
+    y_val = df_val_split["y"].astype(int).to_numpy()
+    LOGGER.info("X_train shape: %s", X_train.shape)
+    LOGGER.info("X_val shape: %s", X_val.shape)
+
+    model = HistGradientBoostingClassifier(
+        learning_rate=0.05,
+        max_depth=6,
+        max_iter=300,
+        min_samples_leaf=50,
+        random_state=42,
+    )
+    model.fit(X_train, y_train)
+
+    calibrator = _fit_calibrator(model, X_val, y_val)
+    y_prob_cal = calibrator.predict_proba(X_val)[:, 1]
+    auc = roc_auc_score(y_val, y_prob_cal)
+    loss = log_loss(y_val, y_prob_cal, labels=[0, 1])
+    calibration = _calibration_by_decile(y_val, y_prob_cal)
+
+    model_path = Path(model_path)
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(
+        {
+            "model": model,
+            "preprocessor": preprocessor,
+            "calibrator": calibrator,
+            "calibration_input": "transformed",
+            "numeric_cols": numeric_cols,
+            "categorical_cols": categorical_cols,
+            "cutoff_month": str(cutoff),
+        },
+        model_path,
+    )
+
+    LOGGER.info("Validation AUC: %.4f", auc)
+    LOGGER.info("Validation log loss: %.4f", loss)
+    LOGGER.info("Saved HistGradientBoosting model to %s", model_path)
+
+    return {
+        "auc": auc,
+        "log_loss": loss,
+        "calibration": calibration,
         "model_path": model_path,
         "train_rows": len(df_train_split),
         "val_rows": len(df_val_split),

@@ -9,6 +9,39 @@ import pandas as pd
 from .data_prep import normalize_code
 from .metrics import month_diff, safe_nanmean
 
+SUMMARY_FEATURE_COLS = [
+    "Sum_Total_Price",
+    "Sum_Quantity",
+    "Open_Opportunities",
+    "New_Opportunities",
+    "Median_Months_Since_Last_Activity",
+    "Open_Not_Modified_90_Days",
+    "Early_Open_Opportunities",
+    "Late_Open_Opportunities",
+    "Open_Expected_Close_0_1_Months",
+    "Open_Expected_Close_2_3_Months",
+    "Open_Expected_Close_4_6_Months",
+    "Open_Expected_Close_7_12_Months",
+    "Open_Expected_Close_13_Plus_Months",
+    "Open_Top_Decile_Count",
+    "Open_Top_Decile_Close_0_3_Months",
+    "Pct_Open_Not_Modified_90_Days",
+    "Early_to_Late_Ratio",
+    "Closed_Won_Count_24m",
+    "Closed_Lost_Count_24m",
+    "Median_Days_To_Close_Won_24m",
+    "Mean_Days_To_Close_Won_24m",
+    "Won_Close_0_3_Count_24m",
+    "Won_Close_4_6_Count_24m",
+    "Won_Close_7_12_Count_24m",
+    "Won_Close_13_Plus_Count_24m",
+    "Closed_Win_Rate_24m",
+    "Pct_Won_Close_0_3_24m",
+    "Pct_Won_Close_4_6_24m",
+    "Pct_Won_Close_7_12_24m",
+    "Pct_Won_Close_13_Plus_24m",
+]
+
 
 def month_start(series: pd.Series) -> pd.Series:
     dt = pd.to_datetime(series, errors="coerce")
@@ -259,38 +292,7 @@ def build_feature_frame(
 
     pipeline_keyed = pipeline.set_index(["snapshot_month", "target_month"])
     summary_features: Dict[pd.Timestamp, Dict[str, float]] = {}
-    summary_cols = [
-        "Sum_Total_Price",
-        "Sum_Quantity",
-        "Open_Opportunities",
-        "New_Opportunities",
-        "Median_Months_Since_Last_Activity",
-        "Open_Not_Modified_90_Days",
-        "Early_Open_Opportunities",
-        "Late_Open_Opportunities",
-        "Open_Expected_Close_0_1_Months",
-        "Open_Expected_Close_2_3_Months",
-        "Open_Expected_Close_4_6_Months",
-        "Open_Expected_Close_7_12_Months",
-        "Open_Expected_Close_13_Plus_Months",
-        "Open_Top_Decile_Count",
-        "Open_Top_Decile_Close_0_3_Months",
-        "Pct_Open_Not_Modified_90_Days",
-        "Early_to_Late_Ratio",
-        "Closed_Won_Count_24m",
-        "Closed_Lost_Count_24m",
-        "Median_Days_To_Close_Won_24m",
-        "Mean_Days_To_Close_Won_24m",
-        "Won_Close_0_3_Count_24m",
-        "Won_Close_4_6_Count_24m",
-        "Won_Close_7_12_Count_24m",
-        "Won_Close_13_Plus_Count_24m",
-        "Closed_Win_Rate_24m",
-        "Pct_Won_Close_0_3_24m",
-        "Pct_Won_Close_4_6_24m",
-        "Pct_Won_Close_7_12_24m",
-        "Pct_Won_Close_13_Plus_24m",
-    ]
+    summary_cols = SUMMARY_FEATURE_COLS
     if summary_df is not None and not summary_df.empty:
         for _, row in summary_df.iterrows():
             key = pd.Timestamp(row["Month"])
@@ -450,3 +452,180 @@ def build_feature_frame(
 
     return pd.DataFrame(rows)
 
+
+def build_future_frame(
+    actuals: pd.DataFrame,
+    pipeline: pd.DataFrame,
+    feature_mode: str,
+    forecast_horizon: int = 12,
+    summary_df: Optional[pd.DataFrame] = None,
+) -> pd.DataFrame:
+    """
+    Build inference rows for pipeline-ML forecasting at the latest snapshot.
+
+    Output columns intentionally mirror build_feature_frame() payload so
+    train/predict code can use the same feature contract.
+    """
+    actuals_series = actuals.set_index("Month")["Actuals"].sort_index()
+    if actuals_series.empty or forecast_horizon <= 0:
+        return pd.DataFrame()
+
+    snapshots = (
+        pipeline["snapshot_month"].dropna().sort_values().unique().tolist()
+        if not pipeline.empty
+        else []
+    )
+    if not snapshots:
+        return pd.DataFrame()
+    latest_snapshot = pd.Timestamp(snapshots[-1]).to_period("M").to_timestamp()
+
+    pipeline_keyed = pipeline.set_index(["snapshot_month", "target_month"])
+    summary_features: Dict[pd.Timestamp, Dict[str, float]] = {}
+    if summary_df is not None and not summary_df.empty:
+        for _, row in summary_df.iterrows():
+            key = pd.Timestamp(row["Month"]).to_period("M").to_timestamp()
+            summary_features[key] = {col: row.get(col, np.nan) for col in SUMMARY_FEATURE_COLS}
+
+    snap_rows = pipeline[pipeline["snapshot_month"] == latest_snapshot].copy()
+    snap_rows = snap_rows[snap_rows["target_month"] >= latest_snapshot]
+    if snap_rows.empty:
+        return pd.DataFrame()
+
+    if feature_mode == "quantity":
+        snap_rows["pipeline_primary"] = snap_rows["pipeline_factored_qty"]
+        snap_rows["pipeline_stage_weighted_primary"] = snap_rows["pipeline_stage_weighted_qty"]
+    else:
+        snap_rows["pipeline_primary"] = snap_rows["pipeline_factored_revenue"]
+        snap_rows["pipeline_stage_weighted_primary"] = snap_rows["pipeline_stage_weighted_revenue"]
+
+    slip_months = snap_rows["slippage_months"].median()
+    slip_months = int(round(slip_months)) if pd.notna(slip_months) else 0
+    if slip_months:
+        snap_rows["slip_target_month"] = snap_rows["target_month"] + pd.DateOffset(months=slip_months)
+    else:
+        snap_rows["slip_target_month"] = snap_rows["target_month"]
+
+    slip_target_sum = snap_rows.groupby("slip_target_month")["pipeline_primary"].sum().to_dict()
+    snap_metrics: Dict[str, object] = {"slippage_months": slip_months}
+    for win in [1, 2, 3]:
+        cutoff = latest_snapshot + pd.DateOffset(months=win)
+        due_mask = snap_rows["target_month"] <= cutoff
+        slip_mask = snap_rows["slip_target_month"] <= cutoff
+        snap_metrics[f"pipeline_due_{win}m"] = float(snap_rows.loc[due_mask, "pipeline_primary"].sum())
+        snap_metrics[f"pipeline_stage_weighted_due_{win}m"] = float(
+            snap_rows.loc[due_mask, "pipeline_stage_weighted_primary"].sum()
+        )
+        snap_metrics[f"pipeline_slip_adjusted_due_{win}m"] = float(
+            snap_rows.loc[slip_mask, "pipeline_primary"].sum()
+        )
+
+    summary_row = summary_features.get(latest_snapshot, {})
+    actuals_lookup = actuals_series.to_dict()
+    first_month = actuals_series.index.min()
+    snapshot_for_lags = latest_snapshot - pd.DateOffset(months=1)
+
+    lag_months = [snapshot_for_lags - pd.DateOffset(months=i) for i in range(0, 12)]
+    lag_values = [np.nan if actuals_lookup.get(m) is None else actuals_lookup.get(m) for m in lag_months]
+    lag_1 = lag_values[0]
+    lag_2 = lag_values[1] if len(lag_values) > 1 else np.nan
+    lag_3 = lag_values[2] if len(lag_values) > 2 else np.nan
+    roll_mean_3 = safe_nanmean(lag_values[:3])
+    roll_mean_6 = safe_nanmean(lag_values[:6])
+    roll_mean_12 = safe_nanmean(lag_values[:12])
+    avg_actuals_12 = roll_mean_12
+    trend_idx = month_diff(snapshot_for_lags, first_month)
+
+    summary_primary = summary_row.get("Sum_Quantity") if feature_mode == "quantity" else summary_row.get("Sum_Total_Price")
+    if summary_primary is None:
+        summary_primary = np.nan
+    summary_primary_coverage = (
+        summary_primary / avg_actuals_12 if avg_actuals_12 and not np.isnan(avg_actuals_12) else np.nan
+    )
+    summary_payload = {f"summary_{key}": summary_row.get(key, np.nan) for key in SUMMARY_FEATURE_COLS}
+
+    try:
+        snap_slice = pipeline_keyed.xs(latest_snapshot, level=0)
+    except KeyError:
+        snap_slice = pd.DataFrame()
+    snap_qty = snap_slice["pipeline_qty"].to_dict() if not snap_slice.empty else {}
+    snap_factored_qty = snap_slice["pipeline_factored_qty"].to_dict() if not snap_slice.empty else {}
+    snap_factored_revenue = snap_slice["pipeline_factored_revenue"].to_dict() if not snap_slice.empty else {}
+    snap_stage_weighted_qty = snap_slice["pipeline_stage_weighted_qty"].to_dict() if not snap_slice.empty else {}
+    snap_stage_weighted_revenue = snap_slice["pipeline_stage_weighted_revenue"].to_dict() if not snap_slice.empty else {}
+
+    prior_snapshot = latest_snapshot - pd.DateOffset(months=1)
+    try:
+        prior_slice = pipeline_keyed.xs(prior_snapshot, level=0)
+    except KeyError:
+        prior_slice = pd.DataFrame()
+    prior_factored_qty = prior_slice["pipeline_factored_qty"].to_dict() if not prior_slice.empty else {}
+    prior_factored_revenue = prior_slice["pipeline_factored_revenue"].to_dict() if not prior_slice.empty else {}
+
+    rows = []
+    base_target = snapshot_for_lags + pd.DateOffset(months=1)
+    for step in range(1, forecast_horizon + 1):
+        target_month = (base_target + pd.DateOffset(months=step - 1)).to_period("M").to_timestamp()
+        months_ahead = month_diff(target_month, latest_snapshot)
+        if months_ahead < 0:
+            continue
+        pipeline_qty = float(snap_qty.get(target_month, 0.0))
+        pipeline_factored_qty = float(snap_factored_qty.get(target_month, 0.0))
+        pipeline_factored_revenue = float(snap_factored_revenue.get(target_month, 0.0))
+        pipeline_stage_weighted_qty = float(snap_stage_weighted_qty.get(target_month, 0.0))
+        pipeline_stage_weighted_revenue = float(snap_stage_weighted_revenue.get(target_month, 0.0))
+        pipeline_primary = pipeline_factored_qty if feature_mode == "quantity" else pipeline_factored_revenue
+        pipeline_stage_weighted_primary = (
+            pipeline_stage_weighted_qty if feature_mode == "quantity" else pipeline_stage_weighted_revenue
+        )
+        prior_primary = float(
+            prior_factored_qty.get(target_month, 0.0)
+            if feature_mode == "quantity"
+            else prior_factored_revenue.get(target_month, 0.0)
+        )
+        delta_pipeline = pipeline_primary - prior_primary
+        pct_delta_pipeline = delta_pipeline / prior_primary if prior_primary not in (0.0, np.nan) else np.nan
+        pipeline_coverage = (
+            pipeline_primary / avg_actuals_12 if avg_actuals_12 and not np.isnan(avg_actuals_12) else np.nan
+        )
+        rows.append(
+            {
+                "snapshot_month": latest_snapshot,
+                "target_month": target_month,
+                "months_ahead": months_ahead,
+                "target_month_num": target_month.month,
+                "lag_1": lag_1,
+                "lag_2": lag_2,
+                "lag_3": lag_3,
+                "roll_mean_3": roll_mean_3,
+                "roll_mean_6": roll_mean_6,
+                "roll_mean_12": roll_mean_12,
+                "trend_idx": trend_idx,
+                "pipeline_qty": pipeline_qty,
+                "pipeline_factored_qty": pipeline_factored_qty,
+                "pipeline_factored_revenue": pipeline_factored_revenue,
+                "pipeline_stage_weighted_qty": pipeline_stage_weighted_qty,
+                "pipeline_stage_weighted_revenue": pipeline_stage_weighted_revenue,
+                "pipeline_primary": pipeline_primary,
+                "pipeline_stage_weighted_primary": pipeline_stage_weighted_primary,
+                "prior_pipeline_primary": prior_primary,
+                "delta_pipeline": delta_pipeline,
+                "pct_delta_pipeline": pct_delta_pipeline,
+                "pipeline_coverage": pipeline_coverage,
+                "pipeline_slip_adjusted_primary": float(slip_target_sum.get(target_month, 0.0)),
+                "pipeline_due_1m": snap_metrics.get("pipeline_due_1m", np.nan),
+                "pipeline_due_2m": snap_metrics.get("pipeline_due_2m", np.nan),
+                "pipeline_due_3m": snap_metrics.get("pipeline_due_3m", np.nan),
+                "pipeline_stage_weighted_due_1m": snap_metrics.get("pipeline_stage_weighted_due_1m", np.nan),
+                "pipeline_stage_weighted_due_2m": snap_metrics.get("pipeline_stage_weighted_due_2m", np.nan),
+                "pipeline_stage_weighted_due_3m": snap_metrics.get("pipeline_stage_weighted_due_3m", np.nan),
+                "pipeline_slip_adjusted_due_1m": snap_metrics.get("pipeline_slip_adjusted_due_1m", np.nan),
+                "pipeline_slip_adjusted_due_2m": snap_metrics.get("pipeline_slip_adjusted_due_2m", np.nan),
+                "pipeline_slip_adjusted_due_3m": snap_metrics.get("pipeline_slip_adjusted_due_3m", np.nan),
+                "slippage_months": snap_metrics.get("slippage_months", np.nan),
+                "summary_primary": summary_primary,
+                "summary_primary_coverage": summary_primary_coverage,
+                **summary_payload,
+            }
+        )
+
+    return pd.DataFrame(rows)

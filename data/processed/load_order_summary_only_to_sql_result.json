@@ -1,6 +1,6 @@
 {
-  "run_id": "RUN_20260304_125834Z",
-  "row_count": 4,
-  "load_batch_id": "b9faa40a-7f3a-4cb3-a024-2977f40851b6",
+  "run_id": "RUN_20260306_183142Z",
+  "row_count": 2,
+  "load_batch_id": "224d7f8b-fc2b-4cef-9e19-b0a8ec87f2d7",
   "order_file": "order_search_summary.parquet"
 }

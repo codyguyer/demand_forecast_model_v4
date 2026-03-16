@@ -1,6 +1,7 @@
 import argparse
 import json
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -26,13 +27,22 @@ DEFAULT_CLOSED_OPPS_FILE = BASE / "data" / "raw" / "salesforce" / "closed_opport
 DEFAULT_CLOSED_OPPS_DIR = BASE / "data" / "raw" / "salesforce" / "Closed Opportunities"
 DEFAULT_MERGED_GLOB = "Merged Salesforce Pipeline *.xlsx"
 LOGGER = logging.getLogger(__name__)
+CANONICAL_RENAMES = [
+    (re.compile(r"folding kennels", flags=re.IGNORECASE), "Space Savers"),
+    (re.compile(r"artisan casework", flags=re.IGNORECASE), "Artizan Casework"),
+]
 
 
 def s(v):
     if pd.isna(v):
         return None
     t = str(v).strip()
-    return t or None
+    if not t:
+        return None
+    for pattern, replacement in CANONICAL_RENAMES:
+        if pattern.search(t):
+            return replacement
+    return t
 
 
 def _read_excel_with_retries(path: Path, retries: int = 3, sleep_seconds: float = 1.0) -> pd.DataFrame:
@@ -57,6 +67,19 @@ def d(v, month=False):
     if month:
         x = x.to_period("M").to_timestamp()
     return x.date()
+
+
+def _canonicalize_payload_obj(obj):
+    if isinstance(obj, dict):
+        return {k: _canonicalize_payload_obj(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_canonicalize_payload_obj(v) for v in obj]
+    if isinstance(obj, str):
+        for pattern, replacement in CANONICAL_RENAMES:
+            if pattern.search(obj):
+                return replacement
+        return obj
+    return obj
 
 
 def connect(server, database, driver):
@@ -190,7 +213,7 @@ def load_salesforce_rows(summary_file: Path, merged_files, reference_file: Path,
 def build_monthly_rows(summary_df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
     rows = []
     for ix, r in summary_df.iterrows():
-        payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
+        payload = _canonicalize_payload_obj({k: (None if pd.isna(v) else v) for k, v in r.items()})
         rows.append(
             (
                 source_file,
@@ -208,7 +231,7 @@ def build_monthly_rows(summary_df: pd.DataFrame, source_file: str, batch_id: uui
 def build_pipeline_rows(df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
     rows = []
     for ix, r in df.iterrows():
-        payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
+        payload = _canonicalize_payload_obj({k: (None if pd.isna(v) else v) for k, v in r.items()})
         rows.append(
             (
                 source_file,
@@ -243,7 +266,7 @@ def build_reference_rows(ref_df: pd.DataFrame, source_file: str, batch_id: uuid.
 def build_closed_rows(closed_df: pd.DataFrame, source_file: str, batch_id: uuid.UUID):
     rows = []
     for ix, r in closed_df.iterrows():
-        payload = {k: (None if pd.isna(v) else v) for k, v in r.items()}
+        payload = _canonicalize_payload_obj({k: (None if pd.isna(v) else v) for k, v in r.items()})
         rows.append(
             (
                 source_file,

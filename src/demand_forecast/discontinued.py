@@ -9,12 +9,82 @@ from .data_prep import normalize_code
 
 
 DEFAULT_RELATIVE_PATH = Path("config") / "discontinued_sku_pairs.csv"
+DEFAULT_CATALOG_PATH = Path("data") / "raw" / "product_catalog_master.xlsx"
 
 
-def load_discontinued_sku_map(base_dir: Path) -> Dict[Tuple[str, str], str]:
+def normalize_forecast_status(value: object) -> str:
+    if pd.isna(value):
+        return "active"
+    status = str(value or "").strip().lower()
+    if not status:
+        return "active"
+    if status not in {"active", "archived"}:
+        raise ValueError(f"Unsupported forecast_status value: {value!r}")
+    return status
+
+
+def normalize_catalog_forecast_status(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    if "forecast_status" not in out.columns:
+        out["forecast_status"] = "active"
+    out["forecast_status"] = out["forecast_status"].apply(normalize_forecast_status)
+    return out
+
+
+def _catalog_archive_map(df: pd.DataFrame) -> Dict[Tuple[str, str], str]:
+    normalized = normalize_catalog_forecast_status(df)
+    required = {"group_key", "business_unit_code", "forecast_status"}
+    missing = required - set(normalized.columns)
+    if missing:
+        raise ValueError(
+            f"Product catalog missing required archive columns: {sorted(missing)}"
+        )
+    out: Dict[Tuple[str, str], str] = {}
+    archived = normalized[normalized["forecast_status"] == "archived"]
+    for _, row in archived.iterrows():
+        product = normalize_code(row.get("group_key"))
+        division = normalize_code(row.get("business_unit_code"))
+        if product and division:
+            out[(product, division)] = "archived"
+    return out
+
+
+def _catalog_controlled_keys(df: pd.DataFrame) -> set[Tuple[str, str]]:
+    normalized = normalize_catalog_forecast_status(df)
+    required = {"group_key", "business_unit_code"}
+    missing = required - set(normalized.columns)
+    if missing:
+        raise ValueError(
+            f"Product catalog missing required archive key columns: {sorted(missing)}"
+        )
+    keys: set[Tuple[str, str]] = set()
+    for _, row in normalized.iterrows():
+        product = normalize_code(row.get("group_key"))
+        division = normalize_code(row.get("business_unit_code"))
+        if product and division:
+            keys.add((product, division))
+    return keys
+
+
+def load_discontinued_sku_map(
+    base_dir: Path,
+    catalog_df: pd.DataFrame | None = None,
+) -> Dict[Tuple[str, str], str]:
+    out: Dict[Tuple[str, str], str] = {}
+    catalog_controlled_keys: set[Tuple[str, str]] = set()
+    if catalog_df is not None:
+        catalog_controlled_keys = _catalog_controlled_keys(catalog_df)
+        out.update(_catalog_archive_map(catalog_df))
+    else:
+        catalog_path = base_dir / DEFAULT_CATALOG_PATH
+        if catalog_path.exists():
+            catalog_df = pd.read_excel(catalog_path)
+            catalog_controlled_keys = _catalog_controlled_keys(catalog_df)
+            out.update(_catalog_archive_map(catalog_df))
+
     path = base_dir / DEFAULT_RELATIVE_PATH
     if not path.exists():
-        return {}
+        return out
     df = pd.read_csv(path)
     required = {"product_code", "bu_code"}
     missing = required - set(df.columns)
@@ -22,12 +92,11 @@ def load_discontinued_sku_map(base_dir: Path) -> Dict[Tuple[str, str], str]:
         raise ValueError(
             f"Discontinued SKU file missing required columns: {sorted(missing)} ({path})"
         )
-    out: Dict[Tuple[str, str], str] = {}
     for _, row in df.iterrows():
         product = normalize_code(row.get("product_code"))
         division = normalize_code(row.get("bu_code"))
         reason = str(row.get("reason") or "discontinued").strip()
-        if product and division:
+        if product and division and (product, division) not in out and (product, division) not in catalog_controlled_keys:
             out[(product, division)] = reason
     return out
 

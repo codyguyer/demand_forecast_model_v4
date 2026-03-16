@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+
+from src.demand_forecast.discontinued import (
+    load_discontinued_sku_map,
+    normalize_catalog_forecast_status,
+)
+import scripts.sql.load_product_catalog_bu_to_sql as load_product_catalog_bu_to_sql
+import scripts.sql.load_to_sql_server as load_to_sql_server
+
+
+class TestArchiveStatusControls(unittest.TestCase):
+    def test_catalog_archived_rows_drive_exclusion(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            catalog_dir = base / "data" / "raw"
+            catalog_dir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame(
+                [
+                    {"group_key": "A-095-12-930-166", "business_unit_code": "D100", "forecast_status": "archived"},
+                    {"group_key": "204", "business_unit_code": "D100", "forecast_status": ""},
+                ]
+            ).to_excel(catalog_dir / "product_catalog_master.xlsx", index=False)
+
+            archived = load_discontinued_sku_map(base)
+
+        self.assertEqual(archived, {("A-095-12-930-166", "D100"): "archived"})
+
+    def test_catalog_status_overrides_legacy_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            catalog_dir = base / "data" / "raw"
+            config_dir = base / "config"
+            catalog_dir.mkdir(parents=True, exist_ok=True)
+            config_dir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame(
+                [
+                    {"group_key": "204", "business_unit_code": "D100", "forecast_status": "active"},
+                    {"group_key": "A-095-12-930-166", "business_unit_code": "D100", "forecast_status": "archived"},
+                ]
+            ).to_excel(catalog_dir / "product_catalog_master.xlsx", index=False)
+            pd.DataFrame(
+                [
+                    {"product_code": "204", "bu_code": "D100", "reason": "legacy-discontinued"},
+                    {"product_code": "225", "bu_code": "D100", "reason": "legacy-discontinued"},
+                ]
+            ).to_csv(config_dir / "discontinued_sku_pairs.csv", index=False)
+
+            archived = load_discontinued_sku_map(base)
+
+        self.assertNotIn(("204", "D100"), archived)
+        self.assertEqual(archived[("A-095-12-930-166", "D100")], "archived")
+        self.assertEqual(archived[("225", "D100")], "legacy-discontinued")
+
+    def test_bu_catalog_loader_defaults_blank_status_to_active(self) -> None:
+        raw = pd.DataFrame(
+            [
+                {
+                    "group_key": "204",
+                    "business_unit_code": "D100",
+                    "business_unit_name": "Medical",
+                    "sku_list": "Prod_204",
+                    "product_family": "Medical Tables",
+                    "marketing_manager": "Owner",
+                    "salesforce_feature_mode": "quantity",
+                    "forecast_status": "",
+                },
+                {
+                    "group_key": "A-095-12-930-166",
+                    "business_unit_code": "D100",
+                    "business_unit_name": "Medical",
+                    "sku_list": "Prod_930",
+                    "product_family": "Medical Tables",
+                    "marketing_manager": "Owner",
+                    "salesforce_feature_mode": "quantity",
+                    "forecast_status": "archived",
+                },
+            ]
+        )
+
+        normalized = load_product_catalog_bu_to_sql.normalize(raw)
+
+        self.assertEqual(
+            normalized["forecast_status"].tolist(),
+            ["active", "archived"],
+        )
+
+    def test_dim_product_load_uses_catalog_driven_active_flag(self) -> None:
+        data = {
+            "catalog": pd.DataFrame(
+                [
+                    {
+                        "group_key": "204",
+                        "business_unit_code": "D100",
+                        "business_unit_name": "Medical",
+                        "sku_list": "Prod_204",
+                        "product_family": "Medical Tables",
+                        "marketing_manager": "Owner",
+                        "salesforce_feature_mode": "quantity",
+                        "forecast_status": "active",
+                    },
+                    {
+                        "group_key": "A-095-12-930-166",
+                        "business_unit_code": "D100",
+                        "business_unit_name": "Medical",
+                        "sku_list": "Prod_930",
+                        "product_family": "Medical Tables",
+                        "marketing_manager": "Owner",
+                        "salesforce_feature_mode": "quantity",
+                        "forecast_status": "archived",
+                    },
+                ]
+            ),
+            "actuals": pd.DataFrame({"Division": ["D100"]}),
+        }
+        captured_rows: list[list[tuple]] = []
+
+        def capture_many(cur, sql: str, rows: list[tuple]) -> None:
+            captured_rows.append(rows)
+
+        with patch.object(load_to_sql_server, "many", side_effect=capture_many):
+            load_to_sql_server.load_dimensions(cur=object(), data=data)
+
+        prod_rows = captured_rows[1]
+        self.assertEqual(prod_rows[0][6], 1)
+        self.assertEqual(prod_rows[1][6], 0)
+        self.assertEqual(prod_rows[0][14], "active")
+        self.assertEqual(prod_rows[1][14], "archived")
+
+
+class TestArchiveStatusNormalization(unittest.TestCase):
+    def test_missing_forecast_status_column_defaults_to_active(self) -> None:
+        out = normalize_catalog_forecast_status(
+            pd.DataFrame({"group_key": ["204"], "business_unit_code": ["D100"]})
+        )
+        self.assertEqual(out.loc[0, "forecast_status"], "active")
+
+
+if __name__ == "__main__":
+    unittest.main()

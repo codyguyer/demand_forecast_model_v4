@@ -29,7 +29,7 @@ DEFAULT_SKU_PAIRS = [
     "M9-050:D200",
     "Casework:D100",
     "Casework:D300",
-    "Artisan Casework:D200",
+    "Artizan Casework:D200",
     "Synthesis Casework:D200",
     "Preva:D200",
     "255:D300",

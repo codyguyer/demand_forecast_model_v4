@@ -22,7 +22,9 @@ NUMERIC_COLUMNS = [
 DATE_COLUMNS = [
     "month",
     "close_date_expected",
+    "created_date",
     "last_modified_date",
+    "last_stage_change_date",
     "demand_planning_last_modified",
     "demand_planning_need_by_date",
 ]

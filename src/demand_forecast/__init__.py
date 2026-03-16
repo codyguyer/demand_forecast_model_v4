@@ -18,6 +18,7 @@ from .data_prep import (
 )
 from .exog import (
     build_feature_frame,
+    build_future_frame,
     filter_pipeline_product,
     filter_summary_product,
     load_pipeline_history,
@@ -65,6 +66,7 @@ __all__ = [
     "sba_forecast_value",
     "weighted_mae",
     "build_feature_frame",
+    "build_future_frame",
     "filter_pipeline_product",
     "filter_summary_product",
     "load_pipeline_history",

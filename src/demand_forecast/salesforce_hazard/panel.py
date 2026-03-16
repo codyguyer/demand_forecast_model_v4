@@ -40,8 +40,9 @@ def _derive_is_won(df_closed: pd.DataFrame) -> pd.Series:
     for col in ("is_won", "Closed_Won", "closed_won"):
         if col in df_closed.columns:
             return df_closed[col].astype(bool)
-    if "Stage" in df_closed.columns:
-        return df_closed["Stage"].astype(str).str.strip().eq("8-PO In House")
+    for col in ("Stage", "stage"):
+        if col in df_closed.columns:
+            return df_closed[col].astype(str).str.strip().eq("8-PO In House")
     return pd.Series([False] * len(df_closed))
 
 
@@ -108,6 +109,10 @@ def _dedupe_monthly(df: pd.DataFrame) -> pd.DataFrame:
                 LOGGER.info("Wrote duplicate review CSV to %s", review_path)
 
     def aggregate(group: pd.DataFrame) -> pd.Series:
+        if "month" in group.columns:
+            snapshot_dates = pd.to_datetime(group["month"], errors="coerce")
+            if snapshot_dates.notna().any():
+                group = group.loc[snapshot_dates == snapshot_dates.max()].copy()
         result = {}
         for col in sum_cols:
             result[col] = pd.to_numeric(group[col], errors="coerce").sum()
@@ -135,17 +140,27 @@ def _dedupe_monthly(df: pd.DataFrame) -> pd.DataFrame:
             result["stage"] = group.loc[idx, "stage"]
         if "created_date" in group.columns:
             result["created_date"] = group.loc[idx, "created_date"]
+        if "account_name" in group.columns:
+            result["account_name"] = group.loc[idx, "account_name"]
+        if "opportunity_name" in group.columns:
+            result["opportunity_name"] = group.loc[idx, "opportunity_name"]
         if "opportunity_owner" in group.columns:
             result["opportunity_owner"] = group.loc[idx, "opportunity_owner"]
+        if "opportunity_id" in group.columns:
+            result["opportunity_id"] = group.loc[idx, "opportunity_id"]
         if "opp_key_day" in group.columns:
             result["opp_key_day"] = group.loc[idx, "opp_key_day"]
         if "opp_key_month" in group.columns:
             result["opp_key_month"] = group.loc[idx, "opp_key_month"]
+        if "opp_key_fallback_day" in group.columns:
+            result["opp_key_fallback_day"] = group.loc[idx, "opp_key_fallback_day"]
+        if "opp_key_fallback_month" in group.columns:
+            result["opp_key_fallback_month"] = group.loc[idx, "opp_key_fallback_month"]
         return pd.Series(result)
 
     grouped = (
-        df.groupby(["opp_key", "product_code", "snapshot_month"], dropna=False)
-        .apply(aggregate)
+        df.groupby(["opp_key", "product_code", "snapshot_month"], dropna=False, group_keys=False)
+        .apply(aggregate, include_groups=False)
         .reset_index()
     )
     return grouped

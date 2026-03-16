@@ -76,6 +76,11 @@ FROM dbo.vw_forecast_upload_monthly
 GROUP BY forecast_version;
 ```
 
+Archive policy:
+- Set `forecast_status = archived` in `product_catalog_master.xlsx` to retire a Product/BU from forecasting.
+- Archived Product/BU rows remain in master/history tables, but are excluded from new forecast runs and from `dbo.vw_forecast_upload_monthly`.
+- Set `forecast_status` back to `active` (or blank) and rerun the catalog load + forecast pipeline to unarchive.
+
 ## Optional Sign-off Report
 ```bash
 python -m scripts.sql.phase6_signoff_report --run-id "<RUN_ID>" --sku-pairs "204:D100,224:D100"

@@ -64,6 +64,7 @@ BEGIN
         marketing_manager NVARCHAR(100) NULL,
         salesforce_feature_mode NVARCHAR(50) NULL,
         sku_list NVARCHAR(MAX) NULL,
+        forecast_status NVARCHAR(20) NOT NULL CONSTRAINT DF_dim_product_forecast_status DEFAULT (N'active'),
         is_active BIT NOT NULL CONSTRAINT DF_dim_product_is_active DEFAULT (1),
         created_at_utc DATETIME2(0) NOT NULL CONSTRAINT DF_dim_product_created DEFAULT (SYSUTCDATETIME()),
         updated_at_utc DATETIME2(0) NOT NULL CONSTRAINT DF_dim_product_updated DEFAULT (SYSUTCDATETIME())
@@ -75,6 +76,8 @@ IF COL_LENGTH('dbo.dim_product', 'created_at_utc') IS NULL
     ALTER TABLE dbo.dim_product ADD created_at_utc DATETIME2(0) NOT NULL CONSTRAINT DF_dim_product_created_2 DEFAULT (SYSUTCDATETIME());
 IF COL_LENGTH('dbo.dim_product', 'updated_at_utc') IS NULL
     ALTER TABLE dbo.dim_product ADD updated_at_utc DATETIME2(0) NOT NULL CONSTRAINT DF_dim_product_updated_2 DEFAULT (SYSUTCDATETIME());
+IF COL_LENGTH('dbo.dim_product', 'forecast_status') IS NULL
+    ALTER TABLE dbo.dim_product ADD forecast_status NVARCHAR(20) NOT NULL CONSTRAINT DF_dim_product_forecast_status_2 DEFAULT (N'active');
 GO
 
 IF OBJECT_ID(N'dbo.product_bu_map', N'U') IS NULL
@@ -614,12 +617,17 @@ BEGIN
         product_family NVARCHAR(100) NULL,
         marketing_manager NVARCHAR(100) NULL,
         salesforce_feature_mode NVARCHAR(50) NULL,
+        forecast_status NVARCHAR(20) NOT NULL CONSTRAINT DF_dim_product_bu_attributes_forecast_status DEFAULT (N'active'),
         source_file NVARCHAR(260) NULL,
         load_batch_id UNIQUEIDENTIFIER NULL,
         load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_dim_product_bu_attributes_load_dtm DEFAULT (SYSUTCDATETIME()),
         CONSTRAINT PK_dim_product_bu_attributes PRIMARY KEY (product_code, bu_code)
     );
 END
+GO
+
+IF COL_LENGTH('dbo.dim_product_bu_attributes', 'forecast_status') IS NULL
+    ALTER TABLE dbo.dim_product_bu_attributes ADD forecast_status NVARCHAR(20) NOT NULL CONSTRAINT DF_dim_product_bu_attributes_forecast_status_2 DEFAULT (N'active');
 GO
 
 CREATE OR ALTER VIEW dbo.vw_marketing_forecast_monthly_2026
@@ -830,7 +838,8 @@ SELECT
     sku_list,
     product_family,
     marketing_manager,
-    salesforce_feature_mode
+    salesforce_feature_mode,
+    forecast_status
 FROM dbo.dim_product_bu_attributes;
 GO
 
@@ -1014,6 +1023,14 @@ final_rows AS (
     WHERE sir.forecast_month > va.anchor_month_start
       AND sir.selected_run_month_start = va.anchor_month_start
 ),
+active_final_rows AS (
+    SELECT fr.*
+    FROM final_rows fr
+    LEFT JOIN dbo.dim_product dp
+        ON dp.product_code = fr.product_code
+       AND (dp.business_unit_code IS NULL OR dp.business_unit_code = fr.bu_code)
+    WHERE ISNULL(CAST(dp.is_active AS INT), 1) = 1
+),
 selected_output AS (
     SELECT
         version_label,
@@ -1046,7 +1063,7 @@ selected_output AS (
         source_row_number,
         load_batch_id,
         load_dtm
-    FROM final_rows
+    FROM active_final_rows
 )
 SELECT
     CONCAT(
