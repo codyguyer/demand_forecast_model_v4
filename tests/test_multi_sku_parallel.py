@@ -131,6 +131,7 @@ class TestMultiSkuParallelHelpers(unittest.TestCase):
                 self.pvalues = pd.Series([0.05])
                 self.aic = 1.0
                 self.bic = 2.0
+                self.resid = pd.Series(np.random.default_rng(0).standard_normal(30))
 
             def get_forecast(self, steps, exog=None):
                 return _Forecast(exog.index if exog is not None else pd.RangeIndex(steps))

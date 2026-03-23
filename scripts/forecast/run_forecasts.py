@@ -7,6 +7,7 @@ import argparse
 import ast
 import io
 import json
+import logging
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -83,9 +84,13 @@ from src.demand_forecast.stage_outputs import (
 from src.demand_forecast.observability import write_stage_metrics
 
 
+logger = logging.getLogger(__name__)
+
 # ===========================
 # CONFIG
 # ===========================
+
+EXOG_DECAY_CUTOFF_MONTHS = 3  # forward-fill beyond this triggers stale exog warning
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 SALESFORCE_RAW_DIR = BASE_DIR / "data" / "raw" / "salesforce"
@@ -150,7 +155,7 @@ EPSILON_IMPROVEMENT_ABS = 10.0
 IMPROVEMENT_PCT = 0.05
 ROCV_TOLERANCE_PCT = 0.10
 SBA_ALPHA = 0.1
-BLEND_SOFTMAX_TAU = 0.10
+BLEND_SOFTMAX_TAU = 0.30
 BLEND_EPS = 1e-9
 BLEND_MODEL_NAME = "BLENDED_SOFTMAX"
 HOLDOUT_TS_CSV = BASE_DIR / "data" / "processed" / "holdout_forecast_actuals.csv"
@@ -395,7 +400,19 @@ def _softmax_weights_from_wape(wape_by_family: Dict[str, float], tau: float) -> 
     total = sum(weights.values())
     if total <= BLEND_EPS:
         return {}
-    return {fam: w / total for fam, w in weights.items()}
+    normalized = {fam: w / total for fam, w in weights.items()}
+
+    # Guardrail: warn when a single family is dominant (>95% weight)
+    if normalized:
+        max_fam = max(normalized, key=normalized.get)
+        if normalized[max_fam] > 0.95:
+            logger.warning(
+                "Dominant blend weight: %s receives %.1f%% weight (tau=%.2f). "
+                "Ensemble diversification is minimal.",
+                max_fam, normalized[max_fam] * 100, tau,
+            )
+
+    return normalized
 
 
 def _add_holdout_horizon(df: pd.DataFrame) -> pd.DataFrame:
@@ -1417,6 +1434,18 @@ def _build_exog_frames(exog_series: Optional[pd.Series],
     if missing_before > 0 and missing_after > 0:
         # still missing future exog; skip this variant
         return None, None
+
+    # Stale exog warning: count how many forward-filled months exceed cutoff
+    if missing_before > 0:
+        ffill_months = int(missing_before)
+        if ffill_months > EXOG_DECAY_CUTOFF_MONTHS:
+            reg_name = exog_series.name or "regressor"
+            logger.warning(
+                "stale_exog: forward-fill extends %d months for %s "
+                "(cutoff=%d). Signal is stale beyond month %d.",
+                ffill_months, reg_name, EXOG_DECAY_CUTOFF_MONTHS,
+                EXOG_DECAY_CUTOFF_MONTHS,
+            )
 
     return X_train, X_future
 

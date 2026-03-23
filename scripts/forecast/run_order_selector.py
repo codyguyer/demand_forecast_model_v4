@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -24,6 +24,11 @@ from src.demand_forecast.metrics import (
     weighted_mae as _weighted_mae,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.diagnostics import (
+    apply_residual_penalty,
+    residual_summary,
+    stationarity_tests,
+)
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
@@ -250,16 +255,31 @@ def build_order_grid(
     d: int = DEFAULT_D,
     D: int = DEFAULT_D_SEASONAL,
     m: int = SEASONAL_PERIOD,
+    d_values: Optional[List[int]] = None,
+    D_values: Optional[List[int]] = None,
 ) -> List[Tuple[Tuple[int, int, int], Tuple[int, int, int, int]]]:
-    """Enumerate (p,d,q)(P,D,Q,m) combinations."""
+    """Enumerate (p,d,q)(P,D,Q,m) combinations.
+
+    Parameters
+    ----------
+    d_values : list of int, optional
+        If provided, overrides the scalar ``d`` with multiple values to search.
+    D_values : list of int, optional
+        If provided, overrides the scalar ``D`` with multiple values to search.
+    """
+    d_list = d_values if d_values is not None else [d]
+    D_list = D_values if D_values is not None else [D]
+
     orders = []
-    for p in range(max_p + 1):
-        for q in range(max_q + 1):
-            for P in range(max_P + 1):
-                for Q in range(max_Q + 1):
-                    if (p, d, q) == (0, 0, 0) and (P, D, Q, m) == (0, 0, 0, m):
-                        continue
-                    orders.append(((p, d, q), (P, D, Q, m)))
+    for d_val in d_list:
+        for D_val in D_list:
+            for p in range(max_p + 1):
+                for q in range(max_q + 1):
+                    for P in range(max_P + 1):
+                        for Q in range(max_Q + 1):
+                            if (p, d_val, q) == (0, 0, 0) and (P, D_val, Q, m) == (0, 0, 0, m):
+                                continue
+                            orders.append(((p, d_val, q), (P, D_val, Q, m)))
     return orders
 
 
@@ -318,6 +338,11 @@ def evaluate_sarimax_order(
         "rocv_MAE": np.nan,
         "AIC": np.nan,
         "BIC": np.nan,
+        "lb_pvalue": np.nan,
+        "lb_pass": True,
+        "arch_pvalue": np.nan,
+        "arch_pass": True,
+        "residual_clean": True,
     }
 
     y_clean, exog_clean = _clean_series_and_exog(y, exog)
@@ -345,6 +370,9 @@ def evaluate_sarimax_order(
     # Information criteria
     aic = fit_res.aic
     bic = fit_res.bic
+
+    # Residual diagnostics
+    resid_diag = residual_summary(fit_res.resid)
 
     # Rolling-origin CV
     n_obs = len(y_clean)
@@ -374,13 +402,21 @@ def evaluate_sarimax_order(
 
     rocv_mae = np.nanmean(rocv_maes) if rocv_maes else np.nan
 
+    # Apply soft penalty: prefer models with clean residuals when MAE is similar
+    penalized_rocv = apply_residual_penalty(rocv_mae, resid_diag) if np.isfinite(rocv_mae) else rocv_mae
+
     results.update(
         {
             "converged": True,
             "in_sample_MAE": in_sample_mae,
-            "rocv_MAE": rocv_mae,
+            "rocv_MAE": penalized_rocv,
             "AIC": aic,
             "BIC": bic,
+            "lb_pvalue": resid_diag["lb_pvalue"],
+            "lb_pass": resid_diag["lb_pass"],
+            "arch_pvalue": resid_diag["arch_pvalue"],
+            "arch_pass": resid_diag["arch_pass"],
+            "residual_clean": resid_diag["residual_clean"],
         }
     )
     return results
@@ -431,9 +467,18 @@ def evaluate_holdout_horizon(
 def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None):
     """
     Grid-search SARIMA/SARIMAX orders for a single SKU.
-    Returns (df_results, best_row_dict or None).
+    Uses stationarity tests to inform d and D search values.
+    Returns (df_results, best_row_dict or None, stationarity_info).
     """
-    order_grid = build_order_grid()
+    stat_info = stationarity_tests(y, seasonal_period=SEASONAL_PERIOD)
+    rec_d = stat_info["recommended_d"]
+    rec_D = stat_info["recommended_D"]
+
+    # Search both the recommended value and the alternative to let data decide
+    d_search = sorted(set([rec_d, DEFAULT_D]))
+    D_search = sorted(set([rec_D, DEFAULT_D_SEASONAL]))
+
+    order_grid = build_order_grid(d_values=d_search, D_values=D_search)
     all_results = []
     for order, seasonal_order in order_grid:
         metrics = evaluate_sarimax_order(y, exog, order, seasonal_order)
@@ -444,7 +489,7 @@ def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None)
     if df_valid.empty:
         df_valid = df_results[df_results["converged"]].copy()
     if df_valid.empty:
-        return df_results, None
+        return df_results, None, stat_info
 
     df_valid = df_valid.sort_values(["rocv_MAE", "in_sample_MAE"], ascending=[True, True])
     top_candidates = df_valid.head(TOP_N_CANDIDATES).copy()
@@ -471,7 +516,7 @@ def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None)
     else:
         best_row = top_candidates.iloc[0].to_dict()
 
-    return df_results, best_row
+    return df_results, best_row, stat_info
 
 
 # --------------------------------------------------
@@ -584,7 +629,7 @@ def _evaluate_sku_group(
         if len(y) < MIN_SERIES_LENGTH:
             return _error_result_row(prod, div, f"Too short (<{MIN_SERIES_LENGTH})")
 
-        all_results, best = select_best_model_for_sku(y, exog)
+        all_results, best, stat_info = select_best_model_for_sku(y, exog)
         if best is None:
             return _error_result_row(prod, div, "No converged models")
 
@@ -599,6 +644,10 @@ def _evaluate_sku_group(
             "Chosen_Holdout_MAE": best.get("holdout_MAE", np.nan),
             "Chosen_AIC": best.get("AIC", np.nan),
             "Chosen_BIC": best.get("BIC", np.nan),
+            "ADF_pvalue": stat_info.get("adf_pvalue", np.nan),
+            "KPSS_pvalue": stat_info.get("kpss_pvalue", np.nan),
+            "Recommended_d": stat_info.get("recommended_d", np.nan),
+            "Recommended_D": stat_info.get("recommended_D", np.nan),
         }
     except Exception as exc:
         return _error_result_row(prod, div, f"Worker error: {exc}")

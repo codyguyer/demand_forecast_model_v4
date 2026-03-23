@@ -75,6 +75,12 @@ from src.demand_forecast.metrics import (
     sba_forecast_value,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.diagnostics import (
+    classify_demand_pattern as _classify_demand,
+    compute_vif as _compute_vif,
+    regressor_correlation_matrix as _regressor_corr_matrix,
+    residual_summary as _residual_summary,
+)
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
@@ -178,7 +184,7 @@ DA_CLOSE_MAE_TOL = 0.05
 BASELINE_MAE_ZERO_EPS = 1e-9  # treat MAE at or below this as effectively zero
 ETS_SEASONAL_PERIODS = 12     # monthly data
 SBA_ALPHA = 0.1
-BLEND_SOFTMAX_TAU = 0.10
+BLEND_SOFTMAX_TAU = 0.30
 BLEND_EPS = 1e-9
 BLEND_MODEL_NAME = "BLENDED_SOFTMAX"
 SQL_DEFAULTS = load_sql_defaults()
@@ -1568,6 +1574,9 @@ def evaluate_single_model(
         except Exception:
             pass
 
+        # Residual diagnostics
+        resid_diag = _residual_summary(res.resid)
+
         metrics = {
             "Model": model_name,
             "Test_MAE": safe_mae(y_test.values, y_pred.values) if not y_pred.isna().all() else 1e9,
@@ -1579,6 +1588,11 @@ def evaluate_single_model(
             "Regressor_pvalue": reg_pval,
             "Regressor_corr_pearson": corr_pearson,
             "Regressor_corr_spearman": corr_spearman,
+            "LB_pvalue": resid_diag["lb_pvalue"],
+            "LB_pass": resid_diag["lb_pass"],
+            "ARCH_pvalue": resid_diag["arch_pvalue"],
+            "ARCH_pass": resid_diag["arch_pass"],
+            "Residual_clean": resid_diag["residual_clean"],
         }
         if not return_holdout:
             return metrics
@@ -1623,6 +1637,9 @@ def evaluate_single_model(
 
         rocv_mae = rolling_origin_cv_precomputed(rocv_spec, order=order, seasonal_order=seasonal_order)
 
+        # Residual diagnostics
+        resid_diag = _residual_summary(res.resid)
+
         metrics = {
             "Model": model_name,
             "Test_MAE": safe_mae(y_test.values, y_pred.values),
@@ -1634,6 +1651,11 @@ def evaluate_single_model(
             "Regressor_pvalue": np.nan,
             "Regressor_corr_pearson": np.nan,
             "Regressor_corr_spearman": np.nan,
+            "LB_pvalue": resid_diag["lb_pvalue"],
+            "LB_pass": resid_diag["lb_pass"],
+            "ARCH_pvalue": resid_diag["arch_pvalue"],
+            "ARCH_pass": resid_diag["arch_pass"],
+            "Residual_clean": resid_diag["residual_clean"],
         }
         if not return_holdout:
             return metrics
@@ -2979,6 +3001,27 @@ def _build_sarimax_tasks(
             families_ran.append(family_label)
         else:
             families_skipped.append(f"{family_label}(no_col)")
+
+    # Multicollinearity logging: compute VIF and correlation matrix for top regressors
+    valid_reg_cols = []
+    for t in tasks:
+        col = f"{t['reg_name']}_l{t['lag']}"
+        if col in df_sku.columns and not t["kwargs"].get("exog_invalid", False):
+            valid_reg_cols.append(col)
+    valid_reg_cols = list(dict.fromkeys(valid_reg_cols))  # deduplicate, preserve order
+
+    if len(valid_reg_cols) >= 2:
+        try:
+            top_cols = valid_reg_cols[:5]  # VIF for top 5
+            vif_result = _compute_vif(df_sku, top_cols)
+            high_vif = {c: v for c, v in vif_result.items() if np.isfinite(v) and v > 10}
+            if high_vif:
+                sku_log(f"[DIAG] High VIF detected for {prod}/{div}: {high_vif}")
+            corr_matrix = _regressor_corr_matrix(df_sku, top_cols)
+            sku_log(f"[DIAG] Regressor correlation matrix for {prod}/{div}:\n{corr_matrix.to_string()}")
+        except Exception:
+            pass  # diagnostics should never break the pipeline
+
     return tasks, families_ran, families_skipped
 
 
@@ -3616,6 +3659,10 @@ def main():
         ranking_rows = []
         holdout_rows = []
 
+        # --- Demand pattern classification ---
+        demand_pattern = _classify_demand(y)
+        sku_log(f"  Demand pattern: {demand_pattern}")
+
         # --- Baseline model ---
         if allow_sarima:
             models_ran.append("SARIMA")
@@ -4224,7 +4271,8 @@ def main():
             "Baseline_BIC": baseline["BIC"] if baseline is not None else np.nan,
             "Chosen_AIC": chosen_aic,
             "Chosen_BIC": chosen_bic,
-            "Accepted_by_rules": accepted_by_rules
+            "Accepted_by_rules": accepted_by_rules,
+            "Demand_Pattern": demand_pattern,
         })
 
         ranking_rows_all.extend(ranking_rows)

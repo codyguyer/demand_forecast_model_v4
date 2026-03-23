@@ -9,4 +9,8 @@ model_selection:
   mae_tolerance: 0.20
   rmse_tolerance: 0.20
   rocv_hard_multiplier: 1.50
+exog:
+  decay_cutoff_months: 3
+blend:
+  softmax_tau: 0.30
 
