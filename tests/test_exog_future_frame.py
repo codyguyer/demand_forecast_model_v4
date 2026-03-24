@@ -9,6 +9,43 @@ from src.demand_forecast.exog import build_feature_frame, build_future_frame
 
 
 class TestExogFutureFrame(unittest.TestCase):
+    def test_build_feature_frame_excludes_same_month_targets_by_default(self) -> None:
+        actuals = pd.DataFrame(
+            {
+                "Month": pd.date_range("2024-01-01", periods=18, freq="MS"),
+                "Actuals": np.linspace(100, 180, 18),
+            }
+        )
+        snapshots = [pd.Timestamp("2024-12-01"), pd.Timestamp("2025-01-01"), pd.Timestamp("2025-02-01")]
+        rows = []
+        for snap in snapshots:
+            for h in range(0, 4):
+                tgt = (snap + pd.DateOffset(months=h)).to_period("M").to_timestamp()
+                rows.append(
+                    {
+                        "snapshot_month": snap,
+                        "target_month": tgt,
+                        "pipeline_qty": 10.0 + h,
+                        "pipeline_factored_qty": 9.0 + h,
+                        "pipeline_factored_revenue": 90.0 + h,
+                        "pipeline_stage_weighted_qty": 8.0 + h,
+                        "pipeline_stage_weighted_revenue": 80.0 + h,
+                        "slippage_months": 0.0,
+                    }
+                )
+        pipeline = pd.DataFrame(rows)
+
+        training = build_feature_frame(
+            actuals,
+            pipeline,
+            max_horizon=3,
+            feature_mode="quantity",
+        )
+
+        self.assertFalse(training.empty)
+        self.assertTrue((training["months_ahead"] >= 1).all())
+        self.assertNotIn(0, set(training["months_ahead"].tolist()))
+
     def test_build_future_frame_generates_horizon_rows(self) -> None:
         actuals = pd.DataFrame(
             {

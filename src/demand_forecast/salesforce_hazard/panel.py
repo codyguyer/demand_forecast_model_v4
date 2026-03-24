@@ -46,6 +46,70 @@ def _derive_is_won(df_closed: pd.DataFrame) -> pd.Series:
     return pd.Series([False] * len(df_closed))
 
 
+def _pick_closed_date(df_closed: pd.DataFrame) -> pd.Series:
+    for col in ("close_date_actual", "Close Date", "close_date", "close_date_expected"):
+        if col in df_closed.columns:
+            return pd.to_datetime(df_closed[col], errors="coerce")
+    return pd.to_datetime(pd.Series([pd.NaT] * len(df_closed)), errors="coerce")
+
+
+def _attach_point_in_time_rate(
+    snapshots: pd.DataFrame,
+    closed: pd.DataFrame,
+    snapshot_col: str,
+    closed_col: str,
+    output_col: str,
+) -> pd.DataFrame:
+    result = snapshots.copy()
+    result[output_col] = pd.NA
+    if snapshot_col not in result.columns or closed_col not in closed.columns:
+        return result
+
+    snapshot_keys = normalize_series(result[snapshot_col])
+    closed_keys = normalize_series(closed[closed_col])
+    close_dates = _pick_closed_date(closed)
+    close_month = close_dates.dt.to_period("M").dt.to_timestamp()
+    closed_prepped = pd.DataFrame(
+        {
+            "rate_key": closed_keys,
+            "close_month": close_month,
+            "is_won": closed["is_won"].astype(float),
+        }
+    )
+    closed_prepped = closed_prepped.dropna(subset=["close_month"])
+    closed_prepped = closed_prepped[closed_prepped["rate_key"].ne("")]
+    if closed_prepped.empty:
+        return result
+
+    monthly = (
+        closed_prepped.groupby(["rate_key", "close_month"], as_index=False)
+        .agg(wins=("is_won", "sum"), total=("is_won", "size"))
+        .sort_values(["rate_key", "close_month"])
+    )
+    monthly["wins_cum"] = monthly.groupby("rate_key")["wins"].cumsum()
+    monthly["total_cum"] = monthly.groupby("rate_key")["total"].cumsum()
+
+    snapshot_prepped = result.copy()
+    snapshot_prepped["rate_key"] = snapshot_keys
+    snapshot_prepped["_snapshot_row"] = range(len(snapshot_prepped))
+    snapshot_prepped = snapshot_prepped.sort_values(["rate_key", "snapshot_month"])
+
+    merged = pd.merge_asof(
+        snapshot_prepped,
+        monthly[["rate_key", "close_month", "wins_cum", "total_cum"]],
+        left_on="snapshot_month",
+        right_on="close_month",
+        by="rate_key",
+        direction="backward",
+        allow_exact_matches=False,
+    )
+    rates = merged["wins_cum"] / merged["total_cum"]
+    snapshot_prepped[output_col] = rates
+    snapshot_prepped = snapshot_prepped.sort_values("_snapshot_row")
+    result[output_col] = snapshot_prepped[output_col].values
+    return result
+
+
 def _dedupe_monthly(df: pd.DataFrame) -> pd.DataFrame:
     required = {"opp_key", "product_code", "snapshot_month"}
     missing = required - set(df.columns)
@@ -168,9 +232,8 @@ def _dedupe_monthly(df: pd.DataFrame) -> pd.DataFrame:
 
 def _compute_push_features(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    df["expected_close_month"] = pd.to_datetime(
-        df.get("expected_close_date_clean"), errors="coerce"
-    ).dt.to_period("M").dt.to_timestamp()
+    expected_close = df.get("expected_close_date_clean", pd.Series(pd.NaT, index=df.index))
+    df["expected_close_month"] = pd.to_datetime(expected_close, errors="coerce").dt.to_period("M").dt.to_timestamp()
     df["months_to_expected_close"] = (
         _month_index(df["expected_close_month"]) - _month_index(df["snapshot_month"])
     )
@@ -247,24 +310,22 @@ def build_panel(df_snapshots: pd.DataFrame, df_closed: pd.DataFrame | None = Non
             closed["product_code"] = closed["Product Code"]
 
         if "opportunity_owner" in closed.columns and "opportunity_owner" in deduped.columns:
-            closed["owner_norm"] = normalize_series(closed["opportunity_owner"])
-            deduped["owner_norm"] = normalize_series(deduped["opportunity_owner"])
-            owner_rate = (
-                closed.groupby("owner_norm")["is_won"].mean().reset_index()
-                .rename(columns={"is_won": "owner_historical_win_rate"})
+            deduped = _attach_point_in_time_rate(
+                deduped,
+                closed,
+                snapshot_col="opportunity_owner",
+                closed_col="opportunity_owner",
+                output_col="owner_historical_win_rate",
             )
-            deduped = deduped.merge(owner_rate, on="owner_norm", how="left")
-            deduped = deduped.drop(columns=["owner_norm"])
 
         if "product_code" in closed.columns and "product_code" in deduped.columns:
-            closed["product_norm"] = normalize_series(closed["product_code"])
-            deduped["product_norm"] = normalize_series(deduped["product_code"])
-            prod_rate = (
-                closed.groupby("product_norm")["is_won"].mean().reset_index()
-                .rename(columns={"is_won": "product_close_rate"})
+            deduped = _attach_point_in_time_rate(
+                deduped,
+                closed,
+                snapshot_col="product_code",
+                closed_col="product_code",
+                output_col="product_close_rate",
             )
-            deduped = deduped.merge(prod_rate, on="product_norm", how="left")
-            deduped = deduped.drop(columns=["product_norm"])
 
     panel = _compute_push_features(deduped)
     LOGGER.info("Panel rows: %d", len(panel))

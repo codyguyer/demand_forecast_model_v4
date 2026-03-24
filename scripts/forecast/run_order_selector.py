@@ -428,15 +428,30 @@ def evaluate_holdout_horizon(
         return np.nan
 
 
+def _selection_series_for_tuning(
+    y: pd.Series,
+    exog: Optional[pd.DataFrame],
+) -> Tuple[pd.Series, Optional[pd.DataFrame], bool]:
+    y_clean, exog_clean = _clean_series_and_exog(y, exog)
+    separate_eval_supported = len(y_clean) > (MIN_TRAIN_FOR_HOLDOUT + (2 * HOLDOUT_HORIZON))
+    if not separate_eval_supported:
+        return y_clean, exog_clean, False
+    tune_end = len(y_clean) - HOLDOUT_HORIZON
+    tune_y = y_clean.iloc[:tune_end]
+    tune_exog = exog_clean.iloc[:tune_end, :] if exog_clean is not None else None
+    return tune_y, tune_exog, True
+
+
 def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None):
     """
     Grid-search SARIMA/SARIMAX orders for a single SKU.
     Returns (df_results, best_row_dict or None).
     """
+    selection_y, selection_exog, supports_separate_holdout = _selection_series_for_tuning(y, exog)
     order_grid = build_order_grid()
     all_results = []
     for order, seasonal_order in order_grid:
-        metrics = evaluate_sarimax_order(y, exog, order, seasonal_order)
+        metrics = evaluate_sarimax_order(selection_y, selection_exog, order, seasonal_order)
         all_results.append(metrics)
     df_results = pd.DataFrame(all_results)
 
@@ -450,18 +465,21 @@ def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None)
     top_candidates = df_valid.head(TOP_N_CANDIDATES).copy()
 
     holdout_maes = []
-    for _, row in top_candidates.iterrows():
-        order = tuple(row["order"])
-        seasonal_order = tuple(row["seasonal_order"])
-        holdout_mae = evaluate_holdout_horizon(
-            y,
-            exog,
-            order,
-            seasonal_order,
-            horizon=HOLDOUT_HORIZON,
-            min_train=MIN_TRAIN_FOR_HOLDOUT,
-        )
-        holdout_maes.append(holdout_mae)
+    if supports_separate_holdout:
+        for _, row in top_candidates.iterrows():
+            order = tuple(row["order"])
+            seasonal_order = tuple(row["seasonal_order"])
+            holdout_mae = evaluate_holdout_horizon(
+                selection_y,
+                selection_exog,
+                order,
+                seasonal_order,
+                horizon=HOLDOUT_HORIZON,
+                min_train=MIN_TRAIN_FOR_HOLDOUT,
+            )
+            holdout_maes.append(holdout_mae)
+    else:
+        holdout_maes = [np.nan] * len(top_candidates)
     top_candidates["holdout_MAE"] = holdout_maes
 
     mask_valid_holdout = np.isfinite(top_candidates["holdout_MAE"])

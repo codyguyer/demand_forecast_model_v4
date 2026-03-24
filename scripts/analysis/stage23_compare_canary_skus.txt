@@ -1,0 +1,22 @@
+# Stage 2 / Stage 3 comparison canary SKU list
+# Format: Product:Division
+# Comma-delimited value for --sku-pairs:
+# 224:D100,204:D100,626:D100,Casework:D100,Casework:D300,Synthesis Casework:D200,Artizan Casework:D200,Preva:D200,255:D300,M11-050:D100,M9-050:D100,M11-050:D200,M9-050:D200,M11-050:D300,M9-050:D300,Stainless Steel Cages:D300,Sani:Kennels:D300
+
+224:D100
+204:D100
+626:D100
+Casework:D100
+Casework:D300
+Synthesis Casework:D200
+Artizan Casework:D200
+Preva:D200
+255:D300
+M11-050:D100
+M9-050:D100
+M11-050:D200
+M9-050:D200
+M11-050:D300
+M9-050:D300
+Stainless Steel Cages:D300
+Sani:Kennels:D300

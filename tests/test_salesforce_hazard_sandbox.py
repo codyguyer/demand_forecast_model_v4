@@ -87,6 +87,32 @@ class TestSalesforceHazardSandbox(unittest.TestCase):
         self.assertEqual(panel.loc[0, "total_price"], 300)
         self.assertEqual(panel.loc[0, "stage"], "4-B")
 
+    def test_build_panel_computes_historical_rates_as_of_snapshot_month(self) -> None:
+        snapshots = pd.DataFrame(
+            {
+                "opp_key": ["OPP-1", "OPP-1"],
+                "product_code": ["SKU-1", "SKU-1"],
+                "snapshot_month": [pd.Timestamp("2025-02-01"), pd.Timestamp("2025-04-01")],
+                "opportunity_owner": ["Owner A", "Owner A"],
+                "expected_close_date_clean": [pd.Timestamp("2025-05-01"), pd.Timestamp("2025-05-01")],
+            }
+        )
+        closed = pd.DataFrame(
+            {
+                "opportunity_owner": ["Owner A", "Owner A"],
+                "product_code": ["SKU-1", "SKU-1"],
+                "close_date_actual": [pd.Timestamp("2025-01-15"), pd.Timestamp("2025-03-15")],
+                "is_won": [True, False],
+            }
+        )
+
+        panel = build_panel(snapshots, df_closed=closed).sort_values("snapshot_month").reset_index(drop=True)
+
+        self.assertEqual(panel.loc[0, "owner_historical_win_rate"], 1.0)
+        self.assertEqual(panel.loc[0, "product_close_rate"], 1.0)
+        self.assertEqual(panel.loc[1, "owner_historical_win_rate"], 0.5)
+        self.assertEqual(panel.loc[1, "product_close_rate"], 0.5)
+
     def test_score_outputs_residual_probability_and_measure_type(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             model_path = Path(tmp) / "model.pkl"
@@ -158,6 +184,58 @@ class TestSalesforceHazardSandbox(unittest.TestCase):
         df_train = build_hazard_rows(panel, closed, horizons=[1], mode="won")
         self.assertEqual(len(df_train), 2)
         self.assertEqual(int(df_train["y"].sum()), 1)
+
+    def test_build_hazard_rows_does_not_use_month_level_fallback_matches(self) -> None:
+        panel = pd.DataFrame(
+            {
+                "opp_key_day": ["snap-only"],
+                "opp_key_month": ["shared-month-key"],
+                "opp_key_fallback_day": ["snap-only"],
+                "opp_key_fallback_month": ["shared-fallback-month"],
+                "snapshot_month": [pd.Timestamp("2025-03-01")],
+            }
+        )
+        closed = pd.DataFrame(
+            {
+                "opp_key_day": ["close-a", "close-b"],
+                "opp_key_month": ["shared-month-key", "shared-month-key"],
+                "opp_key_fallback_day": ["close-a", "close-b"],
+                "opp_key_fallback_month": ["shared-fallback-month", "shared-fallback-month"],
+                "close_date_expected": ["2025-04-15", "2025-04-20"],
+                "stage": ["8-PO In House", "Closed Lost"],
+            }
+        )
+
+        df_train = build_hazard_rows(panel, closed, horizons=[1], mode="won")
+
+        self.assertEqual(len(df_train), 1)
+        self.assertEqual(int(df_train.loc[0, "y"]), 0)
+
+    def test_build_hazard_rows_keeps_fallback_day_matching(self) -> None:
+        panel = pd.DataFrame(
+            {
+                "opp_key_day": ["snap-only"],
+                "opp_key_month": ["month-a"],
+                "opp_key_fallback_day": ["fallback-day-key"],
+                "opp_key_fallback_month": ["fallback-month-a"],
+                "snapshot_month": [pd.Timestamp("2025-03-01")],
+            }
+        )
+        closed = pd.DataFrame(
+            {
+                "opp_key_day": ["close-a"],
+                "opp_key_month": ["month-b"],
+                "opp_key_fallback_day": ["fallback-day-key"],
+                "opp_key_fallback_month": ["fallback-month-b"],
+                "close_date_expected": ["2025-04-15"],
+                "stage": ["8-PO In House"],
+            }
+        )
+
+        df_train = build_hazard_rows(panel, closed, horizons=[1], mode="won")
+
+        self.assertEqual(len(df_train), 1)
+        self.assertEqual(int(df_train.loc[0, "y"]), 1)
 
     def test_get_exam_proc_d100_scope_uses_project_flow_and_uom(self) -> None:
         project_flow = pd.DataFrame(

@@ -98,9 +98,7 @@ def build_hazard_rows(
         merged = merged.drop(columns=["opp_key_month_closed"])
 
     match_day_count = merged["actual_close_month"].notna().sum()
-    match_month_additional = 0
     match_fallback_day_additional = 0
-    match_fallback_month_additional = 0
 
     if "opp_key_fallback_day" in merged.columns and "opp_key_fallback_day" in closed_prepped.columns:
         closed_fallback_day = (
@@ -131,70 +129,12 @@ def build_hazard_rows(
                 missing_mask, "is_won_fd"
             ].values
 
-    if "opp_key_month" in merged.columns:
-        closed_month = (
-            closed_prepped.dropna(subset=["opp_key_month"])
-            .groupby("opp_key_month", as_index=False)
-            .agg(
-                actual_close_date=("actual_close_date", "min"),
-                is_won=("is_won", "max"),
-            )
-        )
-        closed_month["actual_close_month"] = closed_month["actual_close_date"].dt.to_period("M")
-        merged_month = merged.merge(
-            closed_month,
-            on="opp_key_month",
-            how="left",
-            suffixes=("", "_m"),
-        )
-        missing_mask = merged_month["actual_close_month"].isna() & merged_month["actual_close_month_m"].notna()
-        match_month_additional = int(missing_mask.sum())
-        if match_month_additional:
-            merged.loc[missing_mask, "actual_close_date"] = merged_month.loc[
-                missing_mask, "actual_close_date_m"
-            ].values
-            merged.loc[missing_mask, "actual_close_month"] = merged_month.loc[
-                missing_mask, "actual_close_month_m"
-            ].values
-            merged.loc[missing_mask, "is_won"] = merged_month.loc[
-                missing_mask, "is_won_m"
-            ].values
-
-    if "opp_key_fallback_month" in merged.columns and "opp_key_fallback_month" in closed_prepped.columns:
-        closed_fallback_month = (
-            closed_prepped.dropna(subset=["opp_key_fallback_month"])
-            .groupby("opp_key_fallback_month", as_index=False)
-            .agg(
-                actual_close_date=("actual_close_date", "min"),
-                is_won=("is_won", "max"),
-            )
-        )
-        closed_fallback_month["actual_close_month"] = closed_fallback_month["actual_close_date"].dt.to_period("M")
-        merged_fallback_month = merged.merge(
-            closed_fallback_month,
-            on="opp_key_fallback_month",
-            how="left",
-            suffixes=("", "_fm"),
-        )
-        missing_mask = merged_fallback_month["actual_close_month"].isna() & merged_fallback_month["actual_close_month_fm"].notna()
-        match_fallback_month_additional = int(missing_mask.sum())
-        if match_fallback_month_additional:
-            merged.loc[missing_mask, "actual_close_date"] = merged_fallback_month.loc[
-                missing_mask, "actual_close_date_fm"
-            ].values
-            merged.loc[missing_mask, "actual_close_month"] = merged_fallback_month.loc[
-                missing_mask, "actual_close_month_fm"
-            ].values
-            merged.loc[missing_mask, "is_won"] = merged_fallback_month.loc[
-                missing_mask, "is_won_fm"
-            ].values
-
     final_match = merged["actual_close_month"].notna().sum()
     match_rate = final_match / len(merged) if len(merged) else 0
     LOGGER.info("Match day count: %d", match_day_count)
     LOGGER.info("Match fallback day additional count: %d", match_fallback_day_additional)
-    LOGGER.info("Match month additional count: %d", match_month_additional)
-    LOGGER.info("Match fallback month additional count: %d", match_fallback_month_additional)
+    LOGGER.info("Match month additional count: %d", 0)
+    LOGGER.info("Match fallback month additional count: %d", 0)
     LOGGER.info("Final match rate: %.2f%%", match_rate * 100)
 
     merged["snapshot_month"] = pd.to_datetime(

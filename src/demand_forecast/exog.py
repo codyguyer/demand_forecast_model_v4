@@ -275,6 +275,7 @@ def build_feature_frame(
     max_horizon: int,
     feature_mode: str,
     summary_df: Optional[pd.DataFrame] = None,
+    min_months_ahead: int = 1,
 ) -> pd.DataFrame:
     actuals_series = actuals.set_index("Month")["Actuals"].sort_index()
     actuals_lookup = actuals_series.to_dict()
@@ -385,6 +386,8 @@ def build_feature_frame(
             if target_month < snapshot_ts:
                 continue
             months_ahead = month_diff(target_month, snapshot_ts)
+            if months_ahead < min_months_ahead:
+                continue
             if months_ahead > max_horizon:
                 continue
 

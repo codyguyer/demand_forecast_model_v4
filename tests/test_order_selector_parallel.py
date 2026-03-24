@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 
 from scripts.forecast.run_order_selector import (
     _evaluate_sku_group,
     _resolve_max_workers,
+    HOLDOUT_HORIZON,
+    MIN_TRAIN_FOR_HOLDOUT,
     run_order_search_for_all_products,
+    select_best_model_for_sku,
 )
 
 
@@ -47,6 +52,55 @@ class TestOrderSelectorParallel(unittest.TestCase):
         bad = pd.DataFrame({"Month": ["2024-01-01"], "Actuals": [1.0]})
         row = _evaluate_sku_group("100", "D100", bad, "Month", "Missing", None)
         self.assertIn("Worker error", row["Status"])
+
+    def test_selection_uses_pre_eval_window_when_history_is_long_enough(self) -> None:
+        y = pd.Series(np.arange(MIN_TRAIN_FOR_HOLDOUT + (2 * HOLDOUT_HORIZON) + 2, dtype=float))
+        captured_lengths = []
+
+        def fake_evaluate(y_input, exog_input, order, seasonal_order):
+            captured_lengths.append(len(y_input))
+            return {
+                "order": order,
+                "seasonal_order": seasonal_order,
+                "converged": True,
+                "in_sample_MAE": 1.0,
+                "rocv_MAE": 1.0,
+                "AIC": 1.0,
+                "BIC": 1.0,
+            }
+
+        with patch("scripts.forecast.run_order_selector.build_order_grid", return_value=[((1, 1, 0), (0, 1, 1, 12))]), \
+             patch("scripts.forecast.run_order_selector.evaluate_sarimax_order", side_effect=fake_evaluate), \
+             patch("scripts.forecast.run_order_selector.evaluate_holdout_horizon", return_value=5.0) as mocked_holdout:
+            _, best = select_best_model_for_sku(y)
+
+        self.assertEqual(captured_lengths, [len(y) - HOLDOUT_HORIZON])
+        self.assertTrue(mocked_holdout.called)
+        holdout_y = mocked_holdout.call_args.args[0]
+        self.assertEqual(len(holdout_y), len(y) - HOLDOUT_HORIZON)
+        self.assertEqual(best["holdout_MAE"], 5.0)
+
+    def test_selection_falls_back_to_rocv_only_when_history_cannot_support_two_holdouts(self) -> None:
+        y = pd.Series(np.arange(MIN_TRAIN_FOR_HOLDOUT + HOLDOUT_HORIZON + 2, dtype=float))
+
+        with patch("scripts.forecast.run_order_selector.build_order_grid", return_value=[((1, 1, 0), (0, 1, 1, 12))]), \
+             patch(
+                 "scripts.forecast.run_order_selector.evaluate_sarimax_order",
+                 return_value={
+                     "order": (1, 1, 0),
+                     "seasonal_order": (0, 1, 1, 12),
+                     "converged": True,
+                     "in_sample_MAE": 1.0,
+                     "rocv_MAE": 1.0,
+                     "AIC": 1.0,
+                     "BIC": 1.0,
+                 },
+             ), \
+             patch("scripts.forecast.run_order_selector.evaluate_holdout_horizon") as mocked_holdout:
+            _, best = select_best_model_for_sku(y)
+
+        mocked_holdout.assert_not_called()
+        self.assertTrue(pd.isna(best["holdout_MAE"]))
 
 
 if __name__ == "__main__":
