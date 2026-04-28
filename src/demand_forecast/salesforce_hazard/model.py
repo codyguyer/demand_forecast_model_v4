@@ -171,7 +171,15 @@ def _fit_calibrator(
     y_val: np.ndarray,
     method: str = "sigmoid",
 ) -> CalibratedClassifierCV:
-    calibrator = CalibratedClassifierCV(estimator, method=method, cv="prefit")
+    # sklearn 1.8 removed cv="prefit"; use FrozenEstimator + cv >= 2 instead.
+    try:
+        from sklearn.frozen import FrozenEstimator
+
+        calibrator = CalibratedClassifierCV(
+            FrozenEstimator(estimator), method=method, cv=2
+        )
+    except ImportError:
+        calibrator = CalibratedClassifierCV(estimator, method=method, cv="prefit")
     calibrator.fit(X_val, y_val)
     return calibrator
 

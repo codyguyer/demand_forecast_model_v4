@@ -62,6 +62,48 @@ class TestSalesforceHazardSandbox(unittest.TestCase):
         keyed = add_keys(df, kind="snapshot")
         self.assertEqual(keyed.loc[0, "opp_key"], "SFDC-123")
 
+    def test_add_keys_normalizes_18char_salesforce_id_to_15char(self) -> None:
+        """Snapshot exports use 18-char Salesforce IDs while closed-opps use 15-char.
+        The first 15 chars are canonical; ``add_keys`` must truncate so the two sides match."""
+        df = pd.DataFrame(
+            {
+                "opportunity_id": ["006QK000009RhWkYAK"],
+                "account_name": ["Acct"],
+                "opportunity_name": ["Deal"],
+                "created_date": ["2025-01-01"],
+            }
+        )
+        keyed = add_keys(df, kind="snapshot")
+        self.assertEqual(keyed.loc[0, "opp_key"], "006QK000009RhWk")
+
+    def test_build_panel_tolerates_nat_snapshot_months_in_rate_attachment(self) -> None:
+        snapshots = pd.DataFrame(
+            {
+                "opp_key": ["OPP-1", "OPP-2", "OPP-3"],
+                "product_code": ["SKU-1", "SKU-1", "SKU-1"],
+                "snapshot_month": [
+                    pd.Timestamp("2025-04-01"),
+                    pd.NaT,
+                    pd.Timestamp("2025-05-01"),
+                ],
+                "opportunity_owner": ["Owner A", "Owner A", "Owner A"],
+                "expected_close_date_clean": [pd.Timestamp("2025-06-01")] * 3,
+            }
+        )
+        closed = pd.DataFrame(
+            {
+                "opportunity_owner": ["Owner A", "Owner A"],
+                "product_code": ["SKU-1", "SKU-1"],
+                "close_date_actual": [pd.Timestamp("2025-01-15"), pd.Timestamp("2025-03-15")],
+                "is_won": [True, False],
+            }
+        )
+
+        panel = build_panel(snapshots, df_closed=closed)
+
+        self.assertEqual(len(panel), 3)
+        self.assertIn("owner_historical_win_rate", panel.columns)
+
     def test_build_panel_uses_latest_daily_state_in_month(self) -> None:
         df = pd.DataFrame(
             {

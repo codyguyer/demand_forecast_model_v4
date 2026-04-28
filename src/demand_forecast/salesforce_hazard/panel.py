@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Iterable
 
+import numpy as np
 import pandas as pd
 
 from .keys import normalize_series
@@ -89,24 +90,40 @@ def _attach_point_in_time_rate(
     monthly["wins_cum"] = monthly.groupby("rate_key")["wins"].cumsum()
     monthly["total_cum"] = monthly.groupby("rate_key")["total"].cumsum()
 
-    snapshot_prepped = result.copy()
-    snapshot_prepped["rate_key"] = snapshot_keys
-    snapshot_prepped["_snapshot_row"] = range(len(snapshot_prepped))
-    snapshot_prepped = snapshot_prepped.sort_values(["rate_key", "snapshot_month"])
+    # Per-rate_key searchsorted: for each snapshot row, find the latest close_month
+    # strictly before snapshot_month and take its cumulative win rate. This replaces
+    # pd.merge_asof, which in pandas 3.0 requires the left key to be monotonic
+    # globally even when ``by`` is supplied — a constraint NaT values break.
+    snapshot_month_dt = pd.to_datetime(result["snapshot_month"], errors="coerce")
+    rates = np.full(len(result), np.nan, dtype=float)
 
-    merged = pd.merge_asof(
-        snapshot_prepped,
-        monthly[["rate_key", "close_month", "wins_cum", "total_cum"]],
-        left_on="snapshot_month",
-        right_on="close_month",
-        by="rate_key",
-        direction="backward",
-        allow_exact_matches=False,
-    )
-    rates = merged["wins_cum"] / merged["total_cum"]
-    snapshot_prepped[output_col] = rates
-    snapshot_prepped = snapshot_prepped.sort_values("_snapshot_row")
-    result[output_col] = snapshot_prepped[output_col].values
+    monthly_by_key: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for key, group in monthly.groupby("rate_key", sort=False):
+        cm = pd.to_datetime(group["close_month"]).to_numpy(dtype="datetime64[ns]")
+        wc = group["wins_cum"].to_numpy(dtype=float)
+        tc = group["total_cum"].to_numpy(dtype=float)
+        order = np.argsort(cm, kind="stable")
+        monthly_by_key[key] = (cm[order], wc[order], tc[order])
+
+    snap_dt_arr = snapshot_month_dt.to_numpy(dtype="datetime64[ns]")
+    snap_key_arr = snapshot_keys.to_numpy()
+    for i in range(len(result)):
+        key = snap_key_arr[i]
+        snap_t = snap_dt_arr[i]
+        if not isinstance(key, str) or not key or pd.isna(snap_t):
+            continue
+        bucket = monthly_by_key.get(key)
+        if bucket is None:
+            continue
+        cm_arr, wc_arr, tc_arr = bucket
+        idx = np.searchsorted(cm_arr, snap_t, side="left") - 1
+        if idx < 0:
+            continue
+        denom = tc_arr[idx]
+        if denom > 0:
+            rates[i] = wc_arr[idx] / denom
+
+    result[output_col] = rates
     return result
 
 

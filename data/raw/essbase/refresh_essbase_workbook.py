@@ -88,10 +88,9 @@ def _click_essbase_refresh(hwnd: int) -> None:
                     tab.invoke()
                 time.sleep(0.8)
                 excel_window = _find_excel_window(hwnd, timeout_sec=5)
-                try:
-                    excel_window.set_focus()
-                except Exception:  # noqa: BLE001
-                    pass
+                # Skip set_focus(): UIA invoke() works on background windows,
+                # and bringing Excel to foreground here is the main source of
+                # focus theft / typed-character leakage into cells.
                 refresh_btn = find_refresh_button(excel_window)
                 if refresh_btn is not None:
                     break
@@ -255,7 +254,12 @@ def main() -> int:
         excel.Visible = True
         excel.DisplayAlerts = False
         excel.AskToUpdateLinks = False
-        excel.WindowState = -4137  # maximized
+        # Interactive=False makes Excel reject most user keyboard/mouse input,
+        # and starting minimized prevents the window from slamming over your
+        # foreground app. pywinauto's UIA invoke()/select() bypass the
+        # Interactive filter, so Smart View ribbon clicks still work.
+        excel.Interactive = False
+        excel.WindowState = -4140  # minimized
 
         wb = excel.Workbooks.Open(str(workbook_path), 0, False)
         time.sleep(3)
@@ -272,10 +276,8 @@ def main() -> int:
             _, excel_pid = win32process.GetWindowThreadProcessId(excel_hwnd)
         except Exception:  # noqa: BLE001
             excel_pid = None
-        try:
-            _find_excel_window(excel_hwnd, timeout_sec=10).set_focus()
-        except Exception:  # noqa: BLE001
-            pass
+        # Skip the initial set_focus() — keeping Excel in the background
+        # avoids foreground-window theft during the per-sheet refresh loop.
 
         for ws in target_sheets:
             print(f"Refreshing sheet: {ws.Name}")
@@ -301,8 +303,17 @@ def main() -> int:
                     if _try_handle_login_dialog(args.username, args.password):
                         handled_auth = True
                 auth_open = _auth_dialog_present()
-                calc_done = excel.CalculationState == 0
-                ready = bool(excel.Ready)
+                # Swallow transient COM busy errors (RPC_E_SERVERCALL_RETRYLATER /
+                # "the message filter indicated that the application is busy")
+                # raised mid-Smart-View-callback. Treat as still-busy and keep polling.
+                try:
+                    calc_done = excel.CalculationState == 0
+                except Exception:  # noqa: BLE001
+                    calc_done = False
+                try:
+                    ready = bool(excel.Ready)
+                except Exception:  # noqa: BLE001
+                    ready = False
                 now = time.time()
                 if (not auth_open) and calc_done:
                     if stable_calc_since is None:

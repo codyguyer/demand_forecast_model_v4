@@ -73,10 +73,10 @@ def table_exists(cur, table_name: str) -> bool:
     return cur.fetchone() is not None
 
 
-def many(cur, sql: str, rows: list[tuple]) -> None:
+def many(cur, sql: str, rows: list[tuple], fast: bool = True) -> None:
     if not rows:
         return
-    cur.fast_executemany = True
+    cur.fast_executemany = fast
     cur.executemany(sql, rows)
 
 
@@ -228,19 +228,24 @@ def duplicate_key_summary(df: pd.DataFrame) -> dict[str, object]:
 
 
 def build_rows(df: pd.DataFrame, source_file: str, snapshot_month_start: str, batch_id: str) -> list[tuple]:
+    def _str_or_none(value):
+        if value is None or (isinstance(value, float) and pd.isna(value)) or pd.isna(value):
+            return None
+        return str(value)
+
     rows: list[tuple] = []
     for _, row in df.iterrows():
         rows.append(
             (
-                row["product_code"],
-                row["bu_code"],
+                str(row["product_code"]),
+                str(row["bu_code"]),
                 pd.Timestamp(row["budget_month"]).date(),
                 None if pd.isna(row["budget_value"]) else float(row["budget_value"]),
-                row["budget_measure"],
-                row.get("uom_reference"),
+                str(row["budget_measure"]),
+                _str_or_none(row.get("uom_reference")),
                 pd.Timestamp(snapshot_month_start).date(),
                 source_file,
-                row["source_sheet"],
+                str(row["source_sheet"]),
                 normalize_code(row["raw_product_code"]),
                 normalize_code(row["raw_bu_code"]).replace("DIVISION", "D200"),
                 normalize_code(row["raw_month"]),
@@ -321,6 +326,8 @@ def main() -> int:
             budget_path.name,
             snapshot_month_start,
         )
+        # fast_executemany=False: pyodbc's fast path samples the first row's float
+        # precision for DECIMAL bind size, which fails when leading rows are 0.0.
         many(
             cur,
             """
@@ -330,6 +337,7 @@ def main() -> int:
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             rows,
+            fast=False,
         )
         cur.execute(
             "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS' WHERE load_batch_id=?",

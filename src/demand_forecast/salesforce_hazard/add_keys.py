@@ -28,6 +28,11 @@ def add_keys(df: pd.DataFrame, kind: Literal["snapshot", "closed"]) -> pd.DataFr
         opportunity_id.ne("") & opportunity_id.ne("nan") & opportunity_id.ne("None"),
         None,
     )
+    # Salesforce IDs come in 15-char (case-sensitive) and 18-char (case-insensitive
+    # with checksum suffix) forms. The first 15 chars are canonical. Snapshot exports
+    # tend to use 18-char while closed-opps tables use 15-char; truncating both sides
+    # to 15 makes the join deterministic.
+    opportunity_id = opportunity_id.where(opportunity_id.isna(), opportunity_id.str[:15])
     acct = normalize_series(df["account_name"])
     opp = normalize_series(df["opportunity_name"])
     created_dt = pd.to_datetime(df["created_date"], errors="coerce")

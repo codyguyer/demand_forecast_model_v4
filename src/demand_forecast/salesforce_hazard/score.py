@@ -174,6 +174,7 @@ def score_latest_snapshot(
     output_dir: Path | str = Path("outputs"),
     apply_push_redistribution_flag: bool = False,
     segment_cols: Iterable[str] = ("business_unit", "product_family"),
+    snapshot_month: pd.Timestamp | str | None = None,
 ) -> Dict[str, object]:
     if df_panel.empty:
         raise ValueError("df_panel is empty.")
@@ -187,7 +188,10 @@ def score_latest_snapshot(
     numeric_cols = model_bundle["numeric_cols"]
     categorical_cols = model_bundle["categorical_cols"]
 
-    latest_month = _latest_snapshot(df_panel)
+    if snapshot_month is None:
+        latest_month = _latest_snapshot(df_panel)
+    else:
+        latest_month = pd.to_datetime(snapshot_month).to_period("M").to_timestamp()
     df_latest = df_panel[pd.to_datetime(df_panel["snapshot_month"], errors="coerce") == latest_month].copy()
 
     horizons = list(range(1, 13))
