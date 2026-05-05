@@ -51,7 +51,9 @@ except Exception:
 
 from src.demand_forecast.data_prep import (
     aggregate_monthly_duplicates,
+    find_first_active_date,
     load_summary_report,
+    mark_prelaunch_actuals_as_missing,
     merge_summary_regressors,
     normalize_code,
 )
@@ -76,6 +78,7 @@ from src.demand_forecast.metrics import (
 )
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
+from src.demand_forecast.transition import apply_product_transitions
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
     MULTI_SKU_INPUT_CONTRACT,
@@ -160,6 +163,7 @@ COL_EARLY_TO_LATE_RATIO = "Early_to_Late_Ratio"
 
 # Evaluation config
 TEST_HORIZON = 12       # last 12 months as holdout for Test MAE/RMSE
+MIN_TEST_WINDOW = 6     # minimum holdout months for adaptive test window
 MIN_OBS_TOTAL = 30      # minimum total points to attempt modeling
 ROCV_MIN_OBS = 24       # minimum obs for rolling-origin CV
 ROCV_HORIZON = 1        # 1-step ahead in ROCV
@@ -286,49 +290,6 @@ def format_sku_summary(idx, total, prod, div, ran=None, skipped=None, chosen=Non
     if note:
         parts.append(f"note={note}")
     return " | ".join(parts)
-
-
-def mark_prelaunch_actuals_as_missing(
-    df: pd.DataFrame,
-    product_col: str = COL_PRODUCT,
-    division_col: str = COL_DIVISION,
-    date_col: str = COL_DATE,
-    actuals_col: str = COL_ACTUALS,
-    output_excel_path: Optional[str] = None,
-    output_sheet: str = REVISED_ACTUALS_SHEET,
-) -> pd.DataFrame:
-    """
-    Replace pre-launch zeros in Actuals with NaN per Product+Division.
-    Pre-launch is defined as any date before the first positive actual.
-    """
-    df = df.copy()
-    if date_col in df.columns:
-        df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
-    if actuals_col in df.columns:
-        df[actuals_col] = pd.to_numeric(df[actuals_col], errors="coerce")
-
-    def _apply(group: pd.DataFrame) -> pd.DataFrame:
-        group = group.sort_values(date_col).copy()
-        first_active = group.loc[group[actuals_col] > 0, date_col].min()
-        if pd.isna(first_active):
-            group[actuals_col] = np.nan
-            return group
-        prelaunch_mask = (group[date_col] < first_active) & (group[actuals_col] == 0)
-        group.loc[prelaunch_mask, actuals_col] = np.nan
-        return group
-
-    group_cols = [c for c in [product_col, division_col] if c in df.columns]
-    if group_cols:
-        df = df.groupby(group_cols, dropna=False, group_keys=False).apply(_apply)
-    else:
-        df = _apply(df)
-
-    if output_excel_path:
-        with pd.ExcelWriter(output_excel_path, engine="openpyxl") as writer:
-            df.to_excel(writer, sheet_name=output_sheet, index=False)
-        print(f"Wrote revised actuals to {output_excel_path} ({output_sheet}).")
-
-    return df
 
 
 def last_completed_month(reference_date: Optional[pd.Timestamp] = None) -> pd.Timestamp:
@@ -820,8 +781,11 @@ def compute_rolling_cv_mae(training: pd.DataFrame, holdout_months: int) -> float
 
 
 def _compute_test_window(history_months: int) -> int:
-    """Match forecast script: smaller test windows for short histories."""
-    return TEST_HORIZON
+    """Adaptive test window: reserve at most half of non-zero history for holdout."""
+    if history_months <= 0:
+        return TEST_HORIZON
+    adaptive = min(TEST_HORIZON, history_months // 2)
+    return max(MIN_TEST_WINDOW, adaptive)
 
 
 def _regressor_failure_metrics(model_name):
@@ -3311,6 +3275,16 @@ def main():
         MULTI_SKU_INPUT_CONTRACT,
         source_name=f"{source_used}_actuals",
     )
+    transition_metrics = {}
+    if source_used == "sql":
+        trans_conn = None
+        try:
+            trans_conn = _connect_sql(args.server, args.database, args.driver)
+            df_all, transition_report = apply_product_transitions(df_all, trans_conn, sql_run_id)
+            transition_metrics = {k: v for k, v in transition_report.items() if k != "blend_log"}
+        finally:
+            if trans_conn is not None:
+                trans_conn.close()
 
     cutoff = last_completed_month()
     df_all = filter_to_completed_months(df_all, cutoff=cutoff)
@@ -4418,6 +4392,7 @@ def main():
             "skipped_sku_count": int(len(skipped_products)),
             "skip_reasons": skip_reason_counts,
             "model_family_utilization": model_family_utilization,
+            "transition_mappings": transition_metrics,
             "row_counts": {
                 "model_summary": int(len(df_results)),
                 "recommended_model_summary": int(len(df_recommended)),

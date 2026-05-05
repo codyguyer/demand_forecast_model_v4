@@ -1,4 +1,5 @@
 import argparse
+import logging
 import subprocess
 import sys
 import time
@@ -139,6 +140,11 @@ def parse_args() -> argparse.Namespace:
         help="Optional list of 4-digit years to pass to Salesforce refresh merge.",
     )
     ap.add_argument(
+        "--salesforce-merge-all-years",
+        action="store_true",
+        help="Force Salesforce merge to process ALL years instead of just the current year.",
+    )
+    ap.add_argument(
         "--salesforce-skip-merge",
         action="store_true",
         help="Pass through --skip-merge to Salesforce refresh.",
@@ -240,6 +246,14 @@ def _build_salesforce_refresh_cmd(args: argparse.Namespace, sql_args: list[str])
     ]
     if args.salesforce_merge_years:
         cmd += ["--merge-years", *[str(y) for y in args.salesforce_merge_years]]
+    elif args.salesforce_merge_all_years:
+        cmd += ["--merge-all-years"]
+    else:
+        now = datetime.now()
+        if now.month == 1:
+            cmd += ["--merge-years", str(now.year - 1), str(now.year)]
+        else:
+            cmd += ["--merge-years", str(now.year)]
     if args.salesforce_skip_merge:
         cmd += ["--skip-merge"]
     if args.salesforce_skip_summary:
@@ -554,6 +568,8 @@ def main() -> int:
                 run_id,
                 "--forecast-parquet-file",
                 str(forecast_parquet),
+                "--target-table",
+                "prod",
                 *sql_args,
             ]
         )
@@ -679,6 +695,19 @@ def main() -> int:
                         "fact_salesforce_monthly_summary_raw": sf_summary_count,
                         "fact_salesforce_pipeline_snapshot_raw": sf_pipeline_count,
                         "fact_salesforce_closed_opportunities_raw": sf_closed_count,
+                    },
+                )
+            else:
+                logging.warning("SKIPPING input_refresh_salesforce -- --skip-salesforce-refresh is set")
+                stage_run_dirs["input_refresh_salesforce"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_salesforce",
+                    runtime_seconds=0.0,
+                    row_counts={
+                        "fact_salesforce_monthly_summary_raw": -1,
+                        "fact_salesforce_pipeline_snapshot_raw": -1,
+                        "fact_salesforce_closed_opportunities_raw": -1,
+                        "skipped": True,
                     },
                 )
 

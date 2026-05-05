@@ -1,6 +1,6 @@
 {
-  "run_id": "RUN_20260306_183142Z",
-  "row_count": 2,
-  "load_batch_id": "224d7f8b-fc2b-4cef-9e19-b0a8ec87f2d7",
+  "run_id": "RUN_20260505_020800Z_PROD_ASEPSIS_PATCH",
+  "row_count": 4,
+  "load_batch_id": "07701392-61a1-4559-ad5d-699a8086bab2",
   "order_file": "order_search_summary.parquet"
 }

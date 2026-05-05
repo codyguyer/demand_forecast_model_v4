@@ -302,6 +302,8 @@ BEGIN
         horizon_months_ahead INT NULL,
         recommended_model BIT NULL,
         product_bu_forecast_month_model_type NVARCHAR(150) NULL,
+        training_history_months INT NULL,
+        training_history_source NVARCHAR(40) NULL,
         source_file NVARCHAR(260) NULL,
         source_row_number INT NULL,
         load_batch_id UNIQUEIDENTIFIER NULL,
@@ -313,6 +315,10 @@ GO
 
 IF COL_LENGTH('dbo.fact_forecast_monthly', 'product_bu_forecast_month_model_type') IS NULL
     ALTER TABLE dbo.fact_forecast_monthly ADD product_bu_forecast_month_model_type NVARCHAR(150) NULL;
+IF COL_LENGTH('dbo.fact_forecast_monthly', 'training_history_months') IS NULL
+    ALTER TABLE dbo.fact_forecast_monthly ADD training_history_months INT NULL;
+IF COL_LENGTH('dbo.fact_forecast_monthly', 'training_history_source') IS NULL
+    ALTER TABLE dbo.fact_forecast_monthly ADD training_history_source NVARCHAR(40) NULL;
 IF COL_LENGTH('dbo.fact_forecast_monthly', 'source_file') IS NULL
     ALTER TABLE dbo.fact_forecast_monthly ADD source_file NVARCHAR(260) NULL;
 IF COL_LENGTH('dbo.fact_forecast_monthly', 'source_row_number') IS NULL
@@ -1033,6 +1039,105 @@ SELECT
 FROM dbo.fact_forecast_monthly;
 GO
 
+IF OBJECT_ID(N'dbo.product_transition_map', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.product_transition_map (
+        transition_id          INT            IDENTITY(1,1) NOT NULL,
+        legacy_product_code    NVARCHAR(50)   NOT NULL,
+        legacy_bu_code         NVARCHAR(10)   NOT NULL,
+        new_product_code       NVARCHAR(50)   NOT NULL,
+        new_bu_code            NVARCHAR(10)   NOT NULL,
+        relationship_type      NVARCHAR(20)   NOT NULL,
+        blend_weight           DECIMAL(5,4)   NOT NULL
+            CONSTRAINT DF_ptm_blend_weight DEFAULT (1.0),
+        blend_start_date       DATE           NULL,
+        transition_status      NVARCHAR(20)   NOT NULL
+            CONSTRAINT DF_ptm_status DEFAULT (N'blending'),
+        graduated_at_utc       DATETIME2(0)   NULL,
+        graduated_reason       NVARCHAR(200)  NULL,
+        notes                  NVARCHAR(500)  NULL,
+        created_at_utc         DATETIME2(0)   NOT NULL
+            CONSTRAINT DF_ptm_created DEFAULT (SYSUTCDATETIME()),
+        updated_at_utc         DATETIME2(0)   NOT NULL
+            CONSTRAINT DF_ptm_updated DEFAULT (SYSUTCDATETIME()),
+
+        CONSTRAINT PK_product_transition_map
+            PRIMARY KEY CLUSTERED (transition_id),
+        CONSTRAINT UQ_product_transition
+            UNIQUE (legacy_product_code, legacy_bu_code,
+                    new_product_code, new_bu_code),
+        CONSTRAINT CK_ptm_relationship_type
+            CHECK (relationship_type IN (N'replacement', N'partial_overlap', N'related')),
+        CONSTRAINT CK_ptm_transition_status
+            CHECK (transition_status IN (N'blending', N'graduated', N'manual_hold')),
+        CONSTRAINT CK_ptm_blend_weight_range
+            CHECK (blend_weight > 0.0 AND blend_weight <= 1.0)
+    );
+
+    CREATE NONCLUSTERED INDEX IX_ptm_new_product
+        ON dbo.product_transition_map (new_product_code, new_bu_code, transition_status);
+
+    CREATE NONCLUSTERED INDEX IX_ptm_legacy_product
+        ON dbo.product_transition_map (legacy_product_code, legacy_bu_code);
+END
+GO
+
+CREATE OR ALTER VIEW dbo.vw_sku_to_group_key
+AS
+SELECT
+    dp.product_code AS group_key,
+    dp.business_unit_code AS bu_code,
+    UPPER(LTRIM(RTRIM(s.[value]))) AS sku_code
+FROM dbo.dim_product dp
+CROSS APPLY STRING_SPLIT(dp.sku_list, N'|') s
+WHERE dp.sku_list IS NOT NULL AND dp.sku_list <> N''
+  AND s.[value] IS NOT NULL AND LTRIM(RTRIM(s.[value])) <> N'';
+GO
+
+-- Helper view: pre-aggregate transition labels for LEFT JOIN into forecast view
+CREATE OR ALTER VIEW dbo.vw_transition_labels
+AS
+SELECT
+    COALESCE(
+        sku_map.group_key,
+        CASE
+            WHEN ptm.new_product_code LIKE N'ITEM[_]%'
+                THEN SUBSTRING(ptm.new_product_code, 6, LEN(ptm.new_product_code))
+            WHEN ptm.new_product_code LIKE N'PROD[_]%'
+                THEN SUBSTRING(ptm.new_product_code, 6, LEN(ptm.new_product_code))
+            ELSE ptm.new_product_code
+        END
+    ) AS group_key,
+    ptm.new_bu_code,
+    ptm.transition_status,
+    CASE
+        WHEN ptm.transition_status = N'blending'
+            THEN N'Blended with ' + STRING_AGG(ptm.legacy_product_code + N' (' + ptm.legacy_bu_code + N')', N', ')
+        WHEN ptm.transition_status = N'manual_hold'
+            THEN N'Blended with ' + STRING_AGG(ptm.legacy_product_code + N' (' + ptm.legacy_bu_code + N')', N', ') + N' (manual hold)'
+        WHEN ptm.transition_status = N'graduated'
+            THEN N'Own history (graduated)'
+        ELSE NULL
+    END AS transition_label
+FROM dbo.product_transition_map ptm
+LEFT JOIN dbo.vw_sku_to_group_key sku_map
+    ON UPPER(LTRIM(RTRIM(sku_map.sku_code))) = UPPER(LTRIM(RTRIM(ptm.new_product_code)))
+   AND sku_map.bu_code = ptm.new_bu_code
+GROUP BY
+    COALESCE(
+        sku_map.group_key,
+        CASE
+            WHEN ptm.new_product_code LIKE N'ITEM[_]%'
+                THEN SUBSTRING(ptm.new_product_code, 6, LEN(ptm.new_product_code))
+            WHEN ptm.new_product_code LIKE N'PROD[_]%'
+                THEN SUBSTRING(ptm.new_product_code, 6, LEN(ptm.new_product_code))
+            ELSE ptm.new_product_code
+        END
+    ),
+    ptm.new_bu_code,
+    ptm.transition_status;
+GO
+
 CREATE OR ALTER VIEW dbo.vw_forecast_upload_monthly
 AS
 WITH with_bucket AS (
@@ -1072,6 +1177,16 @@ WITH with_bucket AS (
             1
         ) AS run_month_start
     FROM dbo.fact_forecast_monthly f
+    WHERE TRY_CONVERT(
+            date,
+            STUFF(
+                STUFF(
+                    SUBSTRING(f.run_id, CASE WHEN f.run_id LIKE N'RUN[_]%' THEN 5 ELSE 1 END, 8),
+                    5, 0, N'-'
+                ),
+                8, 0, N'-'
+            )
+        ) IS NOT NULL
 ),
 anchor AS (
     SELECT MAX(run_month_start) AS current_run_month_start
@@ -1172,12 +1287,30 @@ final_rows AS (
     WHERE sir.forecast_month > va.anchor_month_start
       AND sir.selected_run_month_start = va.anchor_month_start
 ),
+nonzero_counts AS (
+    SELECT
+        product_code,
+        bu_code,
+        COUNT(*) AS nonzero_months
+    FROM dbo.fact_actuals_monthly
+    WHERE actuals <> 0 AND actuals IS NOT NULL
+    GROUP BY product_code, bu_code
+),
 active_final_rows AS (
-    SELECT fr.*
+    SELECT
+        fr.*,
+        tl.transition_label,
+        COALESCE(fr.training_history_months, nzc.nonzero_months, 0) AS confidence_nonzero_months
     FROM final_rows fr
     LEFT JOIN dbo.dim_product dp
         ON dp.product_code = fr.product_code
        AND (dp.business_unit_code IS NULL OR dp.business_unit_code = fr.bu_code)
+    LEFT JOIN dbo.vw_transition_labels tl
+        ON tl.group_key = fr.product_code
+       AND tl.new_bu_code = fr.bu_code
+    LEFT JOIN nonzero_counts nzc
+        ON nzc.product_code = fr.product_code
+       AND nzc.bu_code = fr.bu_code
     WHERE ISNULL(CAST(dp.is_active AS INT), 1) = 1
 ),
 selected_output AS (
@@ -1211,7 +1344,9 @@ selected_output AS (
         source_file,
         source_row_number,
         load_batch_id,
-        load_dtm
+        load_dtm,
+        transition_label,
+        confidence_nonzero_months
     FROM active_final_rows
 )
 SELECT
@@ -1255,8 +1390,22 @@ SELECT
     source_row_number,
     load_batch_id,
     load_dtm,
-    version_label AS forecast_version
-FROM final_rows;
+    version_label AS forecast_version,
+    transition_label,
+    CONCAT(
+        CAST(ISNULL(confidence_nonzero_months, 0) AS NVARCHAR(10)),
+        N' months - ',
+        CASE
+            WHEN ISNULL(confidence_nonzero_months, 0) >= 36
+                THEN N'High confidence'
+            WHEN ISNULL(confidence_nonzero_months, 0) >= 24
+                THEN N'Moderate confidence'
+            WHEN ISNULL(confidence_nonzero_months, 0) >= 12
+                THEN N'Low confidence; use with caution'
+            ELSE N'Very low confidence; treat as directional only'
+        END
+    ) AS forecast_confidence_note
+FROM selected_output;
 GO
 
 CREATE OR ALTER PROCEDURE dbo.usp_export_compiled_stats_model_forecasts
@@ -1365,5 +1514,87 @@ IF NOT EXISTS (
 BEGIN
     CREATE INDEX IX_fact_forecast_monthly_run
         ON dbo.fact_forecast_monthly (run_id, forecast_month, product_code, bu_code);
+END
+GO
+
+
+-- ============================================================
+-- Product Transition Map (legacy -> new product relationships)
+-- ============================================================
+IF OBJECT_ID(N'dbo.product_transition_map', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.product_transition_map (
+        transition_id          INT            IDENTITY(1,1) NOT NULL,
+        legacy_product_code    NVARCHAR(50)   NOT NULL,
+        legacy_bu_code         NVARCHAR(10)   NOT NULL,
+        new_product_code       NVARCHAR(50)   NOT NULL,
+        new_bu_code            NVARCHAR(10)   NOT NULL,
+        relationship_type      NVARCHAR(20)   NOT NULL,
+        blend_weight           DECIMAL(5,4)   NOT NULL
+            CONSTRAINT DF_ptm_blend_weight DEFAULT (1.0),
+        blend_start_date       DATE           NULL,
+        transition_status      NVARCHAR(20)   NOT NULL
+            CONSTRAINT DF_ptm_status DEFAULT (N'blending'),
+        graduated_at_utc       DATETIME2(0)   NULL,
+        graduated_reason       NVARCHAR(200)  NULL,
+        notes                  NVARCHAR(500)  NULL,
+        created_at_utc         DATETIME2(0)   NOT NULL
+            CONSTRAINT DF_ptm_created DEFAULT (SYSUTCDATETIME()),
+        updated_at_utc         DATETIME2(0)   NOT NULL
+            CONSTRAINT DF_ptm_updated DEFAULT (SYSUTCDATETIME()),
+
+        CONSTRAINT PK_product_transition_map
+            PRIMARY KEY CLUSTERED (transition_id),
+        CONSTRAINT UQ_product_transition
+            UNIQUE (legacy_product_code, legacy_bu_code,
+                    new_product_code, new_bu_code),
+        CONSTRAINT CK_ptm_relationship_type
+            CHECK (relationship_type IN (N'replacement', N'partial_overlap', N'related')),
+        CONSTRAINT CK_ptm_transition_status
+            CHECK (transition_status IN (N'blending', N'graduated', N'manual_hold')),
+        CONSTRAINT CK_ptm_blend_weight_range
+            CHECK (blend_weight > 0.0 AND blend_weight <= 1.0)
+    );
+
+    CREATE NONCLUSTERED INDEX IX_ptm_new_product
+        ON dbo.product_transition_map (new_product_code, new_bu_code, transition_status);
+    CREATE NONCLUSTERED INDEX IX_ptm_legacy_product
+        ON dbo.product_transition_map (legacy_product_code, legacy_bu_code);
+END
+GO
+
+-- ============================================================
+-- Product Transition Audit (per-run cutover evaluation log)
+-- ============================================================
+IF OBJECT_ID(N'dbo.product_transition_audit', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.product_transition_audit (
+        audit_id               BIGINT         IDENTITY(1,1) NOT NULL,
+        transition_id          INT            NOT NULL,
+        run_id                 NVARCHAR(50)   NOT NULL,
+        evaluation_date        DATE           NOT NULL,
+        own_history_months     INT            NOT NULL,
+        own_nonzero_months     INT            NOT NULL,
+        own_cv                 DECIMAL(10,4)  NULL,
+        blended_mae            DECIMAL(28,10) NULL,
+        own_only_mae           DECIMAL(28,10) NULL,
+        decision               NVARCHAR(20)   NOT NULL,
+        decision_reason        NVARCHAR(500)  NULL,
+        created_at_utc         DATETIME2(0)   NOT NULL
+            CONSTRAINT DF_pta_created DEFAULT (SYSUTCDATETIME()),
+
+        CONSTRAINT PK_product_transition_audit
+            PRIMARY KEY CLUSTERED (audit_id),
+        CONSTRAINT FK_pta_transition_id
+            FOREIGN KEY (transition_id)
+            REFERENCES dbo.product_transition_map (transition_id),
+        CONSTRAINT CK_pta_decision
+            CHECK (decision IN (N'keep_blending', N'graduate', N'insufficient_data'))
+    );
+
+    CREATE NONCLUSTERED INDEX IX_pta_run_id
+        ON dbo.product_transition_audit (run_id);
+    CREATE NONCLUSTERED INDEX IX_pta_transition_run
+        ON dbo.product_transition_audit (transition_id, run_id);
 END
 GO

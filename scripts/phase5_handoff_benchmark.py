@@ -116,6 +116,8 @@ def main() -> int:
                 args.run_id,
                 "--forecast-parquet-file",
                 str(forecast_parquet),
+                "--target-table",
+                "prod",
                 "--dry-run",
             ],
             excel_cmd=lambda: [
@@ -126,6 +128,8 @@ def main() -> int:
                 args.run_id,
                 "--forecast-file",
                 str(forecast_excel),
+                "--target-table",
+                "prod",
                 "--dry-run",
             ],
         ),

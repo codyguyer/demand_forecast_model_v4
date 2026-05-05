@@ -97,6 +97,17 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
     out["business_unit_code"] = out["business_unit_code"].astype(str).str.strip().str.upper()
     out["sku_list"] = out["sku_list"].astype(str).str.strip()
     out["salesforce_feature_mode"] = out["salesforce_feature_mode"].astype(str).str.strip().str.lower()
+    # Guard: salesforce_feature_mode must be 'dollars' or 'quantity'
+    valid_sf_modes = {"dollars", "quantity"}
+    actual_modes = set(out["salesforce_feature_mode"].dropna().unique()) - {None, "None"}
+    bad_modes = actual_modes - valid_sf_modes
+    if bad_modes:
+        raise ValueError(
+            f"product_catalog_master.xlsx has invalid salesforce_feature_mode values: {sorted(bad_modes)}. "
+            f"Must be one of {sorted(valid_sf_modes)}. "
+            f"Check that columns are not shifted/misaligned in the Excel file."
+        )
+
     # Product retired from reporting scope.
     out = out[out["group_key"].str.upper() != "CHRG-SVC371"].copy()
     out = out.dropna(subset=["group_key", "business_unit_code"])

@@ -13,6 +13,48 @@ from src.demand_forecast.runtime_paths import create_run_dir, publish_to_process
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
 
+PROD_FORECAST_TABLE = "dbo.fact_forecast_monthly"
+TEST_FORECAST_TABLE = "dbo.fact_forecast_monthly_test"
+FORECAST_INSERT_COLUMNS = (
+    "product_code",
+    "bu_code",
+    "forecast_month",
+    "model_type",
+    "model_label",
+    "model_group",
+    "forecast_value",
+    "lower_ci",
+    "upper_ci",
+    "p_order",
+    "d_order",
+    "q_order",
+    "sp_order",
+    "sd_order",
+    "sq_order",
+    "regressor_names",
+    "regressor_details",
+    "model_status",
+    "model_status_reason",
+    "run_id",
+    "training_start",
+    "training_end",
+    "horizon_months_ahead",
+    "recommended_model",
+    "product_bu_forecast_month_model_type",
+    "training_history_months",
+    "training_history_source",
+    "source_file",
+    "source_row_number",
+)
+
+
+def _resolve_target_table(run_id: str, mode: str) -> str:
+    if mode == "prod":
+        return PROD_FORECAST_TABLE
+    if mode == "test":
+        return TEST_FORECAST_TABLE
+    raise ValueError(f"Unknown --target-table mode: {mode!r}")
+
 
 def s(v):
     if isinstance(v, (list, tuple, dict, set)):
@@ -111,6 +153,16 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Allow loading forecasts even when run_id lineage is missing in order/model/holdout tables.",
     )
+    ap.add_argument(
+        "--target-table",
+        choices=("prod", "test"),
+        required=True,
+        help=(
+            "Which fact table to load into. 'prod' loads dbo.fact_forecast_monthly; "
+            "'test' loads dbo.fact_forecast_monthly_test. Must be specified explicitly: "
+            "test/shadow forecast SQL writes must never land in the prod fact table by accident."
+        ),
+    )
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
 
@@ -162,6 +214,46 @@ def _missing_examples(missing: set[tuple[str, str]], limit: int = 10) -> str:
     return preview
 
 
+def _build_forecast_row(ix: int, r: pd.Series, *, run_id: str, source_name: str) -> Optional[tuple]:
+    p = s(r.get("product_id"))
+    u = s(r.get("bu_id"))
+    fm = d(r.get("forecast_month"), month=True)
+    mt = s(r.get("model_type"))
+    if not (p and u and fm and mt):
+        return None
+    return (
+        p,
+        u,
+        fm,
+        mt,
+        s(r.get("model_label")),
+        s(r.get("model_group")),
+        f(r.get("forecast_value")),
+        f(r.get("lower_ci")),
+        f(r.get("upper_ci")),
+        i(r.get("p")),
+        i(r.get("d")),
+        i(r.get("q")),
+        i(r.get("P")),
+        i(r.get("D")),
+        i(r.get("Q")),
+        s(r.get("regressor_names")),
+        s(r.get("regressor_details")),
+        s(r.get("model_status")),
+        s(r.get("model_status_reason")),
+        run_id,
+        d(r.get("training_start")),
+        d(r.get("training_end")),
+        i(r.get("horizon_months_ahead")),
+        b(r.get("recommended_model")),
+        s(r.get("product_bu_forecast_month_model_type")),
+        i(r.get("training_history_months")),
+        s(r.get("training_history_source")),
+        source_name,
+        int(ix) + 2,
+    )
+
+
 def main() -> int:
     args = parse_args()
     if not args.server:
@@ -186,48 +278,18 @@ def main() -> int:
 
     rows = []
     for ix, r in df.iterrows():
-        p = s(r.get("product_id"))
-        u = s(r.get("bu_id"))
-        fm = d(r.get("forecast_month"), month=True)
-        mt = s(r.get("model_type"))
-        if not (p and u and fm and mt):
-            continue
-        rows.append(
-            (
-                p,
-                u,
-                fm,
-                mt,
-                s(r.get("model_label")),
-                s(r.get("model_group")),
-                f(r.get("forecast_value")),
-                f(r.get("lower_ci")),
-                f(r.get("upper_ci")),
-                i(r.get("p")),
-                i(r.get("d")),
-                i(r.get("q")),
-                i(r.get("P")),
-                i(r.get("D")),
-                i(r.get("Q")),
-                s(r.get("regressor_names")),
-                s(r.get("regressor_details")),
-                s(r.get("model_status")),
-                s(r.get("model_status_reason")),
-                args.run_id,
-                d(r.get("training_start")),
-                d(r.get("training_end")),
-                i(r.get("horizon_months_ahead")),
-                b(r.get("recommended_model")),
-                s(r.get("product_bu_forecast_month_model_type")),
-                source_name,
-                int(ix) + 2,
-            )
-        )
+        row = _build_forecast_row(ix, r, run_id=args.run_id, source_name=source_name)
+        if row is not None:
+            rows.append(row)
     forecast_pairs = {(row[0], row[1]) for row in rows}
+
+    target_table = _resolve_target_table(args.run_id, args.target_table)
 
     run_dir = create_run_dir("load_forecast_only_to_sql")
     preview = {
         "run_id": args.run_id,
+        "target_table": target_table,
+        "target_table_mode": args.target_table,
         "forecast_file": str(forecast_file) if forecast_file is not None else None,
         "forecast_parquet_file": str(forecast_parquet) if forecast_parquet is not None else None,
         "row_count": len(rows),
@@ -243,7 +305,7 @@ def main() -> int:
     conn = connect(args.server, args.database, args.driver)
     try:
         cur = conn.cursor()
-        if not args.allow_missing_lineage:
+        if target_table == PROD_FORECAST_TABLE and not args.allow_missing_lineage:
             required_tables = {
                 "dbo.fact_order_search_summary": "order selection",
                 "dbo.fact_model_summary": "model summary",
@@ -278,13 +340,13 @@ def main() -> int:
             source_name,
             source_name.replace("stats_model_forecasts_", "").replace(".xlsx", "").replace(".parquet", ""),
         )
-        cur.execute("DELETE FROM dbo.fact_forecast_monthly WHERE run_id = ?", args.run_id)
+        cur.execute(f"DELETE FROM {target_table} WHERE run_id = ?", args.run_id)
         many(
             cur,
-            """
-            INSERT INTO dbo.fact_forecast_monthly
-            (product_code,bu_code,forecast_month,model_type,model_label,model_group,forecast_value,lower_ci,upper_ci,p_order,d_order,q_order,sp_order,sd_order,sq_order,regressor_names,regressor_details,model_status,model_status_reason,run_id,training_start,training_end,horizon_months_ahead,recommended_model,product_bu_forecast_month_model_type,source_file,source_row_number,load_batch_id)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            f"""
+            INSERT INTO {target_table}
+            ({','.join(FORECAST_INSERT_COLUMNS + ('load_batch_id',))})
+            VALUES ({','.join(['?'] * (len(FORECAST_INSERT_COLUMNS) + 1))})
             """,
             [row + (batch_id,) for row in rows],
         )
@@ -311,6 +373,8 @@ def main() -> int:
 
     result = {
         "run_id": args.run_id,
+        "target_table": target_table,
+        "target_table_mode": args.target_table,
         "row_count": len(rows),
         "load_batch_id": batch_id,
         "forecast_file": source_name,

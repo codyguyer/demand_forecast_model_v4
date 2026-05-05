@@ -10,3 +10,9 @@ model_selection:
   rmse_tolerance: 0.20
   rocv_hard_multiplier: 1.50
 
+transition:
+  min_nonzero_months: 12
+  cv_threshold: 1.5
+  mae_tolerance: 0.20
+  regression_guard: 0.50
+  holdout_months: 6

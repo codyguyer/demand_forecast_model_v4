@@ -1,0 +1,24 @@
+{
+  "snapshot_utc": "20260504T123826Z",
+  "allowlist_file": "C:\\Users\\cguyer\\OneDrive - Midmark Corporation\\Documents\\Sales Ops\\Demand Planning Projects\\Forecast Modeling\\demand_forecast_model_v4\\data\\analysis\\test_run_ids_to_move.txt",
+  "parquet_file": "C:\\Users\\cguyer\\OneDrive - Midmark Corporation\\Documents\\Sales Ops\\Demand Planning Projects\\Forecast Modeling\\demand_forecast_model_v4\\data\\analysis\\forecast_runs_backup_20260504T123826Z.parquet",
+  "row_count_total": 34425,
+  "row_count_per_run_id": {
+    "OPT1_V4_DEV4_POSTFIX_20260101": 3212,
+    "OPT1_V4_DEV4_FULL_20260101": 3208,
+    "OPT1_V4_DEV4_FULL_20260201": 3192,
+    "OPT1_V4_DEV4_POSTFIX_20260201": 3192,
+    "OPT1_V4_DEV4_FULL_20250901": 3155,
+    "OPT1_V4_PROD_EQUIVALENT_20260301": 3153,
+    "OPT1_V4_DEV4_FULL_20250801": 3151,
+    "OPT1_V4_DEV4_FULL_20250501": 3065,
+    "OPT1_V4_DEV4_FULL_20250701": 3059,
+    "OPT1_V4_DEV4_FULL_20250601": 3044,
+    "OPT1_V4_DEV4_FULL_20250401": 2990,
+    "TEST_ROLLBACK_3E3F8101": 1,
+    "TEST_ROLLBACK_81594755": 1,
+    "TEST_ROLLBACK_AB5A9BDB": 1,
+    "TEST_ROLLBACK_CD8D1788": 1
+  },
+  "run_ids_with_zero_rows": []
+}

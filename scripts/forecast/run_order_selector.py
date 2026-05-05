@@ -25,6 +25,7 @@ from src.demand_forecast.metrics import (
 )
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
+from src.demand_forecast.transition import apply_product_transitions
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
     ORDER_SELECTOR_INPUT_CONTRACT,
@@ -758,6 +759,17 @@ def main() -> int:
         ORDER_SELECTOR_INPUT_CONTRACT,
         source_name=f"{source_used}_actuals",
     )
+    transition_metrics = {}
+    if source_used == "sql":
+        order_run_id = f"RUN_{run_dir.name.split('_run_')[0].replace('T', '_')}"
+        trans_conn = None
+        try:
+            trans_conn = _connect_sql(args.server, args.database, args.driver)
+            df_all, transition_report = apply_product_transitions(df_all, trans_conn, order_run_id)
+            transition_metrics = {k: v for k, v in transition_report.items() if k != "blend_log"}
+        finally:
+            if trans_conn is not None:
+                trans_conn.close()
     if sku_filter:
         pre_filter_rows = len(df_all)
         df_all = _filter_to_sku_pairs(df_all, sku_filter)
@@ -827,6 +839,7 @@ def main() -> int:
             "skipped_sku_count": skipped,
             "skip_reasons": status_counts,
             "model_family_utilization": {},
+            "transition_mappings": transition_metrics,
             "row_counts": {
                 "order_search_summary": int(len(summary)),
             },

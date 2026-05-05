@@ -1,0 +1,29 @@
+# Allowlist for 20260501_isolate_tagged_runs.sql
+# Generated 2026-05-04 from data/analysis/forecast_run_inventory.csv (parse_success == False).
+# These 15 non-canonical run_ids total 34,425 rows in dbo.fact_forecast_monthly.
+# All are dev/test/benchmark runs whose YYYYMMDD substring fails the view parse,
+# so vw_forecast_upload_monthly already hides them post-harden.
+# Move them to dbo.fact_forecast_monthly_test so the underlying prod table is also clean.
+#
+# Format: one run_id per line; '#' starts a comment.
+
+# DEV4 head-to-head benchmarking (closed-actuals comparison, 2026-04-23..04-28)
+OPT1_V4_DEV4_POSTFIX_20260201       # 3192 rows, loaded 2026-04-28 12:55:30
+OPT1_V4_DEV4_POSTFIX_20260101       # 3212 rows, loaded 2026-04-28 11:43:06
+OPT1_V4_DEV4_FULL_20260201          # 3192 rows, loaded 2026-04-27 14:48:39
+OPT1_V4_DEV4_FULL_20260101          # 3208 rows, loaded 2026-04-27 13:42:17
+OPT1_V4_DEV4_FULL_20250901          # 3155 rows, loaded 2026-04-24 15:27:12
+OPT1_V4_DEV4_FULL_20250801          # 3151 rows, loaded 2026-04-24 14:42:15
+OPT1_V4_DEV4_FULL_20250701          # 3059 rows, loaded 2026-04-24 13:50:45
+OPT1_V4_DEV4_FULL_20250601          # 3044 rows, loaded 2026-04-24 13:04:08
+OPT1_V4_DEV4_FULL_20250501          # 3065 rows, loaded 2026-04-23 19:37:41
+OPT1_V4_DEV4_FULL_20250401          # 2990 rows, loaded 2026-04-23 18:51:10
+OPT1_V4_PROD_EQUIVALENT_20260301    # 3153 rows, loaded 2026-04-23 16:15:19
+
+# Test rollback singleton rows (1 row each)
+TEST_ROLLBACK_81594755              # 1 row,    loaded 2026-04-15 19:36:40
+TEST_ROLLBACK_AB5A9BDB              # 1 row,    loaded 2026-04-02 12:23:10
+TEST_ROLLBACK_CD8D1788              # 1 row,    loaded 2026-03-27 18:12:56
+TEST_ROLLBACK_3E3F8101              # 1 row,    loaded 2026-03-26 13:03:29
+
+# Expected total rows to move: 34,425

@@ -386,6 +386,13 @@ def duplicate_key_summary(df: pd.DataFrame, key_cols: list[str]) -> dict[str, ob
     }
 
 
+def _uom_or_none(row: pd.Series) -> Optional[str]:
+    v = row.get("uom_reference")
+    if v is None or pd.isna(v):
+        return None
+    return str(v)
+
+
 def build_scheduled_rows(df: pd.DataFrame, source_file: str, snapshot_month_start: str, batch_id: str) -> list[tuple]:
     rows: list[tuple] = []
     for _, row in df.iterrows():
@@ -397,7 +404,7 @@ def build_scheduled_rows(df: pd.DataFrame, source_file: str, snapshot_month_star
                 None if pd.isna(row["shipment_value"]) else float(row["shipment_value"]),
                 row["shipment_measure"],
                 row["warranty_scope"],
-                row.get("uom_reference"),
+                _uom_or_none(row),
                 pd.Timestamp(snapshot_month_start).date(),
                 source_file,
                 row["source_sheet"],
@@ -420,7 +427,7 @@ def build_unscheduled_rows(df: pd.DataFrame, source_file: str, snapshot_month_st
                 None if pd.isna(row["shipment_value"]) else float(row["shipment_value"]),
                 row["shipment_measure"],
                 row["warranty_scope"],
-                row.get("uom_reference"),
+                _uom_or_none(row),
                 pd.Timestamp(snapshot_month_start).date(),
                 source_file,
                 row["source_sheet"],
@@ -526,6 +533,8 @@ def main() -> int:
             shipments_path.name,
             snapshot_month_start,
         )
+        # fast_executemany=False: pyodbc's fast path samples the first row's float
+        # precision for DECIMAL bind size, which fails when leading rows are 0.0/None.
         many(
             cur,
             """
@@ -535,6 +544,7 @@ def main() -> int:
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             scheduled_rows,
+            fast=False,
         )
         many(
             cur,
@@ -545,6 +555,7 @@ def main() -> int:
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             unscheduled_rows,
+            fast=False,
         )
         cur.execute(
             "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS' WHERE load_batch_id=?",

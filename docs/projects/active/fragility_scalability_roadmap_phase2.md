@@ -1,11 +1,11 @@
-# Fragility and Scalability Roadmap (Phase 2)
+# Forecast Pipeline Production Reliability and Capacity Hardening
 
 Last updated: 2026-02-16
 Owner: Demand Forecast team
 Depends on: `docs/projects/archive/fragility_scalability_roadmap.md` (Phase 1 complete)
 
 ## Purpose
-Extend the first-pass hardening work into production-grade reliability, higher throughput, and lower operational effort for monthly forecasting cycles.
+Extend the first-pass hardening work into production-grade reliability, higher throughput, lower operational effort, and safer recovery for monthly forecasting cycles.
 
 ## Current Assessment (After Phase 1 Completion)
 - Fragility: improved, now moderate

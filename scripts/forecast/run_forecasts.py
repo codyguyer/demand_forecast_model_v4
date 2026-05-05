@@ -33,7 +33,9 @@ except Exception:
     PROPHET_AVAILABLE = False
 
 from src.demand_forecast.data_prep import (
+    find_first_active_date,
     load_summary_report as _load_summary_report_shared,
+    mark_prelaunch_actuals_as_missing,
     merge_summary_regressors as _merge_summary_regressors_shared,
     normalize_code,
 )
@@ -52,6 +54,7 @@ from src.demand_forecast.exog import (
 from src.demand_forecast.metrics import compute_wape, month_diff, safe_nanmean
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
+from src.demand_forecast.transition import apply_product_transitions
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
     FORECAST_INPUT_CONTRACT,
@@ -291,49 +294,6 @@ def aggregate_monthly_duplicates(
         .sort_values(group_cols)
     )
     return aggregated
-
-
-def mark_prelaunch_actuals_as_missing(
-    df: pd.DataFrame,
-    product_col: str = COL_PRODUCT,
-    division_col: str = COL_DIVISION,
-    date_col: str = COL_DATE,
-    actuals_col: str = COL_ACTUALS,
-    output_excel_path: Optional[str] = None,
-    output_sheet: str = REVISED_ACTUALS_SHEET,
-) -> pd.DataFrame:
-    """
-    Replace pre-launch zeros in Actuals with NaN per Product+Division.
-    Pre-launch is defined as any date before the first positive actual.
-    """
-    df = df.copy()
-    if date_col in df.columns:
-        df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
-    if actuals_col in df.columns:
-        df[actuals_col] = pd.to_numeric(df[actuals_col], errors="coerce")
-
-    def _apply(group: pd.DataFrame) -> pd.DataFrame:
-        group = group.sort_values(date_col).copy()
-        first_active = group.loc[group[actuals_col] > 0, date_col].min()
-        if pd.isna(first_active):
-            group[actuals_col] = np.nan
-            return group
-        prelaunch_mask = (group[date_col] < first_active) & (group[actuals_col] == 0)
-        group.loc[prelaunch_mask, actuals_col] = np.nan
-        return group
-
-    group_cols = [c for c in [product_col, division_col] if c in df.columns]
-    if group_cols:
-        df = df.groupby(group_cols, dropna=False, group_keys=False).apply(_apply)
-    else:
-        df = _apply(df)
-
-    if output_excel_path:
-        with pd.ExcelWriter(output_excel_path, engine="openpyxl") as writer:
-            df.to_excel(writer, sheet_name=output_sheet, index=False)
-        print(f"Wrote revised actuals to {output_excel_path} ({output_sheet}).")
-
-    return df
 
 
 def last_completed_month(reference_date: Optional[pd.Timestamp] = None) -> pd.Timestamp:
@@ -1443,6 +1403,11 @@ def _ets_reference_scale(y: pd.Series) -> float:
         ref = np.nanmax(np.abs(y_clean))
     if not np.isfinite(ref) or ref <= 0:
         ref = 1.0
+    # Ramp-up adjustment: if the latest observation exceeds the median-based
+    # reference, use it so the stability gate reflects current demand level.
+    last_val = float(np.abs(y_clean.iloc[-1]))
+    if np.isfinite(last_val) and last_val > ref:
+        ref = last_val
     return float(ref)
 
 
@@ -2023,8 +1988,11 @@ def _sba_forecast_value(y_train: pd.Series, alpha: float = SBA_ALPHA) -> float:
 
 
 def _compute_test_window(history_months: int) -> int:
-    """Compute test window length based on history length."""
-    return TEST_HORIZON_DEFAULT
+    """Adaptive test window: reserve at most half of non-zero history for holdout."""
+    if history_months <= 0:
+        return TEST_HORIZON_DEFAULT
+    adaptive = min(TEST_HORIZON_DEFAULT, history_months // 2)
+    return max(MIN_TEST_WINDOW, adaptive)
 
 
 def _rocv_origins(n_obs: int, horizon: int, max_origins: int, min_train: int) -> List[int]:
@@ -3030,6 +2998,45 @@ def _build_blended_softmax_forecast(
             "regressor_details": None,
         })
 
+    # Fallback: if holdout weights did not match any available family,
+    # build equal-weight blend from whatever families ARE present in fc_ok.
+    if not blended_rows and families:
+        for horizon in horizons:
+            avail = []
+            for family in families:
+                fc_val = forecast_map.get((family, horizon))
+                if fc_val is not None and np.isfinite(fc_val):
+                    avail.append((family, fc_val))
+            if not avail:
+                continue
+            equal_w = 1.0 / len(avail)
+            total = sum(equal_w * v for _, v in avail)
+            top_families_fb = [f for f, _ in avail[:2]]
+            blended_rows.append({
+                "forecast_month": fc_ok.loc[fc_ok["horizon"] == horizon, "forecast_month"].iloc[0],
+                "forecast_value": total,
+                "lower_ci": np.nan,
+                "upper_ci": np.nan,
+                "model_group": BLEND_MODEL_NAME,
+                "model_type": "BLEND",
+                "model_label": _natural_model_label(BLEND_MODEL_NAME),
+                "blend_top_families": ", ".join(top_families_fb),
+                "p": np.nan, "d": np.nan, "q": np.nan,
+                "P": np.nan, "D": np.nan, "Q": np.nan, "s": np.nan,
+                "regressor_names": None,
+                "regressor_details": None,
+            })
+            weight_rows.append({
+                COL_PRODUCT: product_id,
+                COL_DIVISION: bu_id,
+                "Horizon": horizon,
+                "Model_Family": "EQUAL_FALLBACK",
+                "WAPE": np.nan,
+                "Weight": 1.0,
+                "Tau": BLEND_SOFTMAX_TAU,
+                "Weight_Source": "equal_fallback_no_holdout_match",
+            })
+
     blended_df = pd.DataFrame(blended_rows)
     if blended_df.empty:
         return pd.DataFrame(), weight_rows
@@ -3070,6 +3077,33 @@ def _resolve_max_workers(max_workers: Optional[int], sku_count: int, total_rows:
     return max(1, min(requested, sku_count))
 
 
+def _count_training_history_months(actuals: pd.Series) -> int:
+    values = pd.to_numeric(pd.Series(actuals), errors="coerce").dropna()
+    return int((values != 0).sum())
+
+
+def _transition_blended_pairs(transition_report: dict) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for row in transition_report.get("blend_log", []) if transition_report else []:
+        if int(row.get("months_blended") or 0) <= 0:
+            continue
+        product = row.get("new_group_key") or row.get("new_product")
+        bu = row.get("new_bu")
+        if product and bu:
+            pairs.add((normalize_code(product), normalize_code(bu)))
+    return pairs
+
+
+def _training_history_source(
+    product: str,
+    division: str,
+    transition_blended_pairs: set[tuple[str, str]],
+) -> str:
+    if (normalize_code(product), normalize_code(division)) in transition_blended_pairs:
+        return "transition_blended_history"
+    return "own_history"
+
+
 def _run_sku_forecast_task(task: dict) -> dict:
     prod = task["prod"]
     div = task["div"]
@@ -3087,6 +3121,8 @@ def _run_sku_forecast_task(task: dict) -> dict:
     output_run_id = task["output_run_id"]
     enable_ml = bool(task.get("enable_ml", ENABLE_ML_CHALLENGER))
     enable_prophet = bool(task.get("enable_prophet", ENABLE_PROPHET_CHALLENGER))
+    training_history_months = task.get("training_history_months")
+    training_history_source = task.get("training_history_source") or "own_history"
 
     df_features = engineer_regressors(df_sku)
     y = df_features[COL_ACTUALS].astype(float)
@@ -3220,30 +3256,42 @@ def _run_sku_forecast_task(task: dict) -> dict:
 
     recommended_group = _model_group_from_choice(choice)
     fc_df = _apply_recommended_model_flags(fc_df, recommended_group)
+    fallback_used = None
     if recommended_group:
         preferred_selected = (
             (fc_df["model_group"] == recommended_group) & (fc_df["recommended_model"])
         ).any()
         if not preferred_selected:
+            fallback_groups = fc_df.loc[fc_df["recommended_model"], "model_group"].unique()
+            fallback_used = fallback_groups[0] if len(fallback_groups) > 0 else None
             selectable_groups = sorted(
                 fc_df.loc[_selectable_ok_mask(fc_df), "model_group"].dropna().astype(str).unique()
             )
-            return {
-                "idx": idx,
-                "prod": prod,
-                "div": div,
-                "status": "error",
-                "message": (
-                    f"Preferred model group '{recommended_group}' failed validation or was unavailable. "
-                    f"Selectable groups: {selectable_groups}"
-                ),
-            }
+            if fallback_used is None:
+                return {
+                    "idx": idx,
+                    "prod": prod,
+                    "div": div,
+                    "status": "error",
+                    "message": (
+                        f"Preferred model group '{recommended_group}' failed validation and no fallback available. "
+                        f"Selectable groups: {selectable_groups}"
+                    ),
+                }
+    status_msg = f"Generated {fc_df['model_group'].nunique()} model variants."
+    if fallback_used:
+        status_msg = (
+            f"Preferred group '{recommended_group}' unavailable; fell back to '{fallback_used}'. "
+            f"Generated {fc_df['model_group'].nunique()} model variants."
+        )
+    fc_df["training_history_months"] = training_history_months
+    fc_df["training_history_source"] = training_history_source
     return {
         "idx": idx,
         "prod": prod,
         "div": div,
         "status": "ok",
-        "message": f"Generated {fc_df['model_group'].nunique()} model variants.",
+        "message": status_msg,
         "fc_df": fc_df,
         "weight_rows": weight_rows_used,
         "total_skus": total_skus,
@@ -3502,6 +3550,18 @@ def main():
         FORECAST_INPUT_CONTRACT,
         source_name=f"{source_used}_actuals",
     )
+    transition_metrics = {}
+    transition_blended_pairs: set[tuple[str, str]] = set()
+    if source_used == "sql":
+        trans_conn = None
+        try:
+            trans_conn = _connect_sql(args.server, args.database, args.driver)
+            df_all, transition_report = apply_product_transitions(df_all, trans_conn, sql_run_id)
+            transition_blended_pairs = _transition_blended_pairs(transition_report)
+            transition_metrics = {k: v for k, v in transition_report.items() if k != "blend_log"}
+        finally:
+            if trans_conn is not None:
+                trans_conn.close()
     cutoff = last_completed_month()
     df_all = filter_to_completed_months(df_all, cutoff=cutoff)
     print(f"Filtering actuals/bookings to completed months through {cutoff.date()}.")
@@ -3645,6 +3705,8 @@ def main():
                 "order": order,
                 "seasonal_order": seasonal_order,
                 "df_sku": df_sku.set_index(COL_DATE),
+                "training_history_months": _count_training_history_months(df_sku[COL_ACTUALS]),
+                "training_history_source": _training_history_source(prod, div, transition_blended_pairs),
                 "summary_product": summary_product,
                 "pipeline_history": pipeline_history,
                 "feature_mode": feature_mode,
@@ -3841,6 +3903,7 @@ def main():
             "skipped_sku_count": int(len([r for r in task_results if r.get("status") != "ok"])),
             "skip_reasons": skip_reason_counts,
             "model_family_utilization": model_family_utilization,
+            "transition_mappings": transition_metrics,
             "row_counts": {
                 "forecast_library": int(len(all_forecasts)),
             },

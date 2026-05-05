@@ -179,6 +179,13 @@ def duplicate_key_summary(df: pd.DataFrame) -> dict[str, object]:
     }
 
 
+def _uom_or_none(row: pd.Series) -> Optional[str]:
+    v = row.get("uom_reference")
+    if v is None or pd.isna(v):
+        return None
+    return str(v)
+
+
 def build_rows(df: pd.DataFrame, source_file: str, snapshot_month_start: str, batch_id: str) -> list[tuple]:
     rows: list[tuple] = []
     for _, row in df.iterrows():
@@ -189,7 +196,7 @@ def build_rows(df: pd.DataFrame, source_file: str, snapshot_month_start: str, ba
                 pd.Timestamp(row["forecast_month"]).date(),
                 None if pd.isna(row["forecast_value"]) else float(row["forecast_value"]),
                 row["forecast_measure"],
-                row.get("uom_reference"),
+                _uom_or_none(row),
                 pd.Timestamp(snapshot_month_start).date(),
                 source_file,
                 row["source_sheet"],
@@ -273,6 +280,8 @@ def main() -> int:
             forecasts_path.name,
             snapshot_month_start,
         )
+        # fast_executemany=False: pyodbc's fast path samples the first row's float
+        # precision for DECIMAL bind size, which fails when leading rows are 0.0/None.
         many(
             cur,
             """
@@ -282,6 +291,7 @@ def main() -> int:
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             rows,
+            fast=False,
         )
         cur.execute(
             "UPDATE dbo.etl_load_audit SET load_finished_at_utc=SYSUTCDATETIME(),load_status='SUCCESS' WHERE load_batch_id=?",
