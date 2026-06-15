@@ -90,6 +90,19 @@ MIN_SERIES_LENGTH = 30  # guardrail to skip very short series
 DEFAULT_FIT_MAXITER = 200
 DEFAULT_SELECTION_POLICY = "holdout_first"
 DEFAULT_DIFF_POLICY = "fixed"
+
+# SKUs (normalize_code(product), normalize_code(division)) that regressed under
+# adaptive differencing at all three 2026-06 campaign cutoffs. They are pinned to
+# the legacy fixed d=1,D=1 grid even when the global policy is adaptive, so the
+# campaign's portfolio gain is kept without their per-SKU regression. Unlike a
+# static order pin, the fixed grid still re-selects p,q at current data.
+FIXED_DIFF_POLICY_SKUS = frozenset({
+    ("250", "D100"),
+    ("253", "D100"),
+    ("626", "D100"),
+    ("A-832-24-420-166", "D100"),
+})
+
 IC_FILTER_QUANTILE = 0.35
 HOLDOUT_VETO_THRESHOLD_PCT = 0.08
 HOLDOUT_VETO_MIN_ABS_MAE = 0.50
@@ -606,6 +619,18 @@ def apply_holdout_veto(
     return provisional, False, ""
 
 
+def _effective_diff_policy(product: object, division: object, configured_policy: str) -> str:
+    """Per-SKU diff-policy override.
+
+    Returns 'fixed' for the campaign's persistent-regressor SKUs regardless of the
+    global policy, otherwise the configured policy unchanged. Keys are matched via
+    normalize_code so case/whitespace/numeric product codes all resolve.
+    """
+    if (normalize_code(product), normalize_code(division)) in FIXED_DIFF_POLICY_SKUS:
+        return "fixed"
+    return configured_policy
+
+
 def _diff_configs_for_series(
     selection_y: pd.Series,
     config: Dict[str, object],
@@ -893,7 +918,10 @@ def _evaluate_sku_group(
         if len(y) < MIN_SERIES_LENGTH:
             return _error_result_row(prod, div, f"Too short (<{MIN_SERIES_LENGTH})")
 
-        all_results, best = select_best_model_for_sku(y, exog, config=config)
+        effective_config = dict(config) if config else {}
+        configured_policy = effective_config.get("diff_policy", DEFAULT_DIFF_POLICY)
+        effective_config["diff_policy"] = _effective_diff_policy(prod, div, configured_policy)
+        all_results, best = select_best_model_for_sku(y, exog, config=effective_config)
         if best is None:
             return _error_result_row(prod, div, "No converged models")
 

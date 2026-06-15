@@ -19,7 +19,11 @@ from __future__ import annotations
 import sys
 import unittest
 
-from scripts.forecast.run_order_selector import DEFAULT_DIFF_POLICY
+from scripts.forecast.run_order_selector import (
+    DEFAULT_DIFF_POLICY,
+    FIXED_DIFF_POLICY_SKUS,
+    _effective_diff_policy,
+)
 from scripts.run_full_pipeline_sql import _campaign_stage_flags, parse_args
 
 
@@ -73,6 +77,36 @@ class TestAdaptiveBucketActivation(unittest.TestCase):
     def test_stage2_is_not_flag_gated(self) -> None:
         # Parallel Stage 2 is the engine's verified-bit-exact default, not a flag.
         self.assertEqual(_campaign_stage_flags("adaptive_bucket", "multi_sku_engine"), [])
+
+
+class TestPerSkuFixedDiffPolicyException(unittest.TestCase):
+    """The 4 SKUs that regressed under adaptive at all 3 cutoffs are forced to
+    the legacy fixed grid even when the global policy is adaptive."""
+
+    def test_exception_skus_forced_fixed_under_adaptive(self) -> None:
+        for prod, div in [("250", "D100"), ("253", "D100"), ("626", "D100"),
+                          ("A-832-24-420-166", "D100")]:
+            self.assertEqual(_effective_diff_policy(prod, div, "adaptive"), "fixed",
+                             msg=f"{prod}/{div} should be forced fixed")
+
+    def test_exception_set_is_exactly_the_four_regressors(self) -> None:
+        self.assertEqual(
+            FIXED_DIFF_POLICY_SKUS,
+            frozenset({("250", "D100"), ("253", "D100"), ("626", "D100"),
+                       ("A-832-24-420-166", "D100")}),
+        )
+
+    def test_non_exception_sku_keeps_global_policy(self) -> None:
+        self.assertEqual(_effective_diff_policy("224", "D100", "adaptive"), "adaptive")
+        self.assertEqual(_effective_diff_policy("224", "D100", "fixed"), "fixed")
+
+    def test_exception_under_legacy_global_stays_fixed(self) -> None:
+        self.assertEqual(_effective_diff_policy("250", "D100", "fixed"), "fixed")
+
+    def test_key_matching_normalizes_case_whitespace_and_numeric(self) -> None:
+        # normalize_code uppercases/strips and coerces ints; all must still match.
+        self.assertEqual(_effective_diff_policy(250, "d100", "adaptive"), "fixed")
+        self.assertEqual(_effective_diff_policy(" 253 ", " D100 ", "adaptive"), "fixed")
 
 
 if __name__ == "__main__":
