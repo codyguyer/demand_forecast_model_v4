@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -19,6 +20,7 @@ if str(BASE) not in sys.path:
 
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.data_prep import normalize_code
+from src.demand_forecast.sql import connect, upsert
 
 SQL_DEFAULTS = load_sql_defaults()
 
@@ -48,26 +50,10 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def connect(server: str, database: str, driver: str):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
-
-
 def table_exists(cur, table_name: str) -> bool:
+    # information_schema is standard on both SQL Server and Postgres.
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None
@@ -120,43 +106,6 @@ def load_and_validate(path: Path) -> pd.DataFrame:
         )
 
     return df
-
-
-MERGE_SQL = """\
-MERGE dbo.product_transition_map AS tgt
-USING (
-    SELECT
-        ? AS legacy_product_code,
-        ? AS legacy_bu_code,
-        ? AS new_product_code,
-        ? AS new_bu_code,
-        ? AS relationship_type,
-        ? AS blend_weight,
-        ? AS blend_start_date,
-        ? AS notes
-) AS src
-ON  tgt.legacy_product_code = src.legacy_product_code
-AND tgt.legacy_bu_code      = src.legacy_bu_code
-AND tgt.new_product_code    = src.new_product_code
-AND tgt.new_bu_code         = src.new_bu_code
-WHEN MATCHED THEN UPDATE SET
-    relationship_type = src.relationship_type,
-    blend_weight      = src.blend_weight,
-    blend_start_date  = src.blend_start_date,
-    notes             = src.notes,
-    updated_at_utc    = SYSUTCDATETIME()
-WHEN NOT MATCHED BY TARGET THEN INSERT (
-    legacy_product_code, legacy_bu_code,
-    new_product_code, new_bu_code,
-    relationship_type, blend_weight, blend_start_date,
-    notes
-) VALUES (
-    src.legacy_product_code, src.legacy_bu_code,
-    src.new_product_code, src.new_bu_code,
-    src.relationship_type, src.blend_weight, src.blend_start_date,
-    src.notes
-);
-"""
 
 
 def main() -> int:
@@ -223,8 +172,8 @@ def main() -> int:
                 "vw_forecast_upload_monthly until dim_product is updated."
             )
 
-        inserted = 0
-        updated = 0
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        upsert_rows = []
         for _, row in df.iterrows():
             blend_start = row["blend_start_date"]
             if pd.isna(blend_start):
@@ -234,18 +183,30 @@ def main() -> int:
             if pd.isna(notes):
                 notes = None
 
-            cur.execute(
-                MERGE_SQL,
-                row["legacy_product_code"],
-                row["legacy_bu_code"],
-                row["new_product_code"],
-                row["new_bu_code"],
-                row["relationship_type"],
-                float(row["blend_weight"]),
-                blend_start,
-                notes,
+            upsert_rows.append(
+                (
+                    row["legacy_product_code"],
+                    row["legacy_bu_code"],
+                    row["new_product_code"],
+                    row["new_bu_code"],
+                    row["relationship_type"],
+                    float(row["blend_weight"]),
+                    blend_start,
+                    notes,
+                    now,
+                )
             )
-            inserted += 1
+
+        # Upsert keyed on the 4 transition columns; transition_status is intentionally
+        # NOT in value_cols so existing graduated/manual_hold states are preserved.
+        upsert(
+            cur,
+            "product_transition_map",
+            key_cols=["legacy_product_code", "legacy_bu_code", "new_product_code", "new_bu_code"],
+            value_cols=["relationship_type", "blend_weight", "blend_start_date", "notes", "updated_at_utc"],
+            rows=upsert_rows,
+        )
+        inserted = len(upsert_rows)
 
         conn.commit()
         print(

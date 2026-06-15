@@ -12,7 +12,7 @@ if str(BASE) not in sys.path:
 
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.discontinued import normalize_catalog_forecast_status
-
+from src.demand_forecast.sql import connect
 
 SQL_DEFAULTS = load_sql_defaults()
 
@@ -33,26 +33,9 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def connect(server: str, database: str, driver: str):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
-
-
 def table_exists(cur, table_name: str) -> bool:
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None

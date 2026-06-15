@@ -159,6 +159,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Pass through --skip-closed-opps-combine to Salesforce refresh.",
     )
+    ap.add_argument(
+        "--forecast-target-table",
+        choices=["prod", "test"],
+        default="prod",
+        help=(
+            "Target table for the stage-3 forecast load: 'prod' (fact_forecast_monthly, default) "
+            "or 'test' (fact_forecast_monthly_test) for shadow/validation runs."
+        ),
+    )
     return ap.parse_args()
 
 
@@ -569,16 +578,21 @@ def main() -> int:
                 "--forecast-parquet-file",
                 str(forecast_parquet),
                 "--target-table",
-                "prod",
+                args.forecast_target_table,
                 *sql_args,
             ]
+        )
+        forecast_table = (
+            "dbo.fact_forecast_monthly"
+            if args.forecast_target_table == "prod"
+            else "dbo.fact_forecast_monthly_test"
         )
         _assert_contract_rows(
             args,
             run_id,
             stage_name="run_forecasts",
-            object_name="dbo.fact_forecast_monthly",
-            sql="SELECT COUNT(*) FROM dbo.fact_forecast_monthly WHERE run_id = ?",
+            object_name=forecast_table,
+            sql=f"SELECT COUNT(*) FROM {forecast_table} WHERE run_id = ?",
             params=[run_id],
         )
     try:

@@ -19,9 +19,9 @@ Read this first for any work inside the v4 forecast repo. Treat it as the main t
   - Next read `docs/projects/active/`
 - Reference guidance and operating notes:
   - Next read `docs/reference/`
-- Forecast webapp runtime or UI workflow questions:
-  - Move to `Demand Planning Projects/Webapp Planning Sheets/`
-  - Read that repo's `README.md`
+- Automated planning sheet (Excel generate/refresh) work:
+  - Move to `Demand Planning Projects/Automated Planning Sheets/` and read its `README.md`
+- Forecast webapp (FastAPI): permanently paused, archived at `Demand Planning Projects/Archive/Webapp Planning Sheets/` — reference only
 
 ## Purpose
 

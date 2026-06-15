@@ -1,14 +1,15 @@
 import argparse
 import json
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 import pandas as pd
+
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.runtime_paths import resolve_input_file
-
+from src.demand_forecast.sql import connect, upsert
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_ACTUALS_FILE = "all_products_actuals_and_bookings.xlsx"
@@ -52,18 +53,6 @@ def parse_args() -> argparse.Namespace:
         help="Deprecated alias for --mode replace_all.",
     )
     return ap.parse_args()
-
-
-def connect(server: str, database: str, driver: str):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
 
 
 def normalize_code(value: object) -> Optional[str]:
@@ -228,33 +217,18 @@ def main() -> int:
             cur.execute("SELECT COUNT(*) FROM dbo.fact_actuals_monthly")
             post_count = int(cur.fetchone()[0])
         else:
-            upsert_sql = """
-            UPDATE dbo.fact_actuals_monthly
-            SET actuals=?, bookings=?, source_file=?, load_batch_id=?, source_system='Excel', load_dtm=SYSUTCDATETIME()
-            WHERE product_code=? AND bu_code=? AND month_start=?;
-            IF @@ROWCOUNT=0
-                INSERT INTO dbo.fact_actuals_monthly
-                (actuals, bookings, source_file, load_batch_id, source_system, product_code, bu_code, month_start)
-                VALUES (?, ?, ?, ?, 'Excel', ?, ?, ?);
-            """
-            for actuals, bookings, source_file, load_batch_id, product, division, month_date in rows:
-                cur.execute(
-                    upsert_sql,
-                    actuals,
-                    bookings,
-                    source_file,
-                    load_batch_id,
-                    product,
-                    division,
-                    month_date,
-                    actuals,
-                    bookings,
-                    source_file,
-                    load_batch_id,
-                    product,
-                    division,
-                    month_date,
-                )
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            upsert_rows = [
+                (product, division, month_date, actuals, bookings, source_file, load_batch_id, "Excel", now)
+                for actuals, bookings, source_file, load_batch_id, product, division, month_date in rows
+            ]
+            upsert(
+                cur,
+                "fact_actuals_monthly",
+                key_cols=["product_code", "bu_code", "month_start"],
+                value_cols=["actuals", "bookings", "source_file", "load_batch_id", "source_system", "load_dtm"],
+                rows=upsert_rows,
+            )
             conn.commit()
             cur.execute("SELECT COUNT(*) FROM dbo.fact_actuals_monthly")
             post_count = int(cur.fetchone()[0])

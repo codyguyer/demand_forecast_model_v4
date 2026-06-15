@@ -32,6 +32,7 @@ def _write_shipments_workbook(path: Path) -> None:
         _pad_row([None, None, None, None, None, "Period", "Dates"], 17),
         _pad_row([None, None, None, None, None, "Year", "Year"], 17),
         _pad_row([None, None, None, None, None, "Order Type", "Order Type"], 17),
+        _pad_row([None, None, None, None, None, "Line Category Code", "Line Category Code"], 17),
         _pad_row([None, None, None, None, None, "BOOKED - NOT SCHEDULED", "ENTERED"], 17),
         _pad_row(["D100", "Americas", "Location", "Prod_204", "Quantity_Ordered", 7, 2], 17),
         _pad_row(["D300", "Americas", "Location", "Prod_21500", "SO_Extended_Amount", 150, 25], 17),
@@ -49,6 +50,7 @@ def _write_shipments_workbook(path: Path) -> None:
         _pad_row([None, None, None, None, None, "Period", "Dates"], 17),
         _pad_row([None, None, None, None, None, "Year", "Year"], 17),
         _pad_row([None, None, None, None, None, "Order Type - SOP", "Order Type - SOP"], 17),
+        _pad_row([None, None, None, None, None, "ORDER", "ORDER"], 17),
         _pad_row([None, None, None, None, None, "BOOKED - NOT SCHEDULED", "ENTERED"], 17),
         _pad_row([None, None, None, None, None, None, None], 17),
         _pad_row(["D300", "Americas", "Location", "Prod_21500", "SO_Extended_Amount", 15, 5], 17),
@@ -78,6 +80,83 @@ def _write_catalog(path: Path) -> None:
             },
         ]
     ).to_excel(path, index=False)
+
+
+def _write_casework_split_workbook(path: Path) -> None:
+    """Workbook where D200 casework arrives as a single 'Total Casework' product
+    with the Artizan/Synthesis split carried in the location column (the post
+    May-2026 Essbase report shape)."""
+    scheduled_rows = [
+        _pad_row([None, None, None, None, None, "Period", "Order Status", "Company"], 18),
+        _pad_row([None, None, None, None, None, "Year", "Year", "Year"], 18),
+        _pad_row([None, None, None, None, None, "Order Type", "Order Type", "Order Type"], 18),
+        _pad_row([None, None, None, None, None, "Line Category Code", "Line Category Code", "Line Category Code"], 18),
+        _pad_row([None, None, None, None, None, "Actual", "Actual", "Actual"], 18),
+        _pad_row([None, None, None, None, None, "SCH_SHP_DT_JAN_2026", "SCH_SHP_DT_FEB_2026", "SCH_SHP_DT_2026"], 18),
+        _pad_row(["D200", "Americas", "          Loc1020", "     Total Casework", "SO_Extended_Amount", 100, 200, 300], 18),
+        _pad_row(["D200", "Americas", "          Loc1080", "     Total Casework", "SO_Extended_Amount", 11, 22, 33], 18),
+    ]
+    empty_unscheduled = [
+        _pad_row([None, None, None, None, None, "Period", "Dates"], 17),
+        _pad_row([None, None, None, None, None, "Year", "Year"], 17),
+        _pad_row([None, None, None, None, None, "Order Type", "Order Type"], 17),
+        _pad_row([None, None, None, None, None, "Line Category Code", "Line Category Code"], 17),
+        _pad_row([None, None, None, None, None, "BOOKED - NOT SCHEDULED", "ENTERED"], 17),
+    ]
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        pd.DataFrame(scheduled_rows).to_excel(writer, sheet_name="Scheduled Shipments", header=False, index=False)
+        pd.DataFrame(empty_unscheduled).to_excel(writer, sheet_name="Unscheduled Shipments", header=False, index=False)
+
+
+def _write_casework_catalog(path: Path) -> None:
+    pd.DataFrame(
+        [
+            {"group_key": "Artizan Casework", "business_unit_code": "D200", "sku_list": "Artizan Casework", "salesforce_feature_mode": "dollars"},
+            {"group_key": "Synthesis Casework", "business_unit_code": "D200", "sku_list": "Synthesis Casework", "salesforce_feature_mode": "dollars"},
+            {"group_key": "CASEWORK", "business_unit_code": "D200", "sku_list": "Total Casework", "salesforce_feature_mode": "dollars"},
+        ]
+    ).to_excel(path, index=False)
+
+
+class TestCaseworkLocationSplit(unittest.TestCase):
+    def test_resolve_split_product_maps_d200_casework_by_location(self) -> None:
+        rsp = shipments_loader._resolve_split_product
+        self.assertEqual(rsp("D200", "          Loc1020", "     Total Casework"), "Artizan Casework")
+        self.assertEqual(rsp("D200", "          Loc1080", "     Total Casework"), "Synthesis Casework")
+        # DIVISION normalizes to D200
+        self.assertEqual(rsp("DIVISION", "Loc1020", "Total Casework"), "Artizan Casework")
+        # Non-casework, other BUs, and aggregate 'Location' rows pass through unchanged.
+        self.assertEqual(rsp("D200", "Loc1020", "Prod_204"), "Prod_204")
+        self.assertEqual(rsp("D100", "Location", "     Total Casework"), "     Total Casework")
+        self.assertEqual(rsp("D200", "Location", "     Total Casework"), "     Total Casework")
+
+    def test_scheduled_d200_casework_splits_into_two_skus(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            shipments_path = base / "Shipments (scheduled and unscheduled).xlsx"
+            catalog_path = base / "product_catalog_master.xlsx"
+            _write_casework_split_workbook(shipments_path)
+            _write_casework_catalog(catalog_path)
+            catalog_maps = shipments_loader.build_catalog_maps(catalog_path)
+            valid, invalid = shipments_loader.load_scheduled_sheet(
+                shipments_path, "Scheduled Shipments", "without_warranty", 5, 6, catalog_maps, {}
+            )
+
+        self.assertEqual(int(len(invalid)), 0)
+        codes = {row["product_code"] for _, row in valid.iterrows()}
+        # The two locations must NOT collapse into a single combined "CASEWORK" code.
+        self.assertEqual(len(codes), 2)
+        self.assertNotIn("CASEWORK", codes)
+        by_code_month = {
+            (row["product_code"], str(pd.Timestamp(row["shipment_month"]).date())): float(row["shipment_value"])
+            for _, row in valid.iterrows()
+        }
+        artizan = shipments_loader.map_group_key("Artizan Casework", "D200", catalog_maps)
+        synthesis = shipments_loader.map_group_key("Synthesis Casework", "D200", catalog_maps)
+        self.assertAlmostEqual(by_code_month[(artizan, "2026-01-01")], 100.0)
+        self.assertAlmostEqual(by_code_month[(artizan, "2026-02-01")], 200.0)
+        self.assertAlmostEqual(by_code_month[(synthesis, "2026-01-01")], 11.0)
+        self.assertAlmostEqual(by_code_month[(synthesis, "2026-02-01")], 22.0)
 
 
 class _FakeCursor:

@@ -15,8 +15,12 @@ from scripts.forecast.run_forecasts import (
 )
 from scripts.forecast.run_multi_sku_engine import _load_manual_order_overrides
 from src.demand_forecast.config import load_sql_defaults
-from src.demand_forecast.runtime_paths import create_run_dir, publish_to_processed, resolve_optional_input_file
-
+from src.demand_forecast.runtime_paths import (
+    create_run_dir,
+    publish_to_processed,
+    resolve_optional_input_file,
+)
+from src.demand_forecast.sql import connect
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
@@ -78,18 +82,6 @@ def f(v):
         return float(v)
     except Exception:
         return None
-
-
-def connect(server, database, driver):
-    import pyodbc
-
-    c = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(c, autocommit=False)
 
 
 def many(cur, sql, rows):

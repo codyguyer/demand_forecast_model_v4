@@ -24,6 +24,7 @@ from src.demand_forecast.metrics import (
     weighted_mae as _weighted_mae,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.sql import connect as _connect_sql
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
 from src.demand_forecast.transition import apply_product_transitions
 from src.demand_forecast.contracts import (
@@ -142,17 +143,6 @@ def _filter_to_sku_pairs(df: pd.DataFrame, sku_filter: Optional[set]) -> pd.Data
     return out
 
 
-def _connect_sql(server: str, database: str, driver: str):
-    import pyodbc
-
-    if not server:
-        raise ValueError("SQL server is required for SQL data source.")
-    return pyodbc.connect(
-        f"Driver={{{driver}}};Server={server};Database={database};Trusted_Connection=yes;TrustServerCertificate=yes;",
-        autocommit=False,
-    )
-
-
 def _pick_payload_value(payload: Dict[str, object], keys: Sequence[str]) -> object:
     if not isinstance(payload, dict):
         return None
@@ -169,8 +159,8 @@ def _pick_payload_value(payload: Dict[str, object], keys: Sequence[str]) -> obje
 def _load_sql_actuals_and_summary(conn) -> pd.DataFrame:
     df = pd.read_sql_query(
         """
-        SELECT product_code AS Product, bu_code AS Division, month_start AS Month,
-               CAST(actuals AS FLOAT) AS Actuals, CAST(bookings AS FLOAT) AS Bookings
+        SELECT product_code AS "Product", bu_code AS "Division", month_start AS "Month",
+               CAST(actuals AS FLOAT) AS "Actuals", CAST(bookings AS FLOAT) AS "Bookings"
         FROM dbo.fact_actuals_monthly
         """,
         conn,

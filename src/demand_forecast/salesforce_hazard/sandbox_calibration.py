@@ -9,8 +9,8 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
-from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.paths import REPO_ROOT
+from src.demand_forecast.sql import connect
 
 LOGGER = logging.getLogger(__name__)
 
@@ -19,18 +19,8 @@ EXAM_PROC_REPORT_FAMILIES = ("exam_tables", "procedure_tables")
 
 
 def _connect_sql():
-    import pyodbc
-
-    cfg = load_sql_defaults()
-    if not cfg.server:
-        raise ValueError("SQL server is not configured for sandbox calibration reads.")
-    conn_str = (
-        f"Driver={{{cfg.driver}}};"
-        f"Server={cfg.server};"
-        f"Database={cfg.database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
+    # Backend-switchable: resolves SQL Server or Postgres from config (password env-only).
+    return connect()
 
 
 def load_project_flow_monthly_sql(

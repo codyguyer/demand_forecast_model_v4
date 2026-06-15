@@ -5,9 +5,11 @@ import os
 import re
 import uuid
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+
 from src.demand_forecast.config import load_app_config, load_sql_defaults
 from src.demand_forecast.discontinued import normalize_catalog_forecast_status
 from src.demand_forecast.runtime_paths import (
@@ -16,6 +18,7 @@ from src.demand_forecast.runtime_paths import (
     resolve_optional_input_file,
 )
 from src.demand_forecast.salesforce_stage_totals import build_stage_4_7_monthly_totals
+from src.demand_forecast.sql import connect, ensure_table, upsert
 
 BASE = Path(__file__).resolve().parents[2]
 APP_CONFIG = load_app_config()
@@ -59,15 +62,18 @@ def i(v):
 
 
 def b(v):
+    # Return a real bool (or None): pyodbc maps bool->BIT and psycopg2 maps
+    # bool->boolean. Returning int 1/0 works for SQL Server's BIT but Postgres
+    # will not implicitly cast integer->boolean, so a true bool is backend-safe.
     if pd.isna(v):
         return None
     if isinstance(v, bool):
-        return 1 if v else 0
+        return v
     t = str(v).strip().lower()
     if t in {"1", "true", "yes", "y", "t"}:
-        return 1
+        return True
     if t in {"0", "false", "no", "n", "f"}:
-        return 0
+        return False
     return None
 
 
@@ -222,16 +228,6 @@ def runid_from_stats(stats_file):
     if not vals:
         raise ValueError("No run_id found in stats workbook")
     return vals[-1]
-def connect(server, database, driver):
-    import pyodbc
-
-    c = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(c, autocommit=False)
 
 
 def many(cur, sql, rows):
@@ -242,13 +238,9 @@ def many(cur, sql, rows):
 
 
 def table_exists(cur, table_name):
+    # information_schema is standard on both SQL Server and Postgres.
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None
@@ -285,7 +277,9 @@ def assert_required_tables(cur):
 
 
 def ensure_holdout_detail_table(cur):
-    cur.execute(
+    # No-op on Postgres (table provisioned by the migrator); runs DDL on SQL Server.
+    ensure_table(
+        cur,
         """
         IF OBJECT_ID(N'dbo.fact_holdout_forecast_actuals_detail', N'U') IS NULL
         BEGIN
@@ -321,32 +315,33 @@ def load_dimensions(cur, data):
         if s(v) and s(v) not in bu:
             bu[s(v)] = None
 
-    bu_rows = [(name, code, code, name) for code, name in bu.items()]
-    many(
-        cur,
-        """
-        UPDATE dbo.dim_business_unit SET bu_name=COALESCE(?,bu_name),is_active=1,updated_at_utc=SYSUTCDATETIME() WHERE bu_code=?;
-        IF @@ROWCOUNT=0 INSERT INTO dbo.dim_business_unit (bu_code,bu_name,is_active) VALUES (?,?,1);
-        """,
-        bu_rows,
-    )
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    # dim_business_unit: COALESCE keeps an existing name when the new one is null,
+    # so this stays an inline per-row update-then-insert (backend-neutral).
+    for code, name in bu.items():
+        cur.execute(
+            "UPDATE dbo.dim_business_unit SET bu_name=COALESCE(?,bu_name),is_active=?,updated_at_utc=SYSUTCDATETIME() WHERE bu_code=?",
+            name,
+            True,
+            code,
+        )
+        if cur.rowcount == 0:
+            cur.execute(
+                "INSERT INTO dbo.dim_business_unit (bu_code,bu_name,is_active) VALUES (?,?,?)",
+                code,
+                name,
+                True,
+            )
 
     prod_rows = []
     for _, r in cat.drop_duplicates(subset=["group_key"]).iterrows():
         p = s(r["group_key"])
         if not p:
             continue
-        is_active = 0 if s(r.get("forecast_status")) == "archived" else 1
+        is_active = s(r.get("forecast_status")) != "archived"  # BIT/boolean
         prod_rows.append(
             (
-                s(r["business_unit_code"]),
-                s(r["product_family"]),
-                s(r["marketing_manager"]),
-                s(r["salesforce_feature_mode"]),
-                s(r["sku_list"]),
-                s(r.get("forecast_status")),
-                is_active,
-                p,
                 p,
                 s(r["business_unit_code"]),
                 s(r["product_family"]),
@@ -355,46 +350,48 @@ def load_dimensions(cur, data):
                 s(r["sku_list"]),
                 s(r.get("forecast_status")),
                 is_active,
+                now,
             )
         )
-    many(
+    upsert(
         cur,
-        """
-        UPDATE dbo.dim_product SET business_unit_code=?,product_family=?,marketing_manager=?,salesforce_feature_mode=?,sku_list=?,forecast_status=?,is_active=?,updated_at_utc=SYSUTCDATETIME() WHERE product_code=?;
-        IF @@ROWCOUNT=0 INSERT INTO dbo.dim_product (product_code,business_unit_code,product_family,marketing_manager,salesforce_feature_mode,sku_list,forecast_status,is_active) VALUES (?,?,?,?,?,?,?,?);
-        """,
-        prod_rows,
+        "dim_product",
+        key_cols=["product_code"],
+        value_cols=[
+            "business_unit_code", "product_family", "marketing_manager", "salesforce_feature_mode",
+            "sku_list", "forecast_status", "is_active", "updated_at_utc",
+        ],
+        rows=prod_rows,
     )
 
     map_rows = []
     for _, r in cat[["group_key", "business_unit_code"]].dropna().drop_duplicates().iterrows():
         p, u = s(r["group_key"]), s(r["business_unit_code"])
         if p and u:
-            map_rows.append((p, u, p, u))
-    many(
+            map_rows.append((p, u, True, now))
+    upsert(
         cur,
-        """
-        UPDATE dbo.product_bu_map SET is_primary=1,updated_at_utc=SYSUTCDATETIME() WHERE product_code=? AND bu_code=?;
-        IF @@ROWCOUNT=0 INSERT INTO dbo.product_bu_map (product_code,bu_code,is_primary) VALUES (?,?,1);
-        """,
-        map_rows,
+        "product_bu_map",
+        key_cols=["product_code", "bu_code"],
+        value_cols=["is_primary", "updated_at_utc"],
+        rows=map_rows,
     )
 
 
 def load_actuals(cur, data, batch_id, source_file):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     rows = []
     for _, r in data["actuals"].iterrows():
         p, u, m = s(r.get("Product")), s(r.get("Division")), d(r.get("Month"), month=True)
         if not (p and u and m):
             continue
-        rows.append((f(r.get("Actuals")), f(r.get("Bookings")), source_file, str(batch_id), p, u, m, p, u, m, f(r.get("Actuals")), f(r.get("Bookings")), source_file, str(batch_id)))
-    many(
+        rows.append((p, u, m, f(r.get("Actuals")), f(r.get("Bookings")), source_file, str(batch_id), "Excel", now))
+    upsert(
         cur,
-        """
-        UPDATE dbo.fact_actuals_monthly SET actuals=?,bookings=?,source_file=?,load_batch_id=?,source_system='Excel',load_dtm=SYSUTCDATETIME() WHERE product_code=? AND bu_code=? AND month_start=?;
-        IF @@ROWCOUNT=0 INSERT INTO dbo.fact_actuals_monthly (product_code,bu_code,month_start,actuals,bookings,source_system,source_file,load_batch_id) VALUES (?,?,?, ?,?,'Excel',?,?);
-        """,
-        rows,
+        "fact_actuals_monthly",
+        key_cols=["product_code", "bu_code", "month_start"],
+        value_cols=["actuals", "bookings", "source_file", "load_batch_id", "source_system", "load_dtm"],
+        rows=rows,
     )
     return len(rows)
 
@@ -413,12 +410,14 @@ def clear_run(cur, run_id):
         cur.execute("DELETE FROM dbo.fact_holdout_forecast_actuals_detail WHERE run_id = ?", run_id)
 def load_run_tables(cur, data, run_id, batch_id, files, allow_missing_lineage=False):
     cur.execute(
-        """
-        UPDATE dbo.dim_forecast_run SET source_file=?,run_label=? WHERE run_id=?;
-        IF @@ROWCOUNT=0 INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?);
-        """,
-        files["stats"], files["run_label"], run_id, run_id, files["stats"], files["run_label"],
+        "UPDATE dbo.dim_forecast_run SET source_file=?,run_label=? WHERE run_id=?",
+        files["stats"], files["run_label"], run_id,
     )
+    if cur.rowcount == 0:
+        cur.execute(
+            "INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?)",
+            run_id, files["stats"], files["run_label"],
+        )
 
     frows = []
     forecast_pairs_by_run: dict[str, set[tuple[str, str]]] = defaultdict(set)

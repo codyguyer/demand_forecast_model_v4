@@ -7,22 +7,10 @@ import pandas as pd
 
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.runtime_paths import create_run_dir
-
+from src.demand_forecast.sql import connect
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
-
-
-def connect(server: str, database: str, driver: str):
-    import pyodbc
-
-    c = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(c, autocommit=False)
 
 
 def parse_sku_pairs(raw: str) -> List[Tuple[str, str]]:
@@ -145,7 +133,7 @@ def main() -> int:
         out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
         lines = [
-            f"# Phase 6 Sign-off Report",
+            "# Phase 6 Sign-off Report",
             "",
             f"- run_id: `{args.run_id}`",
             f"- stage_success_all: `{summary['stage_success_all']}`",

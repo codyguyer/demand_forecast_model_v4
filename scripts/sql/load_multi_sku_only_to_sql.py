@@ -1,7 +1,6 @@
 import argparse
 import json
 import math
-import os
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -9,8 +8,12 @@ from typing import Optional
 import pandas as pd
 
 from src.demand_forecast.config import load_sql_defaults
-from src.demand_forecast.runtime_paths import create_run_dir, publish_to_processed, resolve_optional_input_file
-
+from src.demand_forecast.runtime_paths import (
+    create_run_dir,
+    publish_to_processed,
+    resolve_optional_input_file,
+)
+from src.demand_forecast.sql import connect, ensure_table
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
@@ -63,6 +66,9 @@ def i(v):
 
 
 def b(v):
+    # Return a real bool (or None): pyodbc maps bool->BIT and psycopg2 maps
+    # bool->boolean. Returning int 1/0 works for SQL Server's BIT but Postgres
+    # will not implicitly cast integer->boolean, so a true bool is backend-safe.
     try:
         is_na = pd.isna(v)
     except Exception:
@@ -70,12 +76,12 @@ def b(v):
     if isinstance(is_na, bool) and is_na:
         return None
     if isinstance(v, bool):
-        return 1 if v else 0
+        return v
     t = str(v).strip().lower()
     if t in {"1", "true", "yes", "y", "t"}:
-        return 1
+        return True
     if t in {"0", "false", "no", "n", "f"}:
-        return 0
+        return False
     return None
 
 
@@ -102,18 +108,6 @@ def canonicalize_holdout_scoreboard(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def connect(server, database, driver):
-    import pyodbc
-
-    c = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(c, autocommit=False)
-
-
 def many(cur, sql, rows):
     if not rows:
         return
@@ -122,13 +116,9 @@ def many(cur, sql, rows):
 
 
 def table_exists(cur, table_name):
+    # information_schema is standard on both SQL Server and Postgres.
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None
@@ -153,7 +143,9 @@ def assert_required_tables(cur):
 
 
 def ensure_holdout_detail_table(cur):
-    cur.execute(
+    # No-op on Postgres (table provisioned by the migrator); runs DDL on SQL Server.
+    ensure_table(
+        cur,
         """
         IF OBJECT_ID(N'dbo.fact_holdout_forecast_actuals_detail', N'U') IS NULL
         BEGIN
@@ -174,7 +166,7 @@ def ensure_holdout_detail_table(cur):
                 load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_holdout_forecast_actuals_detail_load_dtm_auto2 DEFAULT (SYSUTCDATETIME())
             );
         END
-        """
+        """,
     )
 
 
@@ -463,18 +455,21 @@ def main() -> int:
         )
 
         run_label = stats_path.stem.replace("stats_model_forecasts_", "") if stats_path is not None else str(run_id)
+        run_source = multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name
+        # Backend-neutral upsert: UPDATE (COALESCE keeps an existing label) then INSERT if none matched.
         cur.execute(
-            """
-            UPDATE dbo.dim_forecast_run SET source_file=?,run_label=COALESCE(run_label,?) WHERE run_id=?;
-            IF @@ROWCOUNT=0 INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?);
-            """,
-            multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name,
+            "UPDATE dbo.dim_forecast_run SET source_file=?,run_label=COALESCE(run_label,?) WHERE run_id=?",
+            run_source,
             run_label,
             run_id,
-            run_id,
-            multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name,
-            run_label,
         )
+        if cur.rowcount == 0:
+            cur.execute(
+                "INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?)",
+                run_id,
+                run_source,
+                run_label,
+            )
 
         clear_multi_run(cur, run_id)
         source_name = multi_path.name if multi_parquet_dir is None else multi_parquet_dir.name

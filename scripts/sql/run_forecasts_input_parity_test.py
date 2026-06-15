@@ -12,25 +12,25 @@ from scripts.forecast.run_forecasts import (
     COL_BOOKINGS,
     COL_DATE,
     COL_DIVISION,
-    COL_PRODUCT,
-    NOTES_FILE,
-    SUMMARY_PATH,
     COL_EARLY_TO_LATE_RATIO,
     COL_MEDIAN_MONTHS_SINCE_LAST_ACTIVITY,
     COL_NEW_OPPORTUNITIES,
     COL_OPEN_NOT_MODIFIED_90_DAYS,
     COL_OPEN_OPPS,
     COL_PCT_OPEN_NOT_MODIFIED_90_DAYS,
+    COL_PRODUCT,
+    NOTES_FILE,
+    SUMMARY_PATH,
     aggregate_monthly_duplicates,
-    load_summary_report,
     load_model_choices,
     load_orders_map,
+    load_summary_report,
     merge_summary_regressors,
     normalize_code,
 )
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.runtime_paths import resolve_optional_input_file
-
+from src.demand_forecast.sql import connect
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
@@ -57,15 +57,6 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--max-month", default=None)
     ap.add_argument("--output-dir", default=str(OUT_DIR))
     return ap.parse_args()
-
-
-def connect(server: str, database: str, driver: str):
-    import pyodbc
-
-    return pyodbc.connect(
-        f"Driver={{{driver}}};Server={server};Database={database};Trusted_Connection=yes;TrustServerCertificate=yes;",
-        autocommit=False,
-    )
 
 
 def parse_sku_pairs(raw: str) -> List[Tuple[str, str]]:

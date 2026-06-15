@@ -11,9 +11,11 @@ from pathlib import Path
 from typing import Optional
 
 import pandas as pd
+
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.runtime_paths import resolve_input_file
 from src.demand_forecast.salesforce_stage_totals import build_stage_4_7_monthly_totals
+from src.demand_forecast.sql import connect
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
@@ -83,18 +85,6 @@ def _canonicalize_payload_obj(obj):
     return obj
 
 
-def connect(server, database, driver):
-    import pyodbc
-
-    c = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(c, autocommit=False)
-
-
 def many(cur, sql, rows):
     if not rows:
         return
@@ -104,12 +94,7 @@ def many(cur, sql, rows):
 
 def table_exists(cur, table_name):
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None

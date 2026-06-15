@@ -4,23 +4,13 @@ import uuid
 from pathlib import Path
 
 import pandas as pd
+
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.sql import connect
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
 DEFAULT_CLOSED_OPPS_FILE = BASE / "data" / "raw" / "salesforce" / "closed_opportunities_allBUs.xlsx"
-
-
-def connect(server, database, driver):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
 
 
 def s(v):
@@ -41,12 +31,7 @@ def d(v, month=False):
 
 def table_exists(cur, table_name):
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None

@@ -7,8 +7,12 @@ from typing import Optional
 import pandas as pd
 
 from src.demand_forecast.config import load_sql_defaults
-from src.demand_forecast.runtime_paths import create_run_dir, publish_to_processed, resolve_optional_input_file
-
+from src.demand_forecast.runtime_paths import (
+    create_run_dir,
+    publish_to_processed,
+    resolve_optional_input_file,
+)
+from src.demand_forecast.sql import connect
 
 BASE = Path(__file__).resolve().parents[2]
 SQL_DEFAULTS = load_sql_defaults()
@@ -96,6 +100,9 @@ def i(v):
 
 
 def b(v):
+    # Return a real bool (or None): pyodbc maps bool->BIT and psycopg2 maps
+    # bool->boolean. Returning int 1/0 works for SQL Server's BIT but Postgres
+    # will not implicitly cast integer->boolean, so a true bool is the backend-safe form.
     try:
         is_na = pd.isna(v)
     except Exception:
@@ -103,12 +110,12 @@ def b(v):
     if isinstance(is_na, bool) and is_na:
         return None
     if isinstance(v, bool):
-        return 1 if v else 0
+        return v
     t = str(v).strip().lower()
     if t in {"1", "true", "yes", "y", "t"}:
-        return 1
+        return True
     if t in {"0", "false", "no", "n", "f"}:
-        return 0
+        return False
     return None
 
 
@@ -119,18 +126,6 @@ def d(v, month=False):
     if month:
         x = x.to_period("M").to_timestamp()
     return x.date()
-
-
-def connect(server, database, driver):
-    import pyodbc
-
-    c = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(c, autocommit=False)
 
 
 def many(cur, sql, rows):
@@ -328,18 +323,21 @@ def main() -> int:
             batch_id,
             json.dumps(preview),
         )
+        run_label = source_name.replace("stats_model_forecasts_", "").replace(".xlsx", "").replace(".parquet", "")
+        # Backend-neutral upsert: UPDATE (COALESCE keeps an existing label) then INSERT if no row matched.
         cur.execute(
-            """
-            UPDATE dbo.dim_forecast_run SET source_file=?,run_label=COALESCE(run_label,?) WHERE run_id=?;
-            IF @@ROWCOUNT=0 INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?);
-            """,
+            "UPDATE dbo.dim_forecast_run SET source_file=?,run_label=COALESCE(run_label,?) WHERE run_id=?",
             source_name,
-            source_name.replace("stats_model_forecasts_", "").replace(".xlsx", "").replace(".parquet", ""),
+            run_label,
             args.run_id,
-            args.run_id,
-            source_name,
-            source_name.replace("stats_model_forecasts_", "").replace(".xlsx", "").replace(".parquet", ""),
         )
+        if cur.rowcount == 0:
+            cur.execute(
+                "INSERT INTO dbo.dim_forecast_run (run_id,source_file,run_label) VALUES (?,?,?)",
+                args.run_id,
+                source_name,
+                run_label,
+            )
         cur.execute(f"DELETE FROM {target_table} WHERE run_id = ?", args.run_id)
         many(
             cur,

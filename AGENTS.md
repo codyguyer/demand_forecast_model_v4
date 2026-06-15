@@ -18,10 +18,10 @@ Read [Forecast Model Workflow.md](c:/Users/cguyer/OneDrive - Midmark Corporation
 - Production pipeline behavior, stage contracts, loaders, run commands, or SQL-backed workflow questions:
   - Read `Forecast Model Workflow.md`
   - Then inspect `scripts/`, `src/demand_forecast/`, and `docs/projects/active/`
-- Forecast webapp runtime, API latency, page slowness, query performance, or UI tasks:
-  - Move to `Demand Planning Projects/Webapp Planning Sheets/`
-  - Read that repo's `README.md`
-  - Then use `webapp-runtime-auditor` or the frontend skill as appropriate
+- Automated planning sheet (Excel generate/refresh) work:
+  - Move to `Demand Planning Projects/Automated Planning Sheets/` and read its `README.md`
+  - Run `/planning-sheet-generate` (fresh build) or `/planning-sheet-refresh` (in-place patch)
+- Forecast webapp (FastAPI): permanently paused, archived at `Demand Planning Projects/Archive/Webapp Planning Sheets/` — reference only
 
 ## What Is Authoritative Here
 

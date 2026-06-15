@@ -77,6 +77,7 @@ from src.demand_forecast.metrics import (
     sba_forecast_value,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.sql import connect as _connect_sql
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
 from src.demand_forecast.transition import apply_product_transitions
 from src.demand_forecast.contracts import (
@@ -2671,7 +2672,7 @@ def _load_manual_order_overrides_sql(conn):
               AND chosen_order IS NOT NULL
               AND chosen_seasonal_order IS NOT NULL
         )
-        SELECT group_key, bu_code, chosen_order AS Chosen_Order, chosen_seasonal_order AS Chosen_Seasonal_Order
+        SELECT group_key, bu_code, chosen_order AS "Chosen_Order", chosen_seasonal_order AS "Chosen_Seasonal_Order"
         FROM latest
         WHERE rn = 1
         """,
@@ -2716,17 +2717,6 @@ def load_orders_map(path=ORDER_FILE, overrides_path=None):
     return orders_map
 
 
-def _connect_sql(server: str, database: str, driver: str):
-    import pyodbc
-
-    if not server:
-        raise ValueError("SQL server is required for SQL data source.")
-    return pyodbc.connect(
-        f"Driver={{{driver}}};Server={server};Database={database};Trusted_Connection=yes;TrustServerCertificate=yes;",
-        autocommit=False,
-    )
-
-
 def _resolve_sql_run_id(conn, explicit_run_id: Optional[str]) -> str:
     if explicit_run_id:
         return explicit_run_id
@@ -2769,8 +2759,8 @@ def _pick_payload_value(payload: Dict[str, object], keys: List[str]) -> object:
 def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> Tuple[pd.DataFrame, pd.DataFrame]:
     df = pd.read_sql_query(
         """
-        SELECT product_code AS Product, bu_code AS Division, month_start AS Month,
-               CAST(actuals AS FLOAT) AS Actuals, CAST(bookings AS FLOAT) AS Bookings
+        SELECT product_code AS "Product", bu_code AS "Division", month_start AS "Month",
+               CAST(actuals AS FLOAT) AS "Actuals", CAST(bookings AS FLOAT) AS "Bookings"
         FROM dbo.fact_actuals_monthly
         """,
         conn,
@@ -3004,8 +2994,8 @@ def _load_pipeline_snapshots_sql(conn) -> pd.DataFrame:
 def load_orders_map_sql(conn, run_id: str, overrides_path=None):
     df_orders = pd.read_sql_query(
         """
-        SELECT product_code AS Product, bu_code AS Division, chosen_order AS Chosen_Order,
-               chosen_seasonal_order AS Chosen_Seasonal_Order
+        SELECT product_code AS "Product", bu_code AS "Division", chosen_order AS "Chosen_Order",
+               chosen_seasonal_order AS "Chosen_Seasonal_Order"
         FROM dbo.fact_order_search_summary
         WHERE run_id = ?
         """,

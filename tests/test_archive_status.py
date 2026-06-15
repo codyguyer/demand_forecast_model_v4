@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
@@ -119,19 +119,26 @@ class TestArchiveStatusControls(unittest.TestCase):
             ),
             "actuals": pd.DataFrame({"Division": ["D100"]}),
         }
-        captured_rows: list[list[tuple]] = []
+        # load_dimensions upserts dim_product via the backend-agnostic upsert()
+        # helper; capture the dim_product call's rows (ordered key_cols + value_cols).
+        captured: dict[str, dict] = {}
 
-        def capture_many(cur, sql: str, rows: list[tuple]) -> None:
-            captured_rows.append(rows)
+        def capture_upsert(cur, table, key_cols, value_cols, rows):
+            captured[table] = {"key_cols": key_cols, "value_cols": value_cols, "rows": rows}
 
-        with patch.object(load_to_sql_server, "many", side_effect=capture_many):
-            load_to_sql_server.load_dimensions(cur=object(), data=data)
+        with patch.object(load_to_sql_server, "upsert", side_effect=capture_upsert):
+            load_to_sql_server.load_dimensions(cur=MagicMock(), data=data)
 
-        prod_rows = captured_rows[1]
-        self.assertEqual(prod_rows[0][6], 1)
-        self.assertEqual(prod_rows[1][6], 0)
-        self.assertEqual(prod_rows[0][14], "active")
-        self.assertEqual(prod_rows[1][14], "archived")
+        prod = captured["dim_product"]
+        cols = list(prod["key_cols"]) + list(prod["value_cols"])
+        ia = cols.index("is_active")
+        fs = cols.index("forecast_status")
+        prod_rows = prod["rows"]
+        # is_active is catalog-driven: active -> True, archived -> False
+        self.assertTrue(prod_rows[0][ia])
+        self.assertFalse(prod_rows[1][ia])
+        self.assertEqual(prod_rows[0][fs], "active")
+        self.assertEqual(prod_rows[1][fs], "archived")
 
 
 class TestArchiveStatusNormalization(unittest.TestCase):

@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import Dict, Iterable, Optional
 
 import pandas as pd
+
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.paths import REPO_ROOT
-
+from src.demand_forecast.sql import connect
 
 DEFAULT_OUTPUT_NAME = "Salesforce Pipeline Monthly Summary.xlsx"
 MERGED_PATTERN = "Merged Salesforce Pipeline *.xlsx"
@@ -45,18 +46,6 @@ def _read_excel_with_retries(path: Path, retries: int = 3, sleep_seconds: float 
             time.sleep(sleep_seconds * attempt)
     assert last_exc is not None
     raise last_exc
-
-
-def _connect_sql(server: str, database: str, driver: str):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
 
 
 def _parse_row_payload_json(frame: pd.DataFrame) -> pd.DataFrame:
@@ -426,7 +415,7 @@ def build_report(
                 raise ValueError("SQL server is required in SQL mode.")
         else:
             try:
-                with _connect_sql(server, database, driver) as conn:
+                with connect(server, database, driver) as conn:
                     reference = load_reference_map_sql(conn)
                     if not reference:
                         raise RuntimeError("No rows found in dbo.fact_sf_product_reference_raw.")

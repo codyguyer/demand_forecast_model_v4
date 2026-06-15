@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Iterable, Optional, Tuple
 
 import pandas as pd
+
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.paths import REPO_ROOT
+from src.demand_forecast.sql import connect as _connect_sql
 
 LOGGER = logging.getLogger(__name__)
 
@@ -17,18 +19,6 @@ MERGED_PATTERN = "Merged Salesforce Pipeline *.xlsx"
 CLOSED_OPPS_NAME = "closed_opportunities_allBUs.xlsx"
 UOM_NAME = "sf_product_reference_key.csv"
 DEFAULT_SF_ROOT = REPO_ROOT / "data" / "raw" / "salesforce"
-
-
-def _connect_sql(server: str, database: str, driver: str):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
 
 
 def _parse_yy_m(series: pd.Series) -> pd.Series:
@@ -87,15 +77,11 @@ def _check_required_tables(conn) -> None:
         "fact_salesforce_closed_opportunities_raw",
         "fact_sf_product_reference_raw",
     }
-    sql = """
-    SELECT t.name
-    FROM sys.tables t
-    JOIN sys.schemas s ON s.schema_id = t.schema_id
-    WHERE s.name = 'dbo'
-    """
+    # information_schema is standard on both SQL Server and Postgres.
+    sql = "SELECT table_name FROM information_schema.tables"
     with conn.cursor() as cur:
         cur.execute(sql)
-        present = {row[0] for row in cur.fetchall()}
+        present = {str(row[0]).lower() for row in cur.fetchall()}
     missing = sorted(required - present)
     if missing:
         raise RuntimeError(

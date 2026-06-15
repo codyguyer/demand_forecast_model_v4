@@ -30,15 +30,38 @@ from src.demand_forecast.config import load_sql_defaults
 
 SQL_DEFAULTS = load_sql_defaults()
 DEFAULT_SHIPMENTS_FILE = BASE / "data" / "raw" / "essbase" / "Shipments (scheduled and unscheduled).xlsx"
+# Planning sheets are Americas-only. The shipments Essbase export is the one raw
+# workbook that carries both "Americas" and "ROW" (rest-of-world) rows; every
+# other input (actuals, budget, forecasts, marketing) is already scoped to
+# Americas at the report level. Without this filter the groupby SUMs Americas +
+# ROW into one inflated backlog. Pass --geography ALL to load every region.
+DEFAULT_GEOGRAPHY = "Americas"
 
 SCHEDULED_SPECS = (
     ("Scheduled Shipments", "without_warranty", 5, 6),
     ("Scheduled w Warranty", "with_warranty", 5, 6),
 )
+# Real workbook carries an extra header row on the unscheduled tabs ("Line
+# Category Code" / "Order Type - SOP") above the bucket labels, so the bucket
+# header sits at index 4, not 3. Reading row 3 conflates BOOKED - NOT SCHEDULED
+# with ENTERED under one mislabeled bucket.
 UNSCHEDULED_SPECS = (
-    ("Unscheduled Shipments", "without_warranty", 3, 4),
-    ("Unscheduled w Warranty", "with_warranty", 3, 5),
+    ("Unscheduled Shipments", "without_warranty", 4, 5),
+    ("Unscheduled w Warranty", "with_warranty", 4, 6),
 )
+# D200 casework rolls up under a single "Total Casework" product label, with the
+# Artizan vs Synthesis split carried in the LOCATION column instead of the product
+# column. (Before the May-2026 Essbase shipments report change, the product column
+# held the line names directly, so the loader produced two SKUs.) Without re-deriving
+# the SKU from the location, both lines collapse into one combined "CASEWORK" code and
+# the Artizan/Synthesis planning rows go stale. Map the location back to the line name
+# so map_group_key resolves the correct SKU.
+CASEWORK_AGGREGATE_LABELS = {"TOTAL CASEWORK", "CASEWORK"}
+CASEWORK_LOCATION_PRODUCT = {
+    ("D200", "LOC1020"): "Artizan Casework",
+    ("D200", "LOC1080"): "Synthesis Casework",
+}
+
 MONTH_PATTERN = re.compile(r"^SCH_SHP_DT_([A-Z]{3})_(\d{4})$")
 MONTH_MAP = {
     "JAN": 1,
@@ -68,6 +91,15 @@ def parse_args() -> argparse.Namespace:
         "--snapshot-month",
         default=None,
         help="Snapshot month in YYYY-MM. Defaults to current local month.",
+    )
+    parser.add_argument(
+        "--geography",
+        default=DEFAULT_GEOGRAPHY,
+        help=(
+            "Geography to load (case-insensitive). Defaults to 'Americas' so "
+            "planning-sheet backlog is not inflated by ROW. Pass 'ALL' to load "
+            "every region."
+        ),
     )
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
@@ -109,8 +141,37 @@ def _resolve_uom_reference(product_code: object, bu_code: object, uom_map: dict[
     return uom_map.get((product_norm, bu_norm))
 
 
+def _resolve_split_product(raw_bu: object, location: object, raw_product_code: object) -> object:
+    """Re-derive the product label for BU/location-split shipment rows.
+
+    Currently only D200 casework needs this: it arrives as a single
+    "Total Casework" product with the Artizan/Synthesis distinction carried in the
+    location column (Loc1020 -> Artizan, Loc1080 -> Synthesis). Returns the per-line
+    product name so map_group_key resolves the right SKU; otherwise returns the
+    original raw_product_code unchanged.
+    """
+    code = normalize_code(raw_product_code)
+    if code not in CASEWORK_AGGREGATE_LABELS:
+        return raw_product_code
+    bu = normalize_code(raw_bu).replace("DIVISION", "D200")
+    loc = normalize_code(location)
+    return CASEWORK_LOCATION_PRODUCT.get((bu, loc), raw_product_code)
+
+
 def _read_sheet(path: Path, sheet_name: str) -> pd.DataFrame:
     return pd.read_excel(path, sheet_name=sheet_name, header=None)
+
+
+def _apply_geography_filter(body: pd.DataFrame, geography_filter: Optional[str]) -> pd.DataFrame:
+    """Keep only rows whose geography matches geography_filter (case-insensitive).
+
+    geography_filter of None or "ALL" disables filtering (loads every region).
+    """
+    if not geography_filter or geography_filter.strip().upper() == "ALL":
+        return body
+    target = geography_filter.strip().casefold()
+    geo = body["geography"].apply(normalize_code).astype(str).str.strip().str.casefold()
+    return body[geo == target].copy()
 
 
 def load_scheduled_sheet(
@@ -121,6 +182,7 @@ def load_scheduled_sheet(
     data_row_idx: int,
     catalog_maps,
     uom_map: dict[tuple[str, str], str],
+    geography_filter: Optional[str] = DEFAULT_GEOGRAPHY,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     raw = _read_sheet(path, sheet_name)
     header_values = raw.iloc[header_row_idx, 5:]
@@ -132,12 +194,20 @@ def load_scheduled_sheet(
 
     body = raw.iloc[data_row_idx:, :5].copy()
     body.columns = ["raw_bu_code", "geography", "location", "raw_product_code", "metric_name"]
+    # Filter to the target geography BEFORE the groupby so Americas and ROW are
+    # never summed together. body keeps raw's original integer index, so the
+    # raw.iat[row_idx, col_idx] month lookup below stays correct after filtering.
+    body = _apply_geography_filter(body, geography_filter)
     body["raw_bu_code"] = body["raw_bu_code"].apply(normalize_code)
     body["raw_product_code"] = body["raw_product_code"].apply(lambda v: str(v).strip() if pd.notna(v) else v)
     body["measure"] = body["metric_name"].apply(_metric_to_measure)
+    body["effective_product"] = [
+        _resolve_split_product(bu, loc, prod)
+        for bu, loc, prod in zip(body["raw_bu_code"], body["location"], body["raw_product_code"])
+    ]
     body["product_code"] = [
         map_group_key(prod, bu, catalog_maps)
-        for prod, bu in zip(body["raw_product_code"], body["raw_bu_code"])
+        for prod, bu in zip(body["effective_product"], body["raw_bu_code"])
     ]
     body["bu_code"] = body["raw_bu_code"].replace({"DIVISION": "D200"})
     body["warranty_scope"] = warranty_scope
@@ -207,6 +277,7 @@ def load_unscheduled_sheet(
     data_row_idx: int,
     catalog_maps,
     uom_map: dict[tuple[str, str], str],
+    geography_filter: Optional[str] = DEFAULT_GEOGRAPHY,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     raw = _read_sheet(path, sheet_name)
     header_values = raw.iloc[header_row_idx, 5:]
@@ -218,13 +289,19 @@ def load_unscheduled_sheet(
 
     body = raw.iloc[data_row_idx:, :5].copy()
     body.columns = ["raw_bu_code", "geography", "location", "raw_product_code", "metric_name"]
+    # Filter to the target geography BEFORE the groupby (see scheduled loader).
+    body = _apply_geography_filter(body, geography_filter)
     body = body.dropna(subset=["raw_bu_code", "raw_product_code", "metric_name"], how="any").copy()
     body["raw_bu_code"] = body["raw_bu_code"].apply(normalize_code)
     body["raw_product_code"] = body["raw_product_code"].apply(lambda v: str(v).strip() if pd.notna(v) else v)
     body["measure"] = body["metric_name"].apply(_metric_to_measure)
+    body["effective_product"] = [
+        _resolve_split_product(bu, loc, prod)
+        for bu, loc, prod in zip(body["raw_bu_code"], body["location"], body["raw_product_code"])
+    ]
     body["product_code"] = [
         map_group_key(prod, bu, catalog_maps)
-        for prod, bu in zip(body["raw_product_code"], body["raw_bu_code"])
+        for prod, bu in zip(body["effective_product"], body["raw_bu_code"])
     ]
     body["bu_code"] = body["raw_bu_code"].replace({"DIVISION": "D200"})
     body["warranty_scope"] = warranty_scope
@@ -304,6 +381,7 @@ def load_unscheduled_sheet(
 def load_shipments_workbook(
     path: Path,
     catalog_path: Path,
+    geography_filter: Optional[str] = DEFAULT_GEOGRAPHY,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, int], dict[str, int]]:
     catalog_maps = build_catalog_maps(catalog_path)
     uom_map = build_uom_map(catalog_path)
@@ -323,6 +401,7 @@ def load_shipments_workbook(
             data_row_idx,
             catalog_maps,
             uom_map,
+            geography_filter,
         )
         row_counts_by_sheet[sheet_name] = int(len(valid))
         invalid_row_counts_by_sheet[sheet_name] = int(len(invalid))
@@ -340,6 +419,7 @@ def load_shipments_workbook(
             data_row_idx,
             catalog_maps,
             uom_map,
+            geography_filter,
         )
         row_counts_by_sheet[sheet_name] = int(len(valid))
         invalid_row_counts_by_sheet[sheet_name] = int(len(invalid))
@@ -456,7 +536,7 @@ def main() -> int:
         unscheduled_invalid,
         row_counts_by_sheet,
         invalid_row_counts_by_sheet,
-    ) = load_shipments_workbook(shipments_path, catalog_path)
+    ) = load_shipments_workbook(shipments_path, catalog_path, args.geography)
     scheduled_dupes = duplicate_key_summary(
         scheduled,
         ["product_code", "bu_code", "shipment_month", "shipment_measure", "warranty_scope"],
@@ -475,6 +555,7 @@ def main() -> int:
                 {
                     "shipments_file": str(shipments_path),
                     "snapshot_month": snapshot_month_start,
+                    "geography": args.geography,
                     "scheduled_rows_to_write": len(scheduled_rows),
                     "unscheduled_rows_to_write": len(unscheduled_rows),
                     "row_counts_by_sheet": row_counts_by_sheet,
@@ -505,6 +586,7 @@ def main() -> int:
             "load_scope": "shipments_only",
             "source_file": str(shipments_path),
             "snapshot_month": snapshot_month_start,
+            "geography": args.geography,
             "scheduled_row_count": len(scheduled_rows),
             "unscheduled_row_count": len(unscheduled_rows),
             "row_counts_by_sheet": row_counts_by_sheet,

@@ -132,8 +132,17 @@ def check_excel_dependencies(dependencies: Sequence[ExcelDependency]) -> list[di
 def check_sql_dependencies(conn: Any, dependencies: Sequence[SqlDependency]) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     cursor = conn.cursor()
+    # On Postgres the mirror lives in the connection's search_path schema
+    # (e.g. sbfb_data), not 'dbo'. The schema is a query PARAMETER here, so the
+    # shim's dbo.-stripping cannot rewrite it -- resolve the real schema once.
+    pg_schema = None
+    if getattr(conn, "backend", "sqlserver") == "postgres":
+        cursor.execute("SELECT current_schema()")
+        pg_schema = str(cursor.fetchone()[0])
     for dep in dependencies:
         schema, table = _split_table_name(dep.table)
+        if pg_schema and schema.lower() == "dbo":
+            schema = pg_schema
         status = "ok"
         message = ""
         missing: list[str] = []

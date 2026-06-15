@@ -298,13 +298,9 @@ WHERE transition_status = N'blending'
 
 
 def _table_exists(cur, table_name: str) -> bool:
+    # information_schema is standard on both SQL Server and Postgres.
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None

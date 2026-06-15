@@ -4,7 +4,6 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import pandas as pd
 
@@ -13,7 +12,7 @@ if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
 from src.demand_forecast.config import load_sql_defaults
-
+from src.demand_forecast.sql import connect
 
 SQL_DEFAULTS = load_sql_defaults()
 
@@ -28,33 +27,29 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--start-row", type=int, default=6, help="1-based row where data starts (default: 6).")
     ap.add_argument(
         "--snapshot-month",
-        default=None,
-        help="Snapshot month in YYYY-MM. Defaults to current local month.",
+        required=True,
+        help=(
+            "Snapshot month in YYYY-MM. REQUIRED. Represents the marketing planning "
+            "cycle these forecasts belong to (e.g., '2026-04' for the April cycle). "
+            "Do NOT pass the date you happen to be running the load on."
+        ),
+    )
+    ap.add_argument(
+        "--allow-current-month",
+        action="store_true",
+        help=(
+            "Override the safety check that forbids loading a snapshot equal to the "
+            "current calendar month. Marketing cycle forecasts are conventionally "
+            "locked in before the cycle month starts, so this should rarely be needed."
+        ),
     )
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
 
 
-def connect(server: str, database: str, driver: str):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
-
-
 def table_exists(cur, table_name: str) -> bool:
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None
@@ -123,16 +118,39 @@ def read_source(path: Path, sheet: str, start_row: int) -> pd.DataFrame:
     return data
 
 
-def parse_snapshot_month(snapshot_month: Optional[str]) -> str:
-    if snapshot_month is None:
-        now = datetime.now()
-        return f"{now.year:04d}-{now.month:02d}-01"
+def parse_snapshot_month(snapshot_month: str) -> str:
     text = snapshot_month.strip()
     try:
         parsed = datetime.strptime(text, "%Y-%m")
     except ValueError as ex:
         raise ValueError(f"Invalid --snapshot-month '{snapshot_month}'. Use YYYY-MM.") from ex
     return f"{parsed.year:04d}-{parsed.month:02d}-01"
+
+
+def validate_snapshot_against_clock(snapshot_month_start: str, allow_current_month: bool) -> None:
+    """Reject snapshots that the operator almost certainly mistyped.
+
+    The 2026-05-04 incident relabeled an April-cycle load as May because the
+    operator omitted --snapshot-month and the loader defaulted to today's month.
+    This guard refuses snapshots in the future and refuses snapshots equal to
+    the current month unless the operator opts in explicitly.
+    """
+    today = datetime.now().date()
+    snap = datetime.strptime(snapshot_month_start, "%Y-%m-%d").date()
+    current_month_start = today.replace(day=1)
+    if snap > current_month_start:
+        raise ValueError(
+            f"snapshot_month {snapshot_month_start} is in the future relative to today "
+            f"({today.isoformat()}). Marketing cycle forecasts must be loaded with the "
+            f"cycle month they represent, not the load date."
+        )
+    if snap == current_month_start and not allow_current_month:
+        raise ValueError(
+            f"snapshot_month {snapshot_month_start} equals the current calendar month. "
+            f"By convention, marketing cycle forecasts are locked in before the cycle "
+            f"month starts. If this load truly belongs to the in-progress month, pass "
+            f"--allow-current-month to confirm."
+        )
 
 
 def build_rows(
@@ -197,9 +215,23 @@ def main() -> int:
     if not source_path.exists():
         raise FileNotFoundError(f"Source file not found: {source_path}")
 
-    df = read_source(source_path, args.sheet, args.start_row)
     snapshot_month_start = parse_snapshot_month(args.snapshot_month)
+    validate_snapshot_against_clock(snapshot_month_start, args.allow_current_month)
     batch_id = str(uuid.uuid4())
+    print(
+        json.dumps(
+            {
+                "resolved_snapshot_month": snapshot_month_start,
+                "source_file": source_path.name,
+                "source_sheet": args.sheet,
+                "batch_id": batch_id,
+                "dry_run": bool(args.dry_run),
+            },
+            indent=2,
+        ),
+        flush=True,
+    )
+    df = read_source(source_path, args.sheet, args.start_row)
     dup_summary = duplicate_key_summary(df)
     if dup_summary["duplicate_key_count"] > 0:
         print(

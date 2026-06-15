@@ -12,7 +12,6 @@ BASE = Path(__file__).resolve().parents[2]
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from src.demand_forecast.config import load_sql_defaults
 from scripts.ingest.build_actuals_bookings_from_raw import (
     PRODUCT_CATALOG_PATH,
     build_catalog_maps,
@@ -20,7 +19,8 @@ from scripts.ingest.build_actuals_bookings_from_raw import (
     normalize_code,
     parse_month_year,
 )
-
+from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.sql import connect
 
 SQL_DEFAULTS = load_sql_defaults()
 DEFAULT_BUDGET_FILE = BASE / "data" / "raw" / "essbase" / "Budget_raw_data.xlsx"
@@ -48,26 +48,10 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def connect(server: str, database: str, driver: str):
-    import pyodbc
-
-    conn_str = (
-        f"Driver={{{driver}}};"
-        f"Server={server};"
-        f"Database={database};"
-        "Trusted_Connection=yes;TrustServerCertificate=yes;"
-    )
-    return pyodbc.connect(conn_str, autocommit=False)
-
-
 def table_exists(cur, table_name: str) -> bool:
+    # information_schema is standard on both SQL Server and Postgres.
     cur.execute(
-        """
-        SELECT 1
-        FROM sys.tables t
-        INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
-        WHERE s.name = 'dbo' AND t.name = ?
-        """,
+        "SELECT 1 FROM information_schema.tables WHERE lower(table_name) = lower(?)",
         table_name,
     )
     return cur.fetchone() is not None
