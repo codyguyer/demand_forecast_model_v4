@@ -243,6 +243,34 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable Salesforce summary/pipeline influence for counterfactual experiments.",
     )
+    parser.add_argument(
+        "--input-model-run-id",
+        default=None,
+        help="Run id to READ stage-1/2 SQL inputs from when it differs from --model-run-id (shadow runs).",
+    )
+    parser.add_argument(
+        "--as-of-month",
+        default=None,
+        help="Point-in-time cutoff YYYY-MM: only input rows with Month strictly before this month are used.",
+    )
+    parser.add_argument(
+        "--blend-tau",
+        type=float,
+        default=BLEND_SOFTMAX_TAU,
+        help="Softmax temperature for blend weights (default 0.10; larger = softer weights).",
+    )
+    parser.add_argument(
+        "--blend-weight-mode",
+        choices=["horizon", "bucket"],
+        default="horizon",
+        help="horizon = legacy per-horizon weights; bucket = pool holdout rows in h1-3/h4-6/h7-12 buckets.",
+    )
+    parser.add_argument(
+        "--blend-bounds",
+        choices=["legacy", "seasonal"],
+        default="legacy",
+        help="legacy = scale-multiple bounds; seasonal = additionally cap each horizon by same-calendar-month history.",
+    )
     return parser.parse_args()
 
 
@@ -303,6 +331,26 @@ def last_completed_month(reference_date: Optional[pd.Timestamp] = None) -> pd.Ti
     ref = ref.normalize()
     first_of_month = ref.replace(day=1)
     return first_of_month - pd.DateOffset(months=1)
+
+
+def _as_of_cutoff_ts(as_of_month: Optional[str]) -> Optional[pd.Timestamp]:
+    """First-of-month timestamp for --as-of-month; input rows must be strictly before it."""
+    if not as_of_month:
+        return None
+    return pd.Period(str(as_of_month), freq="M").to_timestamp()
+
+
+def _filter_month_col_before(
+    df: pd.DataFrame,
+    as_of_month: Optional[str],
+    month_col: str = "Month",
+) -> pd.DataFrame:
+    """Keep rows whose month_col parses strictly before the as-of month (PIT replay)."""
+    cutoff_ts = _as_of_cutoff_ts(as_of_month)
+    if cutoff_ts is None or df.empty or month_col not in df.columns:
+        return df
+    months = pd.to_datetime(df[month_col], errors="coerce")
+    return df[months.notna() & (months < cutoff_ts)].copy()
 
 
 def filter_to_completed_months(
@@ -441,7 +489,9 @@ def _pick_payload_value(payload: Dict[str, object], keys: List[str]) -> object:
     return None
 
 
-def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> Tuple[pd.DataFrame, pd.DataFrame]:
+def _load_sql_actuals_and_summary(
+    conn, *, include_salesforce: bool = True, as_of_month: Optional[str] = None
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
     df = pd.read_sql_query(
         """
         SELECT product_code AS "Product", bu_code AS "Division", month_start AS "Month",
@@ -454,6 +504,7 @@ def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> T
         return df, pd.DataFrame()
     df = aggregate_monthly_duplicates(df)
     df["Month"] = pd.to_datetime(df["Month"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    df = _filter_month_col_before(df, as_of_month)
 
     if not include_salesforce:
         return df, pd.DataFrame()
@@ -493,6 +544,9 @@ def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> T
     if summary_df.empty:
         return df, pd.DataFrame()
     summary_df["Month"] = pd.to_datetime(summary_df["Month"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    summary_df = _filter_month_col_before(summary_df, as_of_month)
+    if summary_df.empty:
+        return df, pd.DataFrame()
     for col in [
         "Open_Opportunities",
         "New_Opportunities",
@@ -556,7 +610,7 @@ def _load_sf_product_reference_sql(conn) -> pd.DataFrame:
     return df
 
 
-def _load_pipeline_snapshots_sql(conn) -> pd.DataFrame:
+def _load_pipeline_snapshots_sql(conn, as_of_month: Optional[str] = None) -> pd.DataFrame:
     raw = pd.read_sql_query(
         """
         SELECT source_file, month_value, product_code, business_unit, row_payload_json
@@ -582,7 +636,7 @@ def _load_pipeline_snapshots_sql(conn) -> pd.DataFrame:
             payload["Business Unit"] = r.get("business_unit")
         payload["_source_file"] = r.get("source_file")
         rows.append(payload)
-    return pd.DataFrame(rows)
+    return _filter_month_col_before(pd.DataFrame(rows), as_of_month)
 
 
 def _parse_sku_pairs(raw: str) -> Optional[set]:
@@ -600,11 +654,22 @@ def _parse_sku_pairs(raw: str) -> Optional[set]:
     return pairs
 
 
+BLEND_HORIZON_BUCKETS = [(1, 3), (4, 6), (7, 12)]
+
+
+def _blend_bucket_for_horizon(horizon: int) -> Tuple[int, int]:
+    for lo, hi in BLEND_HORIZON_BUCKETS:
+        if lo <= horizon <= hi:
+            return (lo, hi)
+    return (BLEND_HORIZON_BUCKETS[-1][0], BLEND_HORIZON_BUCKETS[-1][1])
+
+
 def _compute_holdout_weights(
     holdout_df: pd.DataFrame,
     product_id: str,
     bu_id: str,
     tau: float = BLEND_SOFTMAX_TAU,
+    weight_mode: str = "horizon",
 ) -> Tuple[Dict[int, Dict[str, float]], Dict[str, float], List[dict]]:
     if holdout_df.empty:
         return {}, {}, []
@@ -648,6 +713,39 @@ def _compute_holdout_weights(
     weights_by_horizon = {}
     weight_rows = []
     sku_selected = sku_df[sku_df["Model"].isin(selected_models)]
+
+    if weight_mode == "bucket":
+        # Pool holdout rows within horizon buckets (h1-3/h4-6/h7-12) before
+        # computing per-family WAPE: ~3x rows per weight = lower variance than
+        # single-horizon weights, then expand back to per-horizon entries.
+        sku_selected = sku_selected.copy()
+        sku_selected["_bucket"] = sku_selected["Horizon"].astype(int).apply(_blend_bucket_for_horizon)
+        for bucket, b_df in sku_selected.groupby("_bucket"):
+            wape_by_family = {}
+            for family, g_family in b_df.groupby("Family"):
+                best_wape = compute_wape(g_family["Actual"], g_family["Forecast"])
+                if np.isfinite(best_wape):
+                    wape_by_family[family] = best_wape
+            weights = _softmax_weights_from_wape(wape_by_family, tau)
+            if not weights:
+                continue
+            lo, hi = bucket
+            for horizon in range(lo, hi + 1):
+                weights_by_horizon[int(horizon)] = weights
+                for family, weight in weights.items():
+                    weight_rows.append({
+                        COL_PRODUCT: product_id,
+                        COL_DIVISION: bu_id,
+                        "Horizon": int(horizon),
+                        "Model_Family": family,
+                        "Model": family_to_model.get(family),
+                        "WAPE": wape_by_family.get(family, np.nan),
+                        "Weight": weight,
+                        "Tau": tau,
+                        "Weight_Source": f"holdout_bucket_h{lo}-{hi}",
+                    })
+        return weights_by_horizon, overall_weights, weight_rows
+
     for horizon, h_df in sku_selected.groupby("Horizon"):
         wape_by_family = {}
         for family, g_family in h_df.groupby("Family"):
@@ -2869,6 +2967,43 @@ def _blend_forecast_bounds(y_history: pd.Series) -> Tuple[float, float]:
     return lower, upper
 
 
+SEASONAL_BOUND_UPPER_MULTIPLIER = 4.0
+SEASONAL_BOUND_LOWER_MULTIPLIER = 0.25
+SEASONAL_BOUND_MIN_OBS = 2
+
+
+def _seasonal_blend_bounds(
+    y_history: pd.Series,
+    forecast_month: pd.Timestamp,
+    legacy_bounds: Tuple[float, float],
+) -> Tuple[float, float]:
+    """Tighten legacy bounds per horizon using same-calendar-month actuals.
+
+    Only narrows (never widens) the legacy band, and only when at least
+    SEASONAL_BOUND_MIN_OBS same-month observations exist. Lower bound is only
+    raised when the legacy screen already deemed the series stable (lower>0).
+    """
+    legacy_lower, legacy_upper = legacy_bounds
+    y_clean = pd.Series(y_history).dropna().astype(float)
+    if y_clean.empty or not _series_is_nonnegative(y_clean):
+        return legacy_bounds
+    try:
+        month_num = pd.Timestamp(forecast_month).month
+    except Exception:
+        return legacy_bounds
+    idx = pd.to_datetime(y_clean.index, errors="coerce")
+    same_month = y_clean[idx.month == month_num].tail(3)
+    if len(same_month) < SEASONAL_BOUND_MIN_OBS:
+        return legacy_bounds
+    upper = min(legacy_upper, max(float(same_month.max()) * SEASONAL_BOUND_UPPER_MULTIPLIER, 1.0))
+    lower = legacy_lower
+    if legacy_lower > 0:
+        lower = max(legacy_lower, float(same_month.min()) * SEASONAL_BOUND_LOWER_MULTIPLIER)
+    if lower > upper:
+        return legacy_bounds
+    return lower, upper
+
+
 def _build_blended_softmax_forecast(
     fc_df: pd.DataFrame,
     product_id: str,
@@ -2878,6 +3013,8 @@ def _build_blended_softmax_forecast(
     overall_weights: Dict[str, float],
     weight_rows_holdout: List[dict],
     sarimax_penalty: float = 1.0,
+    bounds_mode: str = "legacy",
+    tau_label: float = BLEND_SOFTMAX_TAU,
 ) -> Tuple[pd.DataFrame, List[dict]]:
     if fc_df.empty:
         return pd.DataFrame(), []
@@ -2914,7 +3051,7 @@ def _build_blended_softmax_forecast(
     blended_rows = []
     horizons = sorted(fc_ok["horizon"].unique())
     families = sorted(fc_ok["family"].unique())
-    lower_bound, upper_bound = _blend_forecast_bounds(y_history)
+    legacy_bounds = _blend_forecast_bounds(y_history)
     for horizon in horizons:
         weights = weights_by_horizon.get(horizon)
         source = "holdout_horizon"
@@ -2929,6 +3066,11 @@ def _build_blended_softmax_forecast(
         weights = _apply_sarimax_penalty(weights, sarimax_penalty)
         if not weights:
             continue
+
+        lower_bound, upper_bound = legacy_bounds
+        if bounds_mode == "seasonal":
+            horizon_month = fc_ok.loc[fc_ok["horizon"] == horizon, "forecast_month"].iloc[0]
+            lower_bound, upper_bound = _seasonal_blend_bounds(y_history, horizon_month, legacy_bounds)
 
         available: List[Tuple[str, float, float]] = []
         for family, weight in weights.items():
@@ -2965,7 +3107,7 @@ def _build_blended_softmax_forecast(
                     "Model_Family": family,
                     "WAPE": wape_lookup.get(key, np.nan),
                     "Weight": weight,
-                    "Tau": BLEND_SOFTMAX_TAU,
+                    "Tau": tau_label,
                     "Weight_Source": source,
                 })
         blended_rows.append({
@@ -3113,6 +3255,10 @@ def _run_sku_forecast_task(task: dict) -> dict:
     enable_prophet = bool(task.get("enable_prophet", ENABLE_PROPHET_CHALLENGER))
     training_history_months = task.get("training_history_months")
     training_history_source = task.get("training_history_source") or "own_history"
+    blend_config = task.get("blend_config") or {}
+    blend_tau = float(blend_config.get("tau", BLEND_SOFTMAX_TAU))
+    blend_weight_mode = str(blend_config.get("weight_mode", "horizon"))
+    blend_bounds_mode = str(blend_config.get("bounds_mode", "legacy"))
 
     df_features = engineer_regressors(df_sku)
     y = df_features[COL_ACTUALS].astype(float)
@@ -3216,7 +3362,8 @@ def _run_sku_forecast_task(task: dict) -> dict:
         holdout_ts_all,
         prod,
         div,
-        tau=BLEND_SOFTMAX_TAU,
+        tau=blend_tau,
+        weight_mode=blend_weight_mode,
     )
     weight_rows_used = []
     if weights_by_horizon or overall_weights:
@@ -3240,6 +3387,8 @@ def _run_sku_forecast_task(task: dict) -> dict:
             overall_weights,
             weight_rows,
             sarimax_penalty=sarimax_penalty,
+            bounds_mode=blend_bounds_mode,
+            tau_label=blend_tau,
         )
         if not blended_df.empty:
             fc_df = pd.concat([fc_df, blended_df], ignore_index=True)
@@ -3291,6 +3440,24 @@ def _run_sku_forecast_task(task: dict) -> dict:
 def main():
     start_time = time.perf_counter()
     args = _parse_args()
+    # Tolerate hand-built Namespaces (tests, callers) that predate these flags.
+    args.input_model_run_id = getattr(args, "input_model_run_id", None)
+    args.as_of_month = getattr(args, "as_of_month", None)
+    blend_config = {
+        "tau": float(getattr(args, "blend_tau", BLEND_SOFTMAX_TAU) or BLEND_SOFTMAX_TAU),
+        "weight_mode": str(getattr(args, "blend_weight_mode", "horizon") or "horizon"),
+        "bounds_mode": str(getattr(args, "blend_bounds", "legacy") or "legacy"),
+    }
+    if (
+        blend_config["tau"] != BLEND_SOFTMAX_TAU
+        or blend_config["weight_mode"] != "horizon"
+        or blend_config["bounds_mode"] != "legacy"
+    ):
+        print(
+            "Blend config override: "
+            f"tau={blend_config['tau']}, weight_mode={blend_config['weight_mode']}, "
+            f"bounds={blend_config['bounds_mode']}"
+        )
     if args.model_summary_file and not Path(args.model_summary_file).exists():
         raise FileNotFoundError(f"--model-summary-file not found: {args.model_summary_file}")
     fallback_policy = validate_fallback_policy(args.data_source, args.fallback_policy)
@@ -3473,11 +3640,12 @@ def main():
     if args.data_source in {"auto", "sql"}:
         try:
             sql_conn = _connect_sql(args.server, args.database, args.driver)
-            sql_run_id = _resolve_sql_run_id(sql_conn, args.model_run_id)
+            sql_run_id = _resolve_sql_run_id(sql_conn, args.input_model_run_id or args.model_run_id)
             print(f"Using SQL run_id={sql_run_id}")
             df_all, summary_full = _load_sql_actuals_and_summary(
                 sql_conn,
                 include_salesforce=(not args.disable_salesforce),
+                as_of_month=args.as_of_month,
             )
             holdout_ts_all = _load_holdout_ts_sql(sql_conn, sql_run_id)
             if args.model_summary_file:
@@ -3487,7 +3655,7 @@ def main():
             orders_map = load_orders_map_sql(sql_conn, sql_run_id, overrides_path=notes_file)
             if not args.disable_salesforce:
                 catalog = _load_product_catalog_sql(sql_conn)
-                pipeline_all = _load_pipeline_snapshots_sql(sql_conn)
+                pipeline_all = _load_pipeline_snapshots_sql(sql_conn, as_of_month=args.as_of_month)
                 sf_reference = _load_sf_product_reference_sql(sql_conn)
             source_used = "sql"
         except Exception as exc:
@@ -3534,6 +3702,11 @@ def main():
         source_used = "excel"
     print(f"Using input source: {source_used}")
 
+    if args.as_of_month:
+        summary_full = _filter_month_col_before(summary_full, args.as_of_month)
+        pipeline_all = _filter_month_col_before(pipeline_all, args.as_of_month)
+        print(f"PIT replay: inputs restricted to months strictly before {args.as_of_month}.")
+
     df_all = aggregate_monthly_duplicates(df_all)
     df_all = validate_dataframe_contract(
         df_all,
@@ -3552,7 +3725,10 @@ def main():
         finally:
             if trans_conn is not None:
                 trans_conn.close()
-    cutoff = last_completed_month()
+    if args.as_of_month:
+        cutoff = last_completed_month(_as_of_cutoff_ts(args.as_of_month))
+    else:
+        cutoff = last_completed_month()
     df_all = filter_to_completed_months(df_all, cutoff=cutoff)
     print(f"Filtering actuals/bookings to completed months through {cutoff.date()}.")
     revised_actuals_run = run_dir / "all_products_actuals_and_bookings_revised.xlsx"
@@ -3705,6 +3881,7 @@ def main():
                 "output_run_id": output_run_id,
                 "enable_ml": enable_ml,
                 "enable_prophet": enable_prophet,
+                "blend_config": blend_config,
             }
         )
 

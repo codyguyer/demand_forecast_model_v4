@@ -235,6 +235,24 @@ def _parse_args():
         action="store_true",
         help="Generate old vs new model selection comparison reports after the run.",
     )
+    parser.add_argument(
+        "--as-of-month",
+        default=None,
+        help="Point-in-time cutoff YYYY-MM: only input rows with Month strictly before this month are used.",
+    )
+    parser.add_argument(
+        "--min-exog-corr",
+        type=float,
+        default=0.0,
+        help="Minimum |correlation| (max of Pearson/Spearman on train window) for a SARIMAX exog variant "
+             "to be evaluated. 0 = no gate (legacy).",
+    )
+    parser.add_argument(
+        "--bias-window",
+        choices=["full", "trailing4"],
+        default="full",
+        help="Bias-override window: full = legacy 12-month holdout bias; trailing4 = last 4 holdout months only.",
+    )
     return parser.parse_args()
 
 
@@ -313,6 +331,26 @@ def filter_to_completed_months(
     cutoff = cutoff if cutoff is not None else last_completed_month()
     df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
     return df[df[date_col] <= cutoff].copy()
+
+
+def _as_of_cutoff_ts(as_of_month: Optional[str]) -> Optional[pd.Timestamp]:
+    """First-of-month timestamp for --as-of-month; input rows must be strictly before it."""
+    if not as_of_month:
+        return None
+    return pd.Period(str(as_of_month), freq="M").to_timestamp()
+
+
+def _filter_month_col_before(
+    df: pd.DataFrame,
+    as_of_month: Optional[str],
+    month_col: str = "Month",
+) -> pd.DataFrame:
+    """Keep rows whose month_col parses strictly before the as-of month (PIT replay)."""
+    cutoff_ts = _as_of_cutoff_ts(as_of_month)
+    if cutoff_ts is None or df.empty or month_col not in df.columns:
+        return df
+    months = pd.to_datetime(df[month_col], errors="coerce")
+    return df[months.notna() & (months < cutoff_ts)].copy()
 
 
 def _add_holdout_horizon(df: pd.DataFrame) -> pd.DataFrame:
@@ -2000,6 +2038,66 @@ def compute_bias_metrics(ts_df: pd.DataFrame, eps: float = 1e-9) -> pd.DataFrame
     return bias_df
 
 
+TRAILING_BIAS_WINDOW = 4
+
+
+def compute_trailing_bias_metrics(
+    ts_df: pd.DataFrame,
+    window: int = TRAILING_BIAS_WINDOW,
+    eps: float = 1e-9,
+) -> pd.DataFrame:
+    """Bias metrics restricted to each model's last `window` holdout months.
+
+    A recent over/under-forecast streak gets averaged out in the 12-month
+    bias metric; this trailing view keeps the streak visible to the
+    bias-override gate.
+    """
+    empty_cols = [
+        COL_PRODUCT, COL_DIVISION, "Model",
+        "trailing_bias", "trailing_abs_bias", "trailing_bias_pct", "trailing_abs_bias_pct",
+    ]
+    if ts_df.empty:
+        return pd.DataFrame(columns=empty_cols)
+
+    df = ts_df.copy()
+    df["Date"] = pd.to_datetime(df["Date"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    df["Actual"] = pd.to_numeric(df["Actual"], errors="coerce")
+    df["Forecast"] = pd.to_numeric(df["Forecast"], errors="coerce")
+    df = df.dropna(subset=["Date", "Actual", "Forecast"])
+    if df.empty:
+        return pd.DataFrame(columns=empty_cols)
+
+    monthly = (
+        df.groupby([COL_PRODUCT, COL_DIVISION, "Model", "Date"], dropna=False)
+        .agg({"Actual": "mean", "Forecast": "mean"})
+        .reset_index()
+        .sort_values("Date")
+    )
+    trailing = (
+        monthly.groupby([COL_PRODUCT, COL_DIVISION, "Model"], dropna=False, group_keys=False)
+        .tail(window)
+    )
+
+    rows = []
+    for (prod, div, model), group in trailing.groupby([COL_PRODUCT, COL_DIVISION, "Model"], dropna=False):
+        diff = group["Forecast"].astype(float) - group["Actual"].astype(float)
+        bias = float(diff.sum())
+        denom = float(group["Actual"].astype(float).sum())
+        denom = denom if abs(denom) > eps else eps
+        rows.append(
+            {
+                COL_PRODUCT: prod,
+                COL_DIVISION: div,
+                "Model": model,
+                "trailing_bias": bias,
+                "trailing_abs_bias": abs(bias),
+                "trailing_bias_pct": bias / denom,
+                "trailing_abs_bias_pct": abs(bias / denom),
+            }
+        )
+    return pd.DataFrame(rows, columns=empty_cols)
+
+
 def compute_weighted_holdout_metrics(ts_df: pd.DataFrame, eps: float = 1e-9) -> pd.DataFrame:
     """
     Compute weighted MAE/RMSE and bias on the holdout, emphasizing recent months.
@@ -2112,6 +2210,7 @@ def select_recommended_model(
     mae_close_tol: float = 0.10,
     rmse_close_tol: Optional[float] = None,
     return_rankings: bool = False,
+    bias_window: str = "full",
 ) -> Union[pd.DataFrame, Tuple[pd.DataFrame, pd.DataFrame]]:
     if metrics_df.empty:
         summary = pd.DataFrame(columns=[
@@ -2140,6 +2239,11 @@ def select_recommended_model(
     ).merge(
         weighted_df, on=[COL_PRODUCT, COL_DIVISION, "Model"], how="left"
     )
+    if bias_window == "trailing4":
+        trailing_df = compute_trailing_bias_metrics(ts_df, window=TRAILING_BIAS_WINDOW)
+        metrics = metrics.merge(
+            trailing_df, on=[COL_PRODUCT, COL_DIVISION, "Model"], how="left"
+        )
     metrics["Raw_Test_MAE"] = metrics["Test_MAE"]
     metrics["Raw_Test_RMSE"] = metrics["Test_RMSE"]
     metrics["Test_MAE"] = metrics["Weighted_MAE"]
@@ -2245,8 +2349,10 @@ def select_recommended_model(
                 reason = "Baseline wins: best MAE; no challenger improved DA by >=10pp within MAE+5%."
 
         used_bias_override = False
-        bias_metric = "abs_bias_pct" if bias_use_pct else "abs_bias"
-        bias_value = "bias_pct" if bias_use_pct else "bias"
+        if bias_window == "trailing4":
+            bias_metric = "trailing_abs_bias_pct" if bias_use_pct else "trailing_abs_bias"
+        else:
+            bias_metric = "abs_bias_pct" if bias_use_pct else "abs_bias"
         baseline_bias_metric = baseline.get(bias_metric, np.nan)
 
         group["qualifies_mae_close"] = False
@@ -2298,8 +2404,9 @@ def select_recommended_model(
             recommended = bias_selected
             used_bias_override = True
             reduction = 1.0 - (bias_selected[bias_metric] / baseline_bias_metric)
+            window_label = "trailing-4-month " if bias_window == "trailing4" else ""
             reason = (
-                "Bias override: |bias| improved by "
+                f"Bias override: {window_label}|bias| improved by "
                 f"{reduction * 100:.1f}% vs baseline while MAE within +10% "
                 "and passing accuracy+ROCV sanity."
             )
@@ -2756,7 +2863,9 @@ def _pick_payload_value(payload: Dict[str, object], keys: List[str]) -> object:
     return None
 
 
-def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> Tuple[pd.DataFrame, pd.DataFrame]:
+def _load_sql_actuals_and_summary(
+    conn, *, include_salesforce: bool = True, as_of_month: Optional[str] = None
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
     df = pd.read_sql_query(
         """
         SELECT product_code AS "Product", bu_code AS "Division", month_start AS "Month",
@@ -2775,6 +2884,7 @@ def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> T
         sum_cols=[COL_ACTUALS, COL_BOOKINGS],
     )
     df["Month"] = pd.to_datetime(df["Month"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    df = _filter_month_col_before(df, as_of_month)
 
     if not include_salesforce:
         return df, pd.DataFrame()
@@ -2814,6 +2924,9 @@ def _load_sql_actuals_and_summary(conn, *, include_salesforce: bool = True) -> T
     if summary_df.empty:
         return df, pd.DataFrame()
     summary_df["Month"] = pd.to_datetime(summary_df["Month"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    summary_df = _filter_month_col_before(summary_df, as_of_month)
+    if summary_df.empty:
+        return df, pd.DataFrame()
     for col in [
         "Open_Opportunities",
         "New_Opportunities",
@@ -2889,18 +3002,32 @@ def _build_sarimax_tasks(
     test_horizon: int,
     prod: object,
     div: object,
+    min_exog_corr: float = 0.0,
 ) -> tuple[list[dict], list[str], list[str]]:
     tasks: list[dict] = []
     families_ran: list[str] = []
     families_skipped: list[str] = []
     idx = 0
+    gate_enabled = bool(min_exog_corr and min_exog_corr > 0)
+    y_train_for_corr = (
+        y.iloc[:-test_horizon] if (gate_enabled and test_horizon and len(y) > test_horizon) else y
+    )
     for reg_name, lags, family_label in SARIMAX_FAMILY_SPECS:
         created = 0
+        gated = 0
         for lag in lags:
             col = f"{reg_name}_l{lag}"
             if col not in df_sku.columns:
                 continue
             exog_series = df_sku[col].astype(float)
+            if gate_enabled:
+                exog_train = exog_series.reindex(y_train_for_corr.index)
+                pearson, spearman = _compute_regressor_correlations(y_train_for_corr, exog_train)
+                corr_candidates = [abs(c) for c in (pearson, spearman) if np.isfinite(c)]
+                max_corr = max(corr_candidates) if corr_candidates else np.nan
+                if not np.isfinite(max_corr) or max_corr < min_exog_corr:
+                    gated += 1
+                    continue
             exog_clean_full = exog_series.ffill().bfill()
             non_nan = exog_clean_full.dropna()
             exog_invalid = (len(non_nan) == 0) or (non_nan.nunique() <= 1)
@@ -2931,6 +3058,8 @@ def _build_sarimax_tasks(
             created += 1
         if created > 0:
             families_ran.append(family_label)
+        elif gated > 0:
+            families_skipped.append(f"{family_label}(low_corr)")
         else:
             families_skipped.append(f"{family_label}(no_col)")
     return tasks, families_ran, families_skipped
@@ -2962,7 +3091,7 @@ def _load_sf_product_reference_sql(conn) -> pd.DataFrame:
     return df
 
 
-def _load_pipeline_snapshots_sql(conn) -> pd.DataFrame:
+def _load_pipeline_snapshots_sql(conn, as_of_month: Optional[str] = None) -> pd.DataFrame:
     raw = pd.read_sql_query(
         """
         SELECT source_file, month_value, product_code, business_unit, row_payload_json
@@ -2988,7 +3117,7 @@ def _load_pipeline_snapshots_sql(conn) -> pd.DataFrame:
             payload["Business Unit"] = r.get("business_unit")
         payload["_source_file"] = r.get("source_file")
         rows.append(payload)
-    return pd.DataFrame(rows)
+    return _filter_month_col_before(pd.DataFrame(rows), as_of_month)
 
 
 def load_orders_map_sql(conn, run_id: str, overrides_path=None):
@@ -3034,9 +3163,937 @@ def load_orders_map_sql(conn, run_id: str, overrides_path=None):
     return orders_map
 
 
+
+def _resolve_sku_worker_count(max_workers: Optional[int], task_count: int) -> int:
+    """Outer per-SKU worker cap: conservative default mirroring stage 1."""
+    if task_count <= 1:
+        return 1
+    if max_workers is not None:
+        return max(1, min(int(max_workers), task_count))
+    cpu = os.cpu_count() or 2
+    return max(1, min(cpu // 2, 6, task_count))
+
+
+def _worker_failure_result(task: dict, exc: Exception) -> dict:
+    """Synthesize a FAILED result when a SKU worker process dies."""
+    prod = task["prod"]
+    div = task["div"]
+    return {
+        "idx": task["idx"],
+        "prod": prod,
+        "div": div,
+        "results_rows": [{
+            "Product": prod,
+            "Division": div,
+            "Chosen_Model": "FAILED",
+            "Baseline_MAE": np.nan,
+            "Baseline_ROCV_MAE": np.nan,
+            "Chosen_MAE": np.nan,
+            "Chosen_RMSE": np.nan,
+            "Chosen_ROCV_MAE": np.nan,
+            "MAE_Improvement_Pct": np.nan,
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Coef": np.nan,
+            "Regressor_pvalue": np.nan,
+            "Baseline_AIC": np.nan,
+            "Baseline_BIC": np.nan,
+            "Chosen_AIC": np.nan,
+            "Chosen_BIC": np.nan,
+            "Accepted_by_rules": False,
+        }],
+        "recommended_rows": [{
+            "Product": prod,
+            "Division": div,
+            "Recommended_Model": "FAILED",
+            "Reason": f"Worker failure: {exc}",
+            "baseline_model": None,
+            "baseline_mae": np.nan,
+            "baseline_rocv": np.nan,
+            "baseline_abs_bias": np.nan,
+            "baseline_abs_bias_pct": np.nan,
+            "mae_cutoff": np.nan,
+            "rmse_cutoff": np.nan,
+            "rocv_hard_max": np.nan,
+            "rocv_preferred_min": np.nan,
+            "rocv_preferred_max": np.nan,
+            "recommended_bias": np.nan,
+            "recommended_abs_bias": np.nan,
+            "recommended_bias_pct": np.nan,
+            "recommended_abs_bias_pct": np.nan,
+            "used_bias_override": False,
+        }],
+        "ranking_rows_all": [],
+        "holdout_rows_all": [],
+        "blend_weight_rows_all": [],
+        "skipped_products": [{
+            "Product": prod,
+            "Division": div,
+            "Model": "ALL",
+            "Reason": f"Worker failure: {exc}",
+        }],
+        "skipped_no_order": [],
+        "summary_lines": [format_sku_summary(
+            task["idx"],
+            task["total_skus"],
+            prod,
+            div,
+            ran=[],
+            skipped=["WORKER_ERROR"],
+            chosen="FAILED",
+            note=str(exc),
+        )],
+    }
+
+
+def _evaluate_sku_pair(task: dict) -> dict:
+    """Evaluate all candidate model families for one (Product, Division).
+
+    Runs in a worker process when the outer SKU loop is parallelized, so the
+    task payload and return value must stay picklable. The returned row lists
+    mirror the aggregates main() merges back in idx order, preserving the
+    exact output layout of the previous serial loop.
+    """
+    idx = task["idx"]
+    total_skus = task["total_skus"]
+    prod = task["prod"]
+    div = task["div"]
+    df_sku = task["df_sku"]
+    order_pair = task["order_pair"]
+    summary_product = task["summary_product"]
+    feature_mode = task["feature_mode"]
+    pipeline_history = task["pipeline_history"]
+    pipeline_skip_reason = task["pipeline_skip_reason"]
+    enable_ml = task["enable_ml"]
+    enable_prophet = task["enable_prophet"]
+    inner_max_workers = task["inner_max_workers"]
+    min_exog_corr = task.get("min_exog_corr", 0.0)
+    bias_window = task.get("bias_window", "full")
+
+    results_rows = []
+    recommended_rows = []
+    ranking_rows_all = []
+    holdout_rows_all = []
+    blend_weight_rows_all = []
+    skipped_products = []
+    skipped_no_order = []
+    summary_lines = []
+
+    def _result() -> dict:
+        return {
+            "idx": idx,
+            "prod": prod,
+            "div": div,
+            "results_rows": results_rows,
+            "recommended_rows": recommended_rows,
+            "ranking_rows_all": ranking_rows_all,
+            "holdout_rows_all": holdout_rows_all,
+            "blend_weight_rows_all": blend_weight_rows_all,
+            "skipped_products": skipped_products,
+            "skipped_no_order": skipped_no_order,
+            "summary_lines": summary_lines,
+        }
+
+    models_ran = []
+    models_skipped = []
+    sku_log(f"\n=== [{idx}/{total_skus}] {prod} / {div} ===")
+    if order_pair is None:
+        sku_log("  -> Skipping: no order/seasonal_order found in order_search_summary.xlsx.")
+        skipped_no_order.append({"Product": prod, "Division": div, "Reason": "No order in order search summary"})
+        skipped_products.append(
+            {
+                "Product": prod,
+                "Division": div,
+                "Model": "ALL",
+                "Reason": "No order in order search summary.",
+            }
+        )
+        results_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Chosen_Model": "NO_ORDER_IN_FILE",
+            "Baseline_MAE": np.nan,
+            "Baseline_ROCV_MAE": np.nan,
+            "Chosen_MAE": np.nan,
+            "Chosen_RMSE": np.nan,
+            "Chosen_ROCV_MAE": np.nan,
+            "MAE_Improvement_Pct": np.nan,
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Coef": np.nan,
+            "Regressor_pvalue": np.nan,
+            "Baseline_AIC": np.nan,
+            "Baseline_BIC": np.nan,
+            "Chosen_AIC": np.nan,
+            "Chosen_BIC": np.nan,
+            "Accepted_by_rules": False
+        })
+        recommended_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Recommended_Model": "NO_ORDER_IN_FILE",
+            "Reason": "No order in order search summary.",
+            "baseline_model": None,
+            "baseline_mae": np.nan,
+            "baseline_rocv": np.nan,
+            "baseline_abs_bias": np.nan,
+            "baseline_abs_bias_pct": np.nan,
+            "mae_cutoff": np.nan,
+            "rmse_cutoff": np.nan,
+            "rocv_hard_max": np.nan,
+            "rocv_preferred_min": np.nan,
+            "rocv_preferred_max": np.nan,
+            "recommended_bias": np.nan,
+            "recommended_abs_bias": np.nan,
+            "recommended_bias_pct": np.nan,
+            "recommended_abs_bias_pct": np.nan,
+            "used_bias_override": False,
+        })
+        summary_lines.append(format_sku_summary(
+            idx,
+            total_skus,
+            prod,
+            div,
+            ran=models_ran,
+            skipped=["NO_ORDER_IN_FILE"],
+            chosen="NO_ORDER_IN_FILE",
+        ))
+        return _result()
+
+    order, seasonal_order = order_pair
+    df_sku = df_sku.sort_values(COL_DATE).set_index(COL_DATE)
+
+
+    # Engineer regressors
+    df_sku = engineer_regressors(df_sku)
+
+    y = df_sku[COL_ACTUALS].astype(float)
+    n = len(y)
+    y_nonnull = y.dropna()
+    last_actual_dt = y_nonnull.index.max() if not y_nonnull.empty else None
+    nonzero_mask = y_nonnull != 0
+    first_nonzero_dt = y_nonnull[nonzero_mask].index.min() if nonzero_mask.any() else None
+    if first_nonzero_dt is not None and last_actual_dt is not None:
+        months_since_first_nonzero = (
+            last_actual_dt.to_period("M") - first_nonzero_dt.to_period("M")
+        ).n
+    else:
+        months_since_first_nonzero = -1
+    history_months = len(y_nonnull)
+    allow_sarima = history_months >= 12 and months_since_first_nonzero >= 11
+    allow_sarimax = history_months >= 36 and allow_sarima
+    baseline_rocv_spec = build_rocv_spec(y, exog_series=None)
+    test_horizon = _compute_test_window(history_months)
+    train_len = history_months - test_horizon
+    df_ml_len = len(pd.concat([build_ml_features(df_sku), y.rename("y")], axis=1).dropna())
+    sku_log(
+        "  Debug history: "
+        f"history_months={history_months}, "
+        f"test_horizon={test_horizon}, "
+        f"train_len={train_len}, "
+        f"df_ml_len={df_ml_len}, "
+        f"allow_sarima={allow_sarima}, "
+        f"allow_sarimax={allow_sarimax}"
+    )
+
+    if n < MIN_OBS_TOTAL:
+        sku_log(f"  -> Skipping (only {n} observations; need at least {MIN_OBS_TOTAL}).")
+        skipped_products.append(
+            {
+                "Product": prod,
+                "Division": div,
+                "Model": "ALL",
+                "Reason": f"Insufficient history (<{MIN_OBS_TOTAL} observations).",
+            }
+        )
+        results_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Chosen_Model": "INSUFFICIENT_HISTORY",
+            "Baseline_MAE": np.nan,
+            "Baseline_ROCV_MAE": np.nan,
+            "Chosen_MAE": np.nan,
+            "Chosen_RMSE": np.nan,
+            "Chosen_ROCV_MAE": np.nan,
+            "MAE_Improvement_Pct": np.nan,
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Coef": np.nan,
+            "Regressor_pvalue": np.nan,
+            "Baseline_AIC": np.nan,
+            "Baseline_BIC": np.nan,
+            "Chosen_AIC": np.nan,
+            "Chosen_BIC": np.nan,
+            "Accepted_by_rules": False
+        })
+        recommended_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Recommended_Model": "INSUFFICIENT_HISTORY",
+            "Reason": f"Insufficient history (<{MIN_OBS_TOTAL} observations).",
+            "baseline_model": None,
+            "baseline_mae": np.nan,
+            "baseline_rocv": np.nan,
+            "baseline_abs_bias": np.nan,
+            "baseline_abs_bias_pct": np.nan,
+            "mae_cutoff": np.nan,
+            "rmse_cutoff": np.nan,
+            "rocv_hard_max": np.nan,
+            "rocv_preferred_min": np.nan,
+            "rocv_preferred_max": np.nan,
+            "recommended_bias": np.nan,
+            "recommended_abs_bias": np.nan,
+            "recommended_bias_pct": np.nan,
+            "recommended_abs_bias_pct": np.nan,
+            "used_bias_override": False,
+        })
+        summary_lines.append(format_sku_summary(
+            idx,
+            total_skus,
+            prod,
+            div,
+            ran=models_ran,
+            skipped=[f"INSUFFICIENT_HISTORY<{MIN_OBS_TOTAL}"],
+            chosen="INSUFFICIENT_HISTORY",
+        ))
+        return _result()
+
+    metrics_list = []
+    ranking_rows = []
+    holdout_rows = []
+
+    # --- Baseline model ---
+    if allow_sarima:
+        models_ran.append("SARIMA")
+        sku_log("  Fitting SARIMA_baseline...")
+        baseline_metrics, holdout_df = evaluate_single_model(
+            y=y,
+            exog=None,
+            model_name="SARIMA_baseline",
+            horizon=test_horizon,
+            order=order,
+            seasonal_order=seasonal_order,
+            sku=prod,
+            bu=div,
+            rocv_spec=baseline_rocv_spec,
+            return_holdout=True,
+        )
+        if not holdout_df.empty:
+            holdout_rows.append(holdout_df)
+            holdout_rows_all.append(holdout_df)
+        if (
+            baseline_metrics is not None
+            and not np.isnan(baseline_metrics.get("Test_MAE", np.nan))
+            and abs(baseline_metrics["Test_MAE"]) <= BASELINE_MAE_ZERO_EPS
+        ):
+            sku_log(f"[INFO] Baseline MAE ~0 for {prod}/{div}; treating as perfect baseline.")
+        metrics_list.append(baseline_metrics)
+        ranking_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Model": baseline_metrics["Model"],
+            "Test_MAE": baseline_metrics["Test_MAE"],
+            "Test_RMSE": baseline_metrics["Test_RMSE"],
+            "ROCV_MAE": baseline_metrics["ROCV_MAE"],
+            "AIC": baseline_metrics["AIC"],
+            "BIC": baseline_metrics["BIC"],
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Corr_Pearson": np.nan,
+            "Regressor_Corr_Spearman": np.nan,
+            "Accepted_by_rules": False  # baseline not part of acceptance set
+        })
+    else:
+        models_skipped.append("SARIMA(gated)")
+        sku_log("  Skipping SARIMA_baseline: history <12 months or first non-zero <12 months ago.")
+
+    # --- ETS baseline ---
+    models_ran.append("ETS")
+    sku_log("  Fitting ETS_baseline...")
+    ets_metrics, holdout_df = evaluate_ets_model(
+        y=y,
+        model_name="ETS_baseline",
+        horizon=test_horizon,
+        sku=prod,
+        bu=div,
+        rocv_spec=baseline_rocv_spec,
+        return_holdout=True,
+    )
+    if not holdout_df.empty:
+        holdout_rows.append(holdout_df)
+        holdout_rows_all.append(holdout_df)
+    metrics_list.append(ets_metrics)
+    ranking_rows.append({
+        "Product": prod,
+        "Division": div,
+        "Model": ets_metrics["Model"],
+        "Test_MAE": ets_metrics["Test_MAE"],
+        "Test_RMSE": ets_metrics["Test_RMSE"],
+        "ROCV_MAE": ets_metrics["ROCV_MAE"],
+        "AIC": ets_metrics["AIC"],
+        "BIC": ets_metrics["BIC"],
+        "Regressor_Name": None,
+        "Regressor_Lag": None,
+        "Regressor_Corr_Pearson": np.nan,
+        "Regressor_Corr_Spearman": np.nan,
+        "Accepted_by_rules": False
+    })
+
+    # --- SBA challenger ---
+    models_ran.append("SBA")
+    sku_log("  Fitting SBA...")
+    sba_metrics, holdout_df = evaluate_sba_model(
+        y=y,
+        model_name="SBA",
+        horizon=test_horizon,
+        sku=prod,
+        bu=div,
+        return_holdout=True,
+    )
+    if not holdout_df.empty:
+        holdout_rows.append(holdout_df)
+        holdout_rows_all.append(holdout_df)
+    metrics_list.append(sba_metrics)
+    ranking_rows.append({
+        "Product": prod,
+        "Division": div,
+        "Model": sba_metrics["Model"],
+        "Test_MAE": sba_metrics["Test_MAE"],
+        "Test_RMSE": sba_metrics["Test_RMSE"],
+        "ROCV_MAE": sba_metrics["ROCV_MAE"],
+        "AIC": sba_metrics["AIC"],
+        "BIC": sba_metrics["BIC"],
+        "Regressor_Name": None,
+        "Regressor_Lag": None,
+        "Regressor_Corr_Pearson": np.nan,
+        "Regressor_Corr_Spearman": np.nan,
+        "Accepted_by_rules": False
+    })
+
+    # --- SARIMAX challengers (parallelized by candidate when enabled) ---
+    if allow_sarimax:
+        sarimax_tasks, sarimax_families_ran, sarimax_families_skipped = _build_sarimax_tasks(
+            df_sku=df_sku,
+            y=y,
+            order=order,
+            seasonal_order=seasonal_order,
+            test_horizon=test_horizon,
+            prod=prod,
+            div=div,
+            min_exog_corr=min_exog_corr,
+        )
+        models_ran.extend(sarimax_families_ran)
+        models_skipped.extend(sarimax_families_skipped)
+        if sarimax_tasks:
+            sarimax_workers = _resolve_worker_count(inner_max_workers, len(sarimax_tasks), n)
+            sku_log(f"  Evaluating {len(sarimax_tasks)} SARIMAX candidate(s) with {sarimax_workers} worker(s)...")
+            sarimax_results = []
+            if sarimax_workers <= 1:
+                for task in sarimax_tasks:
+                    sarimax_results.append(_execute_sarimax_task(task))
+            else:
+                with ProcessPoolExecutor(max_workers=sarimax_workers) as pool:
+                    futures = {pool.submit(_execute_sarimax_task, task): task for task in sarimax_tasks}
+                    for future in as_completed(futures):
+                        task = futures[future]
+                        try:
+                            sarimax_results.append(future.result())
+                        except Exception as exc:
+                            models_skipped.append(f"{task['kwargs']['model_name']}(worker_error)")
+                            skipped_products.append(
+                                {
+                                    "Product": prod,
+                                    "Division": div,
+                                    "Model": task["kwargs"]["model_name"],
+                                    "Reason": f"Worker failure: {exc}",
+                                }
+                            )
+
+            for result in sorted(sarimax_results, key=lambda r: r["idx"]):
+                metrics_row = result["metrics_row"]
+                holdout_df = result["holdout_df"]
+                reg_name = result["reg_name"]
+                lag = result["lag"]
+                metrics_list.append(metrics_row)
+                if holdout_df is not None and not holdout_df.empty:
+                    holdout_rows.append(holdout_df)
+                    holdout_rows_all.append(holdout_df)
+                ranking_rows.append(
+                    {
+                        "Product": prod,
+                        "Division": div,
+                        "Model": metrics_row["Model"],
+                        "Test_MAE": metrics_row["Test_MAE"],
+                        "Test_RMSE": metrics_row["Test_RMSE"],
+                        "ROCV_MAE": metrics_row["ROCV_MAE"],
+                        "AIC": metrics_row["AIC"],
+                        "BIC": metrics_row["BIC"],
+                        "Regressor_Name": reg_name,
+                        "Regressor_Lag": lag,
+                        "Regressor_Corr_Pearson": metrics_row.get("Regressor_corr_pearson", np.nan),
+                        "Regressor_Corr_Spearman": metrics_row.get("Regressor_corr_spearman", np.nan),
+                        "Accepted_by_rules": False,
+                    }
+                )
+    else:
+        models_skipped.extend(
+            [
+                "SARIMAX_NewOpp(gated)",
+                "SARIMAX_OpenOpp(gated)",
+                "SARIMAX_Bookings(gated)",
+                "SARIMAX_MedianMo(gated)",
+                "SARIMAX_Open90(gated)",
+                "SARIMAX_PctOpen90(gated)",
+                "SARIMAX_EarlyLate(gated)",
+            ]
+        )
+        sku_log("  Skipping SARIMAX challengers: history <36 months or SARIMA gate not met.")
+
+    # --- ML challenger (GradientBoostingRegressor) ---
+    if enable_ml:
+        use_pipeline_ml = False
+        ml_metrics = None
+        pipeline_reason = pipeline_skip_reason
+        if summary_product.empty and not pipeline_reason:
+            pipeline_reason = "No summary data for product/BU."
+        if pipeline_history.empty and not pipeline_reason:
+            pipeline_reason = "No pipeline history rows."
+
+        if not pipeline_reason and feature_mode is not None:
+            models_ran.append("ML_PIPE")
+            sku_log(f"  Evaluating {PIPELINE_ML_MODEL_NAME}...")
+            actuals_df = df_sku.reset_index()[[COL_DATE, COL_ACTUALS]].copy()
+            actuals_df = actuals_df.rename(columns={COL_DATE: "Month", COL_ACTUALS: "Actuals"})
+            actuals_df["Month"] = month_start(actuals_df["Month"])
+            actuals_series = actuals_df.set_index("Month")["Actuals"].sort_index()
+            ml_metrics, holdout_df = evaluate_ml_pipeline_candidate(
+                actuals_df=actuals_df,
+                actuals_series=actuals_series,
+                pipeline_history=pipeline_history,
+                feature_mode=feature_mode,
+                summary_df=summary_product,
+                holdout_months=test_horizon,
+                sku=prod,
+                bu=div,
+                return_holdout=True,
+            )
+            if not holdout_df.empty:
+                holdout_rows.append(holdout_df)
+                holdout_rows_all.append(holdout_df)
+            if ml_metrics.get("Skip_Reason"):
+                pipeline_reason = ml_metrics["Skip_Reason"]
+            else:
+                use_pipeline_ml = True
+
+        if pipeline_reason:
+            models_skipped.append("ML_PIPE(skip)")
+            skipped_products.append(
+                {
+                    "Product": prod,
+                    "Division": div,
+                    "Model": PIPELINE_ML_MODEL_NAME,
+                    "Reason": pipeline_reason,
+                }
+            )
+
+        if not use_pipeline_ml:
+            models_ran.append("ML_GBR")
+            sku_log("  Evaluating ML_GBR...")
+            ml_metrics, holdout_df = evaluate_ml_candidate(
+                df_sku,
+                horizon=test_horizon,
+                sku=prod,
+                bu=div,
+                return_holdout=True,
+            )
+            if not holdout_df.empty:
+                holdout_rows.append(holdout_df)
+                holdout_rows_all.append(holdout_df)
+
+        metrics_list.append(ml_metrics)
+        if ml_metrics.get("Skip_Reason"):
+            models_skipped.append("ML_GBR(skip)")
+            sku_log(f"  -> ML skipped: {ml_metrics['Skip_Reason']}")
+        ranking_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Model": ml_metrics["Model"],
+            "Model_Type": _model_type(ml_metrics["Model"]),
+            "Test_MAE": ml_metrics["Test_MAE"],
+            "Test_RMSE": ml_metrics["Test_RMSE"],
+            "ROCV_MAE": ml_metrics["ROCV_MAE"],
+            "AIC": ml_metrics["AIC"],
+            "BIC": ml_metrics["BIC"],
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Corr_Pearson": np.nan,
+            "Regressor_Corr_Spearman": np.nan,
+            "Accepted_by_rules": False,
+            "Skip_Reason": ml_metrics.get("Skip_Reason", ""),
+        })
+
+    # --- Prophet challenger ---
+    if enable_prophet:
+        models_ran.append("PROPHET")
+        sku_log("  Evaluating PROPHET...")
+        prophet_metrics, holdout_df = _evaluate_prophet_metrics(
+            y, horizon=test_horizon, sku=prod, bu=div, return_holdout=True
+        )
+        metrics_list.append(prophet_metrics)
+        if not holdout_df.empty:
+            holdout_rows.append(holdout_df)
+            holdout_rows_all.append(holdout_df)
+        if prophet_metrics.get("Skip_Reason"):
+            models_skipped.append("PROPHET(skip)")
+            sku_log(f"  -> Prophet skipped: {prophet_metrics['Skip_Reason']}")
+        ranking_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Model": prophet_metrics["Model"],
+            "Model_Type": _model_type(prophet_metrics["Model"]),
+            "Test_MAE": prophet_metrics["Test_MAE"],
+            "Test_RMSE": prophet_metrics["Test_RMSE"],
+            "ROCV_MAE": prophet_metrics["ROCV_MAE"],
+            "AIC": prophet_metrics["AIC"],
+            "BIC": prophet_metrics["BIC"],
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Corr_Pearson": np.nan,
+            "Regressor_Corr_Spearman": np.nan,
+            "Accepted_by_rules": False,
+            "Skip_Reason": prophet_metrics.get("Skip_Reason", ""),
+        })
+
+    holdout_df_raw = pd.concat(holdout_rows, ignore_index=True) if holdout_rows else pd.DataFrame()
+    holdout_df = _canonicalize_holdout_monthly(holdout_df_raw)
+    blend_metrics, blend_holdout, weight_rows = _build_softmax_blend(
+        holdout_df,
+        metrics_list,
+        tau=BLEND_SOFTMAX_TAU,
+    )
+    if blend_metrics is not None and not blend_holdout.empty:
+        metrics_list.append(blend_metrics)
+        holdout_rows.append(blend_holdout)
+        holdout_rows_all.append(blend_holdout)
+        blend_weight_rows_all.extend(weight_rows)
+        ranking_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Model": blend_metrics["Model"],
+            "Model_Type": _model_type(blend_metrics["Model"]),
+            "Test_MAE": blend_metrics["Test_MAE"],
+            "Test_RMSE": blend_metrics["Test_RMSE"],
+            "ROCV_MAE": blend_metrics["ROCV_MAE"],
+            "AIC": blend_metrics["AIC"],
+            "BIC": blend_metrics["BIC"],
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Corr_Pearson": np.nan,
+            "Regressor_Corr_Spearman": np.nan,
+            "Accepted_by_rules": False,
+            "Skip_Reason": "",
+        })
+        holdout_df = _canonicalize_holdout_monthly(pd.concat(holdout_rows, ignore_index=True))
+
+    if not holdout_df.empty:
+        wape_by_model = (
+            holdout_df.groupby("Model", dropna=False)
+            .apply(lambda g: compute_wape(g["Actual"], g["Forecast"]))
+            .to_dict()
+        )
+        for row in ranking_rows:
+            row["WAPE"] = wape_by_model.get(row["Model"], np.nan)
+
+    # --- Choose best model using recommended logic ---
+    metrics_df = pd.DataFrame(ranking_rows)
+    selection_summary, ranking_df = select_recommended_model(
+        metrics_df,
+        holdout_df,
+        mae_tolerance=MAE_TOLERANCE,
+        rmse_tolerance=RMSE_TOLERANCE,
+        rocv_hard_multiplier=ROCV_HARD_MULTIPLIER,
+        da_min_periods=DA_MIN_PERIODS,
+        da_improvement_pp=DA_IMPROVEMENT_PP,
+        da_close_mae_tol=DA_CLOSE_MAE_TOL,
+        return_rankings=True,
+        bias_window=bias_window,
+    )
+    summary_row = selection_summary.iloc[0] if not selection_summary.empty else {}
+    selection_reason = summary_row.get("Reason", "No valid model metrics available.")
+    recommended_model_name = summary_row.get("Recommended_Model")
+    baseline_model_name = summary_row.get("Baseline_Model")
+    best_model = next((m for m in metrics_list if m.get("Model") == recommended_model_name), None)
+    baseline = next((m for m in metrics_list if m.get("Model") == baseline_model_name), None)
+
+    if not ranking_df.empty:
+        ranking_lookup = ranking_df.set_index("Model")
+        for row in ranking_rows:
+            if row["Model"] in ranking_lookup.index:
+                flags = ranking_lookup.loc[row["Model"]]
+                row["passes_accuracy"] = bool(flags.get("passes_accuracy"))
+                row["passes_rocv_sanity"] = bool(flags.get("passes_rocv_sanity"))
+                row["candidate"] = bool(flags.get("candidate"))
+                row["qualifies_mae_close"] = bool(flags.get("qualifies_mae_close"))
+                row["qualifies_bias"] = bool(flags.get("qualifies_bias"))
+                row["qualifies_rmse_close"] = bool(flags.get("qualifies_rmse_close"))
+                row["used_bias_override"] = bool(flags.get("used_bias_override"))
+                row["DA"] = flags.get("DA", np.nan)
+                row["DA_Valid_Periods"] = flags.get("DA_Valid_Periods", np.nan)
+                row["bias"] = flags.get("bias", np.nan)
+                row["abs_bias"] = flags.get("abs_bias", np.nan)
+                row["bias_pct"] = flags.get("bias_pct", np.nan)
+                row["abs_bias_pct"] = flags.get("abs_bias_pct", np.nan)
+                row["Accepted_by_rules"] = bool(flags.get("candidate"))
+
+    # Identify best SARIMAX candidate by Test_MAE for regressor fallback.
+    sarimax_candidates = [
+        m for m in metrics_list
+        if isinstance(m.get("Model"), str) and m["Model"].startswith("SARIMAX")
+        and not np.isnan(m.get("Test_MAE", np.nan))
+    ]
+    def mae_rmse_key_local(m):
+        mae = m.get("Test_MAE", np.nan)
+        rmse = m.get("Test_RMSE", np.nan)
+        model_name = str(m.get("Model", ""))
+        return (
+            mae if np.isfinite(mae) else np.inf,
+            rmse if np.isfinite(rmse) else np.inf,
+            model_name,
+        )
+
+    best_nonbaseline = None
+    if sarimax_candidates:
+        best_nonbaseline = min(sarimax_candidates, key=mae_rmse_key_local)
+
+    if best_model is None:
+        sku_log("  -> No valid model metrics; marking as FAILED.")
+        results_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Chosen_Model": "FAILED",
+            "Best_NonBaseline_Model": None,
+            "Best_NonBaseline_Regressor_Name": None,
+            "Best_NonBaseline_Regressor_Lag": None,
+            "Baseline_MAE": np.nan,
+            "Baseline_ROCV_MAE": np.nan,
+            "Chosen_MAE": np.nan,
+            "Chosen_RMSE": np.nan,
+            "Chosen_ROCV_MAE": np.nan,
+            "MAE_Improvement_Pct": np.nan,
+            "Regressor_Name": None,
+            "Regressor_Lag": None,
+            "Regressor_Coef": np.nan,
+            "Regressor_pvalue": np.nan,
+            "Baseline_AIC": np.nan,
+            "Baseline_BIC": np.nan,
+            "Chosen_AIC": np.nan,
+            "Chosen_BIC": np.nan,
+            "Accepted_by_rules": False
+        })
+        recommended_rows.append({
+            "Product": prod,
+            "Division": div,
+            "Recommended_Model": "FAILED",
+            "Reason": "No valid model metrics available.",
+            "baseline_model": None,
+            "baseline_mae": np.nan,
+            "baseline_rocv": np.nan,
+            "baseline_abs_bias": np.nan,
+            "baseline_abs_bias_pct": np.nan,
+            "mae_cutoff": np.nan,
+            "rmse_cutoff": np.nan,
+            "rocv_hard_max": np.nan,
+            "rocv_preferred_min": np.nan,
+            "rocv_preferred_max": np.nan,
+            "recommended_bias": np.nan,
+            "recommended_abs_bias": np.nan,
+            "recommended_bias_pct": np.nan,
+            "recommended_abs_bias_pct": np.nan,
+            "used_bias_override": False,
+        })
+        summary_lines.append(format_sku_summary(
+            idx,
+            total_skus,
+            prod,
+            div,
+            ran=models_ran,
+            skipped=models_skipped,
+            chosen="FAILED",
+            note="No valid model metrics",
+        ))
+        return _result()
+
+    # Baseline info
+    baseline_mae = baseline["Test_MAE"] if baseline is not None else np.nan
+    baseline_rmse = baseline["Test_RMSE"] if baseline is not None else np.nan
+    baseline_rocv = baseline["ROCV_MAE"] if baseline is not None else np.nan
+    baseline_da = summary_row.get("baseline_DA", np.nan) if isinstance(summary_row, pd.Series) else np.nan
+
+    chosen_mae = best_model["Test_MAE"]
+    chosen_rmse = best_model["Test_RMSE"]
+    chosen_rocv = best_model["ROCV_MAE"]
+    chosen_aic = best_model["AIC"]
+    chosen_bic = best_model["BIC"]
+
+    # Improvement %
+    if not np.isnan(baseline_mae) and not np.isnan(chosen_mae):
+        if abs(baseline_mae) <= BASELINE_MAE_ZERO_EPS:
+            mae_improvement_pct = np.nan
+        else:
+            mae_improvement_pct = (baseline_mae - chosen_mae) / baseline_mae
+    else:
+        mae_improvement_pct = np.nan
+
+    # Determine regressor name + lag
+    regressor_name = None
+    regressor_lag = None
+    if best_model["Model"].startswith("SARIMAX"):
+        if "New_Opportunities" in best_model["Model"]:
+            regressor_name = "New_Opportunities"
+            if "_l" in best_model["Model"]:
+                regressor_lag = int(best_model["Model"].split("_l")[-1])
+        elif "Open_Opportunities" in best_model["Model"]:
+            regressor_name = "Open_Opportunities"
+            if "_l" in best_model["Model"]:
+                regressor_lag = int(best_model["Model"].split("_l")[-1])
+        elif "Bookings" in best_model["Model"]:
+            regressor_name = "Bookings"
+            if "_l" in best_model["Model"]:
+                regressor_lag = int(best_model["Model"].split("_l")[-1])
+        elif "Median_Months_Since_Last_Activity" in best_model["Model"]:
+            regressor_name = "Median_Months_Since_Last_Activity"
+            if "_l" in best_model["Model"]:
+                regressor_lag = int(best_model["Model"].split("_l")[-1])
+        elif "Open_Not_Modified_90_Days" in best_model["Model"]:
+            regressor_name = "Open_Not_Modified_90_Days"
+            if "_l" in best_model["Model"]:
+                regressor_lag = int(best_model["Model"].split("_l")[-1])
+        elif "Pct_Open_Not_Modified_90_Days" in best_model["Model"]:
+            regressor_name = "Pct_Open_Not_Modified_90_Days"
+            if "_l" in best_model["Model"]:
+                regressor_lag = int(best_model["Model"].split("_l")[-1])
+        elif "Early_to_Late_Ratio" in best_model["Model"]:
+            regressor_name = "Early_to_Late_Ratio"
+            if "_l" in best_model["Model"]:
+                regressor_lag = int(best_model["Model"].split("_l")[-1])
+
+    # Best non-baseline info
+    best_nonbaseline_model = best_nonbaseline["Model"] if best_nonbaseline is not None else None
+    best_nonbaseline_reg_name = None
+    best_nonbaseline_reg_lag = None
+    if best_nonbaseline_model is not None and best_nonbaseline_model.startswith("SARIMAX"):
+        if "New_Opportunities" in best_nonbaseline_model:
+            best_nonbaseline_reg_name = "New_Opportunities"
+            if "_l" in best_nonbaseline_model:
+                best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
+        elif "Open_Opportunities" in best_nonbaseline_model:
+            best_nonbaseline_reg_name = "Open_Opportunities"
+            if "_l" in best_nonbaseline_model:
+                best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
+        elif "Bookings" in best_nonbaseline_model:
+            best_nonbaseline_reg_name = "Bookings"
+            if "_l" in best_nonbaseline_model:
+                best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
+        elif "Median_Months_Since_Last_Activity" in best_nonbaseline_model:
+            best_nonbaseline_reg_name = "Median_Months_Since_Last_Activity"
+            if "_l" in best_nonbaseline_model:
+                best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
+        elif "Open_Not_Modified_90_Days" in best_nonbaseline_model:
+            best_nonbaseline_reg_name = "Open_Not_Modified_90_Days"
+            if "_l" in best_nonbaseline_model:
+                best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
+        elif "Pct_Open_Not_Modified_90_Days" in best_nonbaseline_model:
+            best_nonbaseline_reg_name = "Pct_Open_Not_Modified_90_Days"
+            if "_l" in best_nonbaseline_model:
+                best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
+        elif "Early_to_Late_Ratio" in best_nonbaseline_model:
+            best_nonbaseline_reg_name = "Early_to_Late_Ratio"
+            if "_l" in best_nonbaseline_model:
+                best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
+
+    accepted_by_rules = bool(baseline is not None and best_model["Model"] != baseline.get("Model"))
+
+    sku_log(f"  -> Chosen model: {best_model['Model']}")
+    sku_log(
+        f"     Baseline MAE: {baseline_mae:.3f} | Chosen MAE: {chosen_mae:.3f} | "
+        f"Improvement: {mae_improvement_pct * 100 if not np.isnan(mae_improvement_pct) else np.nan:.2f}%"
+    )
+
+    model_type = _model_type(best_model["Model"]) if (enable_ml or enable_prophet) else None
+    recommended_rows.append({
+        "Product": prod,
+        "Division": div,
+        "Recommended_Model": best_model["Model"],
+        "Reason": selection_reason,
+        "baseline_model": summary_row.get("Baseline_Model"),
+        "baseline_mae": summary_row.get("baseline_mae"),
+        "baseline_rmse": summary_row.get("baseline_rmse"),
+        "baseline_rocv": summary_row.get("baseline_rocv"),
+        "baseline_DA": summary_row.get("baseline_DA"),
+        "baseline_abs_bias": summary_row.get("baseline_abs_bias"),
+        "baseline_abs_bias_pct": summary_row.get("baseline_abs_bias_pct"),
+        "mae_cutoff": summary_row.get("mae_cutoff"),
+        "rmse_cutoff": summary_row.get("rmse_cutoff"),
+        "rocv_hard_max": summary_row.get("rocv_hard_max"),
+        "recommended_mae": summary_row.get("recommended_mae"),
+        "recommended_rmse": summary_row.get("recommended_rmse"),
+        "recommended_rocv": summary_row.get("recommended_rocv"),
+        "recommended_DA": summary_row.get("recommended_DA"),
+        "recommended_bias": summary_row.get("recommended_bias"),
+        "recommended_abs_bias": summary_row.get("recommended_abs_bias"),
+        "recommended_bias_pct": summary_row.get("recommended_bias_pct"),
+        "recommended_abs_bias_pct": summary_row.get("recommended_abs_bias_pct"),
+        "used_bias_override": summary_row.get("used_bias_override"),
+    })
+    regressor_coef = best_model.get("Regressor_coef", best_model.get("Regressor_Coef", np.nan))
+    regressor_pvalue = best_model.get("Regressor_pvalue", best_model.get("Regressor_Pvalue", np.nan))
+    results_rows.append({
+        "Product": prod,
+        "Division": div,
+        "Chosen_Model": best_model["Model"],
+        **({"Model_Type": model_type} if (enable_ml or enable_prophet) else {}),
+        "Best_NonBaseline_Model": best_nonbaseline_model,
+        "Best_NonBaseline_Regressor_Name": best_nonbaseline_reg_name,
+        "Best_NonBaseline_Regressor_Lag": best_nonbaseline_reg_lag,
+        "Baseline_MAE": baseline_mae,
+        "Baseline_RMSE": baseline_rmse,
+        "Baseline_ROCV_MAE": baseline_rocv,
+        "Baseline_DA": baseline_da,
+        "Chosen_MAE": chosen_mae,
+        "Chosen_RMSE": chosen_rmse,
+        "Chosen_ROCV_MAE": chosen_rocv,
+        "Chosen_DA": summary_row.get("recommended_DA") if isinstance(summary_row, pd.Series) else np.nan,
+        "MAE_Improvement_Pct": mae_improvement_pct,
+        "Regressor_Name": regressor_name,
+        "Regressor_Lag": regressor_lag,
+        "Regressor_Coef": regressor_coef,
+        "Regressor_pvalue": regressor_pvalue,
+        "Baseline_AIC": baseline["AIC"] if baseline is not None else np.nan,
+        "Baseline_BIC": baseline["BIC"] if baseline is not None else np.nan,
+        "Chosen_AIC": chosen_aic,
+        "Chosen_BIC": chosen_bic,
+        "Accepted_by_rules": accepted_by_rules
+    })
+
+    ranking_rows_all.extend(ranking_rows)
+    summary_lines.append(format_sku_summary(
+        idx,
+        total_skus,
+        prod,
+        div,
+        ran=models_ran,
+        skipped=models_skipped,
+        chosen=best_model["Model"],
+    ))
+
+    return _result()
+
+
 def main():
     start_time = time.perf_counter()
     args = _parse_args()
+    # Tolerate hand-built Namespaces (tests, callers) that predate this flag.
+    args.as_of_month = getattr(args, "as_of_month", None)
     fallback_policy = validate_fallback_policy(args.data_source, args.fallback_policy)
     allow_auto_fallback = allows_implicit_excel_fallback(args.data_source, fallback_policy)
     sku_filter = _parse_sku_pairs(args.sku_pairs)
@@ -3200,11 +4257,12 @@ def main():
             df_all, summary_full = _load_sql_actuals_and_summary(
                 sql_conn,
                 include_salesforce=(not args.disable_salesforce),
+                as_of_month=args.as_of_month,
             )
             orders_map = load_orders_map_sql(sql_conn, sql_run_id, overrides_path=notes_file)
             if not args.disable_salesforce:
                 catalog = _load_product_catalog_sql(sql_conn)
-                pipeline_all = _load_pipeline_snapshots_sql(sql_conn)
+                pipeline_all = _load_pipeline_snapshots_sql(sql_conn, as_of_month=args.as_of_month)
                 sf_reference = _load_sf_product_reference_sql(sql_conn)
             source_used = "sql"
         except Exception as exc:
@@ -3260,6 +4318,10 @@ def main():
             sf_reference = load_sf_product_reference()
         source_used = "excel"
     print(f"Using input source: {source_used}")
+    if args.as_of_month:
+        summary_full = _filter_month_col_before(summary_full, args.as_of_month)
+        pipeline_all = _filter_month_col_before(pipeline_all, args.as_of_month)
+        print(f"PIT replay: inputs restricted to months strictly before {args.as_of_month}.")
     df_all = validate_dataframe_contract(
         df_all,
         MULTI_SKU_INPUT_CONTRACT,
@@ -3276,7 +4338,10 @@ def main():
             if trans_conn is not None:
                 trans_conn.close()
 
-    cutoff = last_completed_month()
+    if args.as_of_month:
+        cutoff = last_completed_month(_as_of_cutoff_ts(args.as_of_month))
+    else:
+        cutoff = last_completed_month()
     df_all = filter_to_completed_months(df_all, cutoff=cutoff)
     print(f"Filtering actuals/bookings to completed months through {cutoff.date()}.")
     if sku_filter:
@@ -3388,77 +4453,9 @@ def main():
     if total_skus == 0:
         raise ValueError("No SKU rows available after applying filters and completed-month cutoff.")
 
+    sku_tasks = []
     for idx, ((prod, div), df_sku) in enumerate(sku_groups, start=1):
-        models_ran = []
-        models_skipped = []
-        sku_log(f"\n=== [{idx}/{total_skus}] {prod} / {div} ===")
         order_pair = orders_map.get(normalize_key(prod, div))
-        if order_pair is None:
-            sku_log("  -> Skipping: no order/seasonal_order found in order_search_summary.xlsx.")
-            skipped_no_order.append({"Product": prod, "Division": div, "Reason": "No order in order search summary"})
-            skipped_products.append(
-                {
-                    "Product": prod,
-                    "Division": div,
-                    "Model": "ALL",
-                    "Reason": "No order in order search summary.",
-                }
-            )
-            results_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Chosen_Model": "NO_ORDER_IN_FILE",
-                "Baseline_MAE": np.nan,
-                "Baseline_ROCV_MAE": np.nan,
-                "Chosen_MAE": np.nan,
-                "Chosen_RMSE": np.nan,
-                "Chosen_ROCV_MAE": np.nan,
-                "MAE_Improvement_Pct": np.nan,
-                "Regressor_Name": None,
-                "Regressor_Lag": None,
-                "Regressor_Coef": np.nan,
-                "Regressor_pvalue": np.nan,
-                "Baseline_AIC": np.nan,
-                "Baseline_BIC": np.nan,
-                "Chosen_AIC": np.nan,
-                "Chosen_BIC": np.nan,
-                "Accepted_by_rules": False
-            })
-            recommended_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Recommended_Model": "NO_ORDER_IN_FILE",
-                "Reason": "No order in order search summary.",
-                "baseline_model": None,
-                "baseline_mae": np.nan,
-                "baseline_rocv": np.nan,
-                "baseline_abs_bias": np.nan,
-                "baseline_abs_bias_pct": np.nan,
-                "mae_cutoff": np.nan,
-                "rmse_cutoff": np.nan,
-                "rocv_hard_max": np.nan,
-                "rocv_preferred_min": np.nan,
-                "rocv_preferred_max": np.nan,
-                "recommended_bias": np.nan,
-                "recommended_abs_bias": np.nan,
-                "recommended_bias_pct": np.nan,
-                "recommended_abs_bias_pct": np.nan,
-                "used_bias_override": False,
-            })
-            print(format_sku_summary(
-                idx,
-                total_skus,
-                prod,
-                div,
-                ran=models_ran,
-                skipped=["NO_ORDER_IN_FILE"],
-                chosen="NO_ORDER_IN_FILE",
-            ))
-            continue
-
-        order, seasonal_order = order_pair
-        df_sku = df_sku.sort_values(COL_DATE).set_index(COL_DATE)
-
         summary_product = filter_summary_product(summary_full, prod, div)
         feature_mode = None
         pipeline_history = pd.DataFrame()
@@ -3481,726 +4478,59 @@ def main():
                 pipeline_skip_reason = pipeline_skip_reason or "No pipeline files available."
         elif enable_ml and args.disable_salesforce:
             pipeline_skip_reason = "Salesforce influence disabled."
-
-        # Engineer regressors
-        df_sku = engineer_regressors(df_sku)
-
-        y = df_sku[COL_ACTUALS].astype(float)
-        n = len(y)
-        y_nonnull = y.dropna()
-        last_actual_dt = y_nonnull.index.max() if not y_nonnull.empty else None
-        nonzero_mask = y_nonnull != 0
-        first_nonzero_dt = y_nonnull[nonzero_mask].index.min() if nonzero_mask.any() else None
-        if first_nonzero_dt is not None and last_actual_dt is not None:
-            months_since_first_nonzero = (
-                last_actual_dt.to_period("M") - first_nonzero_dt.to_period("M")
-            ).n
-        else:
-            months_since_first_nonzero = -1
-        history_months = len(y_nonnull)
-        allow_sarima = history_months >= 12 and months_since_first_nonzero >= 11
-        allow_sarimax = history_months >= 36 and allow_sarima
-        baseline_rocv_spec = build_rocv_spec(y, exog_series=None)
-        test_horizon = _compute_test_window(history_months)
-        train_len = history_months - test_horizon
-        df_ml_len = len(pd.concat([build_ml_features(df_sku), y.rename("y")], axis=1).dropna())
-        sku_log(
-            "  Debug history: "
-            f"history_months={history_months}, "
-            f"test_horizon={test_horizon}, "
-            f"train_len={train_len}, "
-            f"df_ml_len={df_ml_len}, "
-            f"allow_sarima={allow_sarima}, "
-            f"allow_sarimax={allow_sarimax}"
-        )
-
-        if n < MIN_OBS_TOTAL:
-            sku_log(f"  -> Skipping (only {n} observations; need at least {MIN_OBS_TOTAL}).")
-            skipped_products.append(
-                {
-                    "Product": prod,
-                    "Division": div,
-                    "Model": "ALL",
-                    "Reason": f"Insufficient history (<{MIN_OBS_TOTAL} observations).",
-                }
-            )
-            results_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Chosen_Model": "INSUFFICIENT_HISTORY",
-                "Baseline_MAE": np.nan,
-                "Baseline_ROCV_MAE": np.nan,
-                "Chosen_MAE": np.nan,
-                "Chosen_RMSE": np.nan,
-                "Chosen_ROCV_MAE": np.nan,
-                "MAE_Improvement_Pct": np.nan,
-                "Regressor_Name": None,
-                "Regressor_Lag": None,
-                "Regressor_Coef": np.nan,
-                "Regressor_pvalue": np.nan,
-                "Baseline_AIC": np.nan,
-                "Baseline_BIC": np.nan,
-                "Chosen_AIC": np.nan,
-                "Chosen_BIC": np.nan,
-                "Accepted_by_rules": False
-            })
-            recommended_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Recommended_Model": "INSUFFICIENT_HISTORY",
-                "Reason": f"Insufficient history (<{MIN_OBS_TOTAL} observations).",
-                "baseline_model": None,
-                "baseline_mae": np.nan,
-                "baseline_rocv": np.nan,
-                "baseline_abs_bias": np.nan,
-                "baseline_abs_bias_pct": np.nan,
-                "mae_cutoff": np.nan,
-                "rmse_cutoff": np.nan,
-                "rocv_hard_max": np.nan,
-                "rocv_preferred_min": np.nan,
-                "rocv_preferred_max": np.nan,
-                "recommended_bias": np.nan,
-                "recommended_abs_bias": np.nan,
-                "recommended_bias_pct": np.nan,
-                "recommended_abs_bias_pct": np.nan,
-                "used_bias_override": False,
-            })
-            print(format_sku_summary(
-                idx,
-                total_skus,
-                prod,
-                div,
-                ran=models_ran,
-                skipped=[f"INSUFFICIENT_HISTORY<{MIN_OBS_TOTAL}"],
-                chosen="INSUFFICIENT_HISTORY",
-            ))
-            continue
-
-        metrics_list = []
-        ranking_rows = []
-        holdout_rows = []
-
-        # --- Baseline model ---
-        if allow_sarima:
-            models_ran.append("SARIMA")
-            sku_log("  Fitting SARIMA_baseline...")
-            baseline_metrics, holdout_df = evaluate_single_model(
-                y=y,
-                exog=None,
-                model_name="SARIMA_baseline",
-                horizon=test_horizon,
-                order=order,
-                seasonal_order=seasonal_order,
-                sku=prod,
-                bu=div,
-                rocv_spec=baseline_rocv_spec,
-                return_holdout=True,
-            )
-            if not holdout_df.empty:
-                holdout_rows.append(holdout_df)
-                holdout_rows_all.append(holdout_df)
-            if (
-                baseline_metrics is not None
-                and not np.isnan(baseline_metrics.get("Test_MAE", np.nan))
-                and abs(baseline_metrics["Test_MAE"]) <= BASELINE_MAE_ZERO_EPS
-            ):
-                sku_log(f"[INFO] Baseline MAE ~0 for {prod}/{div}; treating as perfect baseline.")
-            metrics_list.append(baseline_metrics)
-            ranking_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Model": baseline_metrics["Model"],
-                "Test_MAE": baseline_metrics["Test_MAE"],
-                "Test_RMSE": baseline_metrics["Test_RMSE"],
-                "ROCV_MAE": baseline_metrics["ROCV_MAE"],
-                "AIC": baseline_metrics["AIC"],
-                "BIC": baseline_metrics["BIC"],
-                "Regressor_Name": None,
-                "Regressor_Lag": None,
-                "Regressor_Corr_Pearson": np.nan,
-                "Regressor_Corr_Spearman": np.nan,
-                "Accepted_by_rules": False  # baseline not part of acceptance set
-            })
-        else:
-            models_skipped.append("SARIMA(gated)")
-            sku_log("  Skipping SARIMA_baseline: history <12 months or first non-zero <12 months ago.")
-
-        # --- ETS baseline ---
-        models_ran.append("ETS")
-        sku_log("  Fitting ETS_baseline...")
-        ets_metrics, holdout_df = evaluate_ets_model(
-            y=y,
-            model_name="ETS_baseline",
-            horizon=test_horizon,
-            sku=prod,
-            bu=div,
-            rocv_spec=baseline_rocv_spec,
-            return_holdout=True,
-        )
-        if not holdout_df.empty:
-            holdout_rows.append(holdout_df)
-            holdout_rows_all.append(holdout_df)
-        metrics_list.append(ets_metrics)
-        ranking_rows.append({
-            "Product": prod,
-            "Division": div,
-            "Model": ets_metrics["Model"],
-            "Test_MAE": ets_metrics["Test_MAE"],
-            "Test_RMSE": ets_metrics["Test_RMSE"],
-            "ROCV_MAE": ets_metrics["ROCV_MAE"],
-            "AIC": ets_metrics["AIC"],
-            "BIC": ets_metrics["BIC"],
-            "Regressor_Name": None,
-            "Regressor_Lag": None,
-            "Regressor_Corr_Pearson": np.nan,
-            "Regressor_Corr_Spearman": np.nan,
-            "Accepted_by_rules": False
+        sku_tasks.append({
+            "idx": idx,
+            "total_skus": total_skus,
+            "prod": prod,
+            "div": div,
+            "df_sku": df_sku,
+            "order_pair": order_pair,
+            "summary_product": summary_product,
+            "feature_mode": feature_mode,
+            "pipeline_history": pipeline_history,
+            "pipeline_skip_reason": pipeline_skip_reason,
+            "enable_ml": enable_ml,
+            "enable_prophet": enable_prophet,
+            "inner_max_workers": None,
+            "min_exog_corr": args.min_exog_corr,
+            "bias_window": args.bias_window,
         })
 
-        # --- SBA challenger ---
-        models_ran.append("SBA")
-        sku_log("  Fitting SBA...")
-        sba_metrics, holdout_df = evaluate_sba_model(
-            y=y,
-            model_name="SBA",
-            horizon=test_horizon,
-            sku=prod,
-            bu=div,
-            return_holdout=True,
-        )
-        if not holdout_df.empty:
-            holdout_rows.append(holdout_df)
-            holdout_rows_all.append(holdout_df)
-        metrics_list.append(sba_metrics)
-        ranking_rows.append({
-            "Product": prod,
-            "Division": div,
-            "Model": sba_metrics["Model"],
-            "Test_MAE": sba_metrics["Test_MAE"],
-            "Test_RMSE": sba_metrics["Test_RMSE"],
-            "ROCV_MAE": sba_metrics["ROCV_MAE"],
-            "AIC": sba_metrics["AIC"],
-            "BIC": sba_metrics["BIC"],
-            "Regressor_Name": None,
-            "Regressor_Lag": None,
-            "Regressor_Corr_Pearson": np.nan,
-            "Regressor_Corr_Spearman": np.nan,
-            "Accepted_by_rules": False
-        })
+    outer_workers = _resolve_sku_worker_count(args.max_workers, len(sku_tasks))
+    if outer_workers > 1:
+        # Flatten nested pools: outer SKU-level parallelism, inner SARIMAX serial.
+        for task in sku_tasks:
+            task["inner_max_workers"] = 1
+    else:
+        for task in sku_tasks:
+            task["inner_max_workers"] = args.max_workers
 
-        # --- SARIMAX challengers (parallelized by candidate when enabled) ---
-        if allow_sarimax:
-            sarimax_tasks, sarimax_families_ran, sarimax_families_skipped = _build_sarimax_tasks(
-                df_sku=df_sku,
-                y=y,
-                order=order,
-                seasonal_order=seasonal_order,
-                test_horizon=test_horizon,
-                prod=prod,
-                div=div,
-            )
-            models_ran.extend(sarimax_families_ran)
-            models_skipped.extend(sarimax_families_skipped)
-            if sarimax_tasks:
-                sarimax_workers = _resolve_worker_count(args.max_workers, len(sarimax_tasks), n)
-                sku_log(f"  Evaluating {len(sarimax_tasks)} SARIMAX candidate(s) with {sarimax_workers} worker(s)...")
-                sarimax_results = []
-                if sarimax_workers <= 1:
-                    for task in sarimax_tasks:
-                        sarimax_results.append(_execute_sarimax_task(task))
-                else:
-                    with ProcessPoolExecutor(max_workers=sarimax_workers) as pool:
-                        futures = {pool.submit(_execute_sarimax_task, task): task for task in sarimax_tasks}
-                        for future in as_completed(futures):
-                            task = futures[future]
-                            try:
-                                sarimax_results.append(future.result())
-                            except Exception as exc:
-                                models_skipped.append(f"{task['kwargs']['model_name']}(worker_error)")
-                                skipped_products.append(
-                                    {
-                                        "Product": prod,
-                                        "Division": div,
-                                        "Model": task["kwargs"]["model_name"],
-                                        "Reason": f"Worker failure: {exc}",
-                                    }
-                                )
+    sku_results = []
+    if outer_workers <= 1:
+        for task in sku_tasks:
+            sku_results.append(_evaluate_sku_pair(task))
+    else:
+        print(f"Evaluating {len(sku_tasks)} SKUs with {outer_workers} worker process(es)...")
+        with ProcessPoolExecutor(max_workers=outer_workers) as pool:
+            futures = {pool.submit(_evaluate_sku_pair, task): task for task in sku_tasks}
+            for future in as_completed(futures):
+                task = futures[future]
+                try:
+                    sku_results.append(future.result())
+                except Exception as exc:
+                    print(f"[WARN] SKU worker failed for {task['prod']}/{task['div']}: {exc}")
+                    sku_results.append(_worker_failure_result(task, exc))
 
-                for result in sorted(sarimax_results, key=lambda r: r["idx"]):
-                    metrics_row = result["metrics_row"]
-                    holdout_df = result["holdout_df"]
-                    reg_name = result["reg_name"]
-                    lag = result["lag"]
-                    metrics_list.append(metrics_row)
-                    if holdout_df is not None and not holdout_df.empty:
-                        holdout_rows.append(holdout_df)
-                        holdout_rows_all.append(holdout_df)
-                    ranking_rows.append(
-                        {
-                            "Product": prod,
-                            "Division": div,
-                            "Model": metrics_row["Model"],
-                            "Test_MAE": metrics_row["Test_MAE"],
-                            "Test_RMSE": metrics_row["Test_RMSE"],
-                            "ROCV_MAE": metrics_row["ROCV_MAE"],
-                            "AIC": metrics_row["AIC"],
-                            "BIC": metrics_row["BIC"],
-                            "Regressor_Name": reg_name,
-                            "Regressor_Lag": lag,
-                            "Regressor_Corr_Pearson": metrics_row.get("Regressor_corr_pearson", np.nan),
-                            "Regressor_Corr_Spearman": metrics_row.get("Regressor_corr_spearman", np.nan),
-                            "Accepted_by_rules": False,
-                        }
-                    )
-        else:
-            models_skipped.extend(
-                [
-                    "SARIMAX_NewOpp(gated)",
-                    "SARIMAX_OpenOpp(gated)",
-                    "SARIMAX_Bookings(gated)",
-                    "SARIMAX_MedianMo(gated)",
-                    "SARIMAX_Open90(gated)",
-                    "SARIMAX_PctOpen90(gated)",
-                    "SARIMAX_EarlyLate(gated)",
-                ]
-            )
-            sku_log("  Skipping SARIMAX challengers: history <36 months or SARIMA gate not met.")
-
-        # --- ML challenger (GradientBoostingRegressor) ---
-        if enable_ml:
-            use_pipeline_ml = False
-            ml_metrics = None
-            pipeline_reason = pipeline_skip_reason
-            if summary_product.empty and not pipeline_reason:
-                pipeline_reason = "No summary data for product/BU."
-            if pipeline_history.empty and not pipeline_reason:
-                pipeline_reason = "No pipeline history rows."
-
-            if not pipeline_reason and feature_mode is not None:
-                models_ran.append("ML_PIPE")
-                sku_log(f"  Evaluating {PIPELINE_ML_MODEL_NAME}...")
-                actuals_df = df_sku.reset_index()[[COL_DATE, COL_ACTUALS]].copy()
-                actuals_df = actuals_df.rename(columns={COL_DATE: "Month", COL_ACTUALS: "Actuals"})
-                actuals_df["Month"] = month_start(actuals_df["Month"])
-                actuals_series = actuals_df.set_index("Month")["Actuals"].sort_index()
-                ml_metrics, holdout_df = evaluate_ml_pipeline_candidate(
-                    actuals_df=actuals_df,
-                    actuals_series=actuals_series,
-                    pipeline_history=pipeline_history,
-                    feature_mode=feature_mode,
-                    summary_df=summary_product,
-                    holdout_months=test_horizon,
-                    sku=prod,
-                    bu=div,
-                    return_holdout=True,
-                )
-                if not holdout_df.empty:
-                    holdout_rows.append(holdout_df)
-                    holdout_rows_all.append(holdout_df)
-                if ml_metrics.get("Skip_Reason"):
-                    pipeline_reason = ml_metrics["Skip_Reason"]
-                else:
-                    use_pipeline_ml = True
-
-            if pipeline_reason:
-                models_skipped.append("ML_PIPE(skip)")
-                skipped_products.append(
-                    {
-                        "Product": prod,
-                        "Division": div,
-                        "Model": PIPELINE_ML_MODEL_NAME,
-                        "Reason": pipeline_reason,
-                    }
-                )
-
-            if not use_pipeline_ml:
-                models_ran.append("ML_GBR")
-                sku_log("  Evaluating ML_GBR...")
-                ml_metrics, holdout_df = evaluate_ml_candidate(
-                    df_sku,
-                    horizon=test_horizon,
-                    sku=prod,
-                    bu=div,
-                    return_holdout=True,
-                )
-                if not holdout_df.empty:
-                    holdout_rows.append(holdout_df)
-                    holdout_rows_all.append(holdout_df)
-
-            metrics_list.append(ml_metrics)
-            if ml_metrics.get("Skip_Reason"):
-                models_skipped.append("ML_GBR(skip)")
-                sku_log(f"  -> ML skipped: {ml_metrics['Skip_Reason']}")
-            ranking_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Model": ml_metrics["Model"],
-                "Model_Type": _model_type(ml_metrics["Model"]),
-                "Test_MAE": ml_metrics["Test_MAE"],
-                "Test_RMSE": ml_metrics["Test_RMSE"],
-                "ROCV_MAE": ml_metrics["ROCV_MAE"],
-                "AIC": ml_metrics["AIC"],
-                "BIC": ml_metrics["BIC"],
-                "Regressor_Name": None,
-                "Regressor_Lag": None,
-                "Regressor_Corr_Pearson": np.nan,
-                "Regressor_Corr_Spearman": np.nan,
-                "Accepted_by_rules": False,
-                "Skip_Reason": ml_metrics.get("Skip_Reason", ""),
-            })
-
-        # --- Prophet challenger ---
-        if enable_prophet:
-            models_ran.append("PROPHET")
-            sku_log("  Evaluating PROPHET...")
-            prophet_metrics, holdout_df = _evaluate_prophet_metrics(
-                y, horizon=test_horizon, sku=prod, bu=div, return_holdout=True
-            )
-            metrics_list.append(prophet_metrics)
-            if not holdout_df.empty:
-                holdout_rows.append(holdout_df)
-                holdout_rows_all.append(holdout_df)
-            if prophet_metrics.get("Skip_Reason"):
-                models_skipped.append("PROPHET(skip)")
-                sku_log(f"  -> Prophet skipped: {prophet_metrics['Skip_Reason']}")
-            ranking_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Model": prophet_metrics["Model"],
-                "Model_Type": _model_type(prophet_metrics["Model"]),
-                "Test_MAE": prophet_metrics["Test_MAE"],
-                "Test_RMSE": prophet_metrics["Test_RMSE"],
-                "ROCV_MAE": prophet_metrics["ROCV_MAE"],
-                "AIC": prophet_metrics["AIC"],
-                "BIC": prophet_metrics["BIC"],
-                "Regressor_Name": None,
-                "Regressor_Lag": None,
-                "Regressor_Corr_Pearson": np.nan,
-                "Regressor_Corr_Spearman": np.nan,
-                "Accepted_by_rules": False,
-                "Skip_Reason": prophet_metrics.get("Skip_Reason", ""),
-            })
-
-        holdout_df_raw = pd.concat(holdout_rows, ignore_index=True) if holdout_rows else pd.DataFrame()
-        holdout_df = _canonicalize_holdout_monthly(holdout_df_raw)
-        blend_metrics, blend_holdout, weight_rows = _build_softmax_blend(
-            holdout_df,
-            metrics_list,
-            tau=BLEND_SOFTMAX_TAU,
-        )
-        if blend_metrics is not None and not blend_holdout.empty:
-            metrics_list.append(blend_metrics)
-            holdout_rows.append(blend_holdout)
-            holdout_rows_all.append(blend_holdout)
-            blend_weight_rows_all.extend(weight_rows)
-            ranking_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Model": blend_metrics["Model"],
-                "Model_Type": _model_type(blend_metrics["Model"]),
-                "Test_MAE": blend_metrics["Test_MAE"],
-                "Test_RMSE": blend_metrics["Test_RMSE"],
-                "ROCV_MAE": blend_metrics["ROCV_MAE"],
-                "AIC": blend_metrics["AIC"],
-                "BIC": blend_metrics["BIC"],
-                "Regressor_Name": None,
-                "Regressor_Lag": None,
-                "Regressor_Corr_Pearson": np.nan,
-                "Regressor_Corr_Spearman": np.nan,
-                "Accepted_by_rules": False,
-                "Skip_Reason": "",
-            })
-            holdout_df = _canonicalize_holdout_monthly(pd.concat(holdout_rows, ignore_index=True))
-
-        if not holdout_df.empty:
-            wape_by_model = (
-                holdout_df.groupby("Model", dropna=False)
-                .apply(lambda g: compute_wape(g["Actual"], g["Forecast"]))
-                .to_dict()
-            )
-            for row in ranking_rows:
-                row["WAPE"] = wape_by_model.get(row["Model"], np.nan)
-
-        # --- Choose best model using recommended logic ---
-        metrics_df = pd.DataFrame(ranking_rows)
-        selection_summary, ranking_df = select_recommended_model(
-            metrics_df,
-            holdout_df,
-            mae_tolerance=MAE_TOLERANCE,
-            rmse_tolerance=RMSE_TOLERANCE,
-            rocv_hard_multiplier=ROCV_HARD_MULTIPLIER,
-            da_min_periods=DA_MIN_PERIODS,
-            da_improvement_pp=DA_IMPROVEMENT_PP,
-            da_close_mae_tol=DA_CLOSE_MAE_TOL,
-            return_rankings=True,
-        )
-        summary_row = selection_summary.iloc[0] if not selection_summary.empty else {}
-        selection_reason = summary_row.get("Reason", "No valid model metrics available.")
-        recommended_model_name = summary_row.get("Recommended_Model")
-        baseline_model_name = summary_row.get("Baseline_Model")
-        best_model = next((m for m in metrics_list if m.get("Model") == recommended_model_name), None)
-        baseline = next((m for m in metrics_list if m.get("Model") == baseline_model_name), None)
-
-        if not ranking_df.empty:
-            ranking_lookup = ranking_df.set_index("Model")
-            for row in ranking_rows:
-                if row["Model"] in ranking_lookup.index:
-                    flags = ranking_lookup.loc[row["Model"]]
-                    row["passes_accuracy"] = bool(flags.get("passes_accuracy"))
-                    row["passes_rocv_sanity"] = bool(flags.get("passes_rocv_sanity"))
-                    row["candidate"] = bool(flags.get("candidate"))
-                    row["qualifies_mae_close"] = bool(flags.get("qualifies_mae_close"))
-                    row["qualifies_bias"] = bool(flags.get("qualifies_bias"))
-                    row["qualifies_rmse_close"] = bool(flags.get("qualifies_rmse_close"))
-                    row["used_bias_override"] = bool(flags.get("used_bias_override"))
-                    row["DA"] = flags.get("DA", np.nan)
-                    row["DA_Valid_Periods"] = flags.get("DA_Valid_Periods", np.nan)
-                    row["bias"] = flags.get("bias", np.nan)
-                    row["abs_bias"] = flags.get("abs_bias", np.nan)
-                    row["bias_pct"] = flags.get("bias_pct", np.nan)
-                    row["abs_bias_pct"] = flags.get("abs_bias_pct", np.nan)
-                    row["Accepted_by_rules"] = bool(flags.get("candidate"))
-
-        # Identify best SARIMAX candidate by Test_MAE for regressor fallback.
-        sarimax_candidates = [
-            m for m in metrics_list
-            if isinstance(m.get("Model"), str) and m["Model"].startswith("SARIMAX")
-            and not np.isnan(m.get("Test_MAE", np.nan))
-        ]
-        def mae_rmse_key_local(m):
-            mae = m.get("Test_MAE", np.nan)
-            rmse = m.get("Test_RMSE", np.nan)
-            model_name = str(m.get("Model", ""))
-            return (
-                mae if np.isfinite(mae) else np.inf,
-                rmse if np.isfinite(rmse) else np.inf,
-                model_name,
-            )
-
-        best_nonbaseline = None
-        if sarimax_candidates:
-            best_nonbaseline = min(sarimax_candidates, key=mae_rmse_key_local)
-
-        if best_model is None:
-            sku_log("  -> No valid model metrics; marking as FAILED.")
-            results_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Chosen_Model": "FAILED",
-                "Best_NonBaseline_Model": None,
-                "Best_NonBaseline_Regressor_Name": None,
-                "Best_NonBaseline_Regressor_Lag": None,
-                "Baseline_MAE": np.nan,
-                "Baseline_ROCV_MAE": np.nan,
-                "Chosen_MAE": np.nan,
-                "Chosen_RMSE": np.nan,
-                "Chosen_ROCV_MAE": np.nan,
-                "MAE_Improvement_Pct": np.nan,
-                "Regressor_Name": None,
-                "Regressor_Lag": None,
-                "Regressor_Coef": np.nan,
-                "Regressor_pvalue": np.nan,
-                "Baseline_AIC": np.nan,
-                "Baseline_BIC": np.nan,
-                "Chosen_AIC": np.nan,
-                "Chosen_BIC": np.nan,
-                "Accepted_by_rules": False
-            })
-            recommended_rows.append({
-                "Product": prod,
-                "Division": div,
-                "Recommended_Model": "FAILED",
-                "Reason": "No valid model metrics available.",
-                "baseline_model": None,
-                "baseline_mae": np.nan,
-                "baseline_rocv": np.nan,
-                "baseline_abs_bias": np.nan,
-                "baseline_abs_bias_pct": np.nan,
-                "mae_cutoff": np.nan,
-                "rmse_cutoff": np.nan,
-                "rocv_hard_max": np.nan,
-                "rocv_preferred_min": np.nan,
-                "rocv_preferred_max": np.nan,
-                "recommended_bias": np.nan,
-                "recommended_abs_bias": np.nan,
-                "recommended_bias_pct": np.nan,
-                "recommended_abs_bias_pct": np.nan,
-                "used_bias_override": False,
-            })
-            print(format_sku_summary(
-                idx,
-                total_skus,
-                prod,
-                div,
-                ran=models_ran,
-                skipped=models_skipped,
-                chosen="FAILED",
-                note="No valid model metrics",
-            ))
-            continue
-
-        # Baseline info
-        baseline_mae = baseline["Test_MAE"] if baseline is not None else np.nan
-        baseline_rmse = baseline["Test_RMSE"] if baseline is not None else np.nan
-        baseline_rocv = baseline["ROCV_MAE"] if baseline is not None else np.nan
-        baseline_da = summary_row.get("baseline_DA", np.nan) if isinstance(summary_row, pd.Series) else np.nan
-
-        chosen_mae = best_model["Test_MAE"]
-        chosen_rmse = best_model["Test_RMSE"]
-        chosen_rocv = best_model["ROCV_MAE"]
-        chosen_aic = best_model["AIC"]
-        chosen_bic = best_model["BIC"]
-
-        # Improvement %
-        if not np.isnan(baseline_mae) and not np.isnan(chosen_mae):
-            if abs(baseline_mae) <= BASELINE_MAE_ZERO_EPS:
-                mae_improvement_pct = np.nan
-            else:
-                mae_improvement_pct = (baseline_mae - chosen_mae) / baseline_mae
-        else:
-            mae_improvement_pct = np.nan
-
-        # Determine regressor name + lag
-        regressor_name = None
-        regressor_lag = None
-        if best_model["Model"].startswith("SARIMAX"):
-            if "New_Opportunities" in best_model["Model"]:
-                regressor_name = "New_Opportunities"
-                if "_l" in best_model["Model"]:
-                    regressor_lag = int(best_model["Model"].split("_l")[-1])
-            elif "Open_Opportunities" in best_model["Model"]:
-                regressor_name = "Open_Opportunities"
-                if "_l" in best_model["Model"]:
-                    regressor_lag = int(best_model["Model"].split("_l")[-1])
-            elif "Bookings" in best_model["Model"]:
-                regressor_name = "Bookings"
-                if "_l" in best_model["Model"]:
-                    regressor_lag = int(best_model["Model"].split("_l")[-1])
-            elif "Median_Months_Since_Last_Activity" in best_model["Model"]:
-                regressor_name = "Median_Months_Since_Last_Activity"
-                if "_l" in best_model["Model"]:
-                    regressor_lag = int(best_model["Model"].split("_l")[-1])
-            elif "Open_Not_Modified_90_Days" in best_model["Model"]:
-                regressor_name = "Open_Not_Modified_90_Days"
-                if "_l" in best_model["Model"]:
-                    regressor_lag = int(best_model["Model"].split("_l")[-1])
-            elif "Pct_Open_Not_Modified_90_Days" in best_model["Model"]:
-                regressor_name = "Pct_Open_Not_Modified_90_Days"
-                if "_l" in best_model["Model"]:
-                    regressor_lag = int(best_model["Model"].split("_l")[-1])
-            elif "Early_to_Late_Ratio" in best_model["Model"]:
-                regressor_name = "Early_to_Late_Ratio"
-                if "_l" in best_model["Model"]:
-                    regressor_lag = int(best_model["Model"].split("_l")[-1])
-
-        # Best non-baseline info
-        best_nonbaseline_model = best_nonbaseline["Model"] if best_nonbaseline is not None else None
-        best_nonbaseline_reg_name = None
-        best_nonbaseline_reg_lag = None
-        if best_nonbaseline_model is not None and best_nonbaseline_model.startswith("SARIMAX"):
-            if "New_Opportunities" in best_nonbaseline_model:
-                best_nonbaseline_reg_name = "New_Opportunities"
-                if "_l" in best_nonbaseline_model:
-                    best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
-            elif "Open_Opportunities" in best_nonbaseline_model:
-                best_nonbaseline_reg_name = "Open_Opportunities"
-                if "_l" in best_nonbaseline_model:
-                    best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
-            elif "Bookings" in best_nonbaseline_model:
-                best_nonbaseline_reg_name = "Bookings"
-                if "_l" in best_nonbaseline_model:
-                    best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
-            elif "Median_Months_Since_Last_Activity" in best_nonbaseline_model:
-                best_nonbaseline_reg_name = "Median_Months_Since_Last_Activity"
-                if "_l" in best_nonbaseline_model:
-                    best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
-            elif "Open_Not_Modified_90_Days" in best_nonbaseline_model:
-                best_nonbaseline_reg_name = "Open_Not_Modified_90_Days"
-                if "_l" in best_nonbaseline_model:
-                    best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
-            elif "Pct_Open_Not_Modified_90_Days" in best_nonbaseline_model:
-                best_nonbaseline_reg_name = "Pct_Open_Not_Modified_90_Days"
-                if "_l" in best_nonbaseline_model:
-                    best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
-            elif "Early_to_Late_Ratio" in best_nonbaseline_model:
-                best_nonbaseline_reg_name = "Early_to_Late_Ratio"
-                if "_l" in best_nonbaseline_model:
-                    best_nonbaseline_reg_lag = int(best_nonbaseline_model.split("_l")[-1])
-
-        accepted_by_rules = bool(baseline is not None and best_model["Model"] != baseline.get("Model"))
-
-        sku_log(f"  -> Chosen model: {best_model['Model']}")
-        sku_log(
-            f"     Baseline MAE: {baseline_mae:.3f} | Chosen MAE: {chosen_mae:.3f} | "
-            f"Improvement: {mae_improvement_pct * 100 if not np.isnan(mae_improvement_pct) else np.nan:.2f}%"
-        )
-
-        model_type = _model_type(best_model["Model"]) if (enable_ml or enable_prophet) else None
-        recommended_rows.append({
-            "Product": prod,
-            "Division": div,
-            "Recommended_Model": best_model["Model"],
-            "Reason": selection_reason,
-            "baseline_model": summary_row.get("Baseline_Model"),
-            "baseline_mae": summary_row.get("baseline_mae"),
-            "baseline_rmse": summary_row.get("baseline_rmse"),
-            "baseline_rocv": summary_row.get("baseline_rocv"),
-            "baseline_DA": summary_row.get("baseline_DA"),
-            "baseline_abs_bias": summary_row.get("baseline_abs_bias"),
-            "baseline_abs_bias_pct": summary_row.get("baseline_abs_bias_pct"),
-            "mae_cutoff": summary_row.get("mae_cutoff"),
-            "rmse_cutoff": summary_row.get("rmse_cutoff"),
-            "rocv_hard_max": summary_row.get("rocv_hard_max"),
-            "recommended_mae": summary_row.get("recommended_mae"),
-            "recommended_rmse": summary_row.get("recommended_rmse"),
-            "recommended_rocv": summary_row.get("recommended_rocv"),
-            "recommended_DA": summary_row.get("recommended_DA"),
-            "recommended_bias": summary_row.get("recommended_bias"),
-            "recommended_abs_bias": summary_row.get("recommended_abs_bias"),
-            "recommended_bias_pct": summary_row.get("recommended_bias_pct"),
-            "recommended_abs_bias_pct": summary_row.get("recommended_abs_bias_pct"),
-            "used_bias_override": summary_row.get("used_bias_override"),
-        })
-        regressor_coef = best_model.get("Regressor_coef", best_model.get("Regressor_Coef", np.nan))
-        regressor_pvalue = best_model.get("Regressor_pvalue", best_model.get("Regressor_Pvalue", np.nan))
-        results_rows.append({
-            "Product": prod,
-            "Division": div,
-            "Chosen_Model": best_model["Model"],
-            **({"Model_Type": model_type} if (enable_ml or enable_prophet) else {}),
-            "Best_NonBaseline_Model": best_nonbaseline_model,
-            "Best_NonBaseline_Regressor_Name": best_nonbaseline_reg_name,
-            "Best_NonBaseline_Regressor_Lag": best_nonbaseline_reg_lag,
-            "Baseline_MAE": baseline_mae,
-            "Baseline_RMSE": baseline_rmse,
-            "Baseline_ROCV_MAE": baseline_rocv,
-            "Baseline_DA": baseline_da,
-            "Chosen_MAE": chosen_mae,
-            "Chosen_RMSE": chosen_rmse,
-            "Chosen_ROCV_MAE": chosen_rocv,
-            "Chosen_DA": summary_row.get("recommended_DA") if isinstance(summary_row, pd.Series) else np.nan,
-            "MAE_Improvement_Pct": mae_improvement_pct,
-            "Regressor_Name": regressor_name,
-            "Regressor_Lag": regressor_lag,
-            "Regressor_Coef": regressor_coef,
-            "Regressor_pvalue": regressor_pvalue,
-            "Baseline_AIC": baseline["AIC"] if baseline is not None else np.nan,
-            "Baseline_BIC": baseline["BIC"] if baseline is not None else np.nan,
-            "Chosen_AIC": chosen_aic,
-            "Chosen_BIC": chosen_bic,
-            "Accepted_by_rules": accepted_by_rules
-        })
-
-        ranking_rows_all.extend(ranking_rows)
-        print(format_sku_summary(
-            idx,
-            total_skus,
-            prod,
-            div,
-            ran=models_ran,
-            skipped=models_skipped,
-            chosen=best_model["Model"],
-        ))
+    for sku_result in sorted(sku_results, key=lambda r: r["idx"]):
+        results_rows.extend(sku_result["results_rows"])
+        recommended_rows.extend(sku_result["recommended_rows"])
+        ranking_rows_all.extend(sku_result["ranking_rows_all"])
+        holdout_rows_all.extend(sku_result["holdout_rows_all"])
+        blend_weight_rows_all.extend(sku_result["blend_weight_rows_all"])
+        skipped_products.extend(sku_result["skipped_products"])
+        skipped_no_order.extend(sku_result["skipped_no_order"])
+        for line in sku_result["summary_lines"]:
+            print(line)
 
     # ===========================
     # 4. EXPORT RESULTS

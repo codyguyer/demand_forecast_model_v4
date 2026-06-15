@@ -42,6 +42,17 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--data-source", choices=["sql", "auto", "excel"], default="sql")
     ap.add_argument("--fallback-policy", choices=["never", "manual", "auto"], default="never")
     ap.add_argument("--max-workers", type=int, default=None, help="Max worker processes for parallel SKU/candidate stages.")
+    ap.add_argument(
+        "--model-config",
+        choices=["legacy", "adaptive_bucket"],
+        default="adaptive_bucket",
+        help=(
+            "Forecast model configuration. 'adaptive_bucket' (new production default, validated "
+            "by the 2026-06 campaign: pooled WAPE -11.1%) injects --diff-policy adaptive into "
+            "stage 1 and --blend-weight-mode bucket into stage 3. 'legacy' reproduces pre-2026-06 "
+            "behavior (fixed d=1,D=1 grid + per-horizon blend) and is the one-command rollback."
+        ),
+    )
     ap.add_argument("--run-id", default=None, help="Optional explicit run_id. Default generates RUN_YYYYMMDD_HHMMSSZ.")
     ap.add_argument("--gate-policy", choices=["off", "warn", "fail"], default="warn")
     ap.add_argument("--max-skip-rate", type=float, default=None, help="Optional per-stage skip-rate gate in [0,1].")
@@ -169,6 +180,23 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     return ap.parse_args()
+
+
+def _campaign_stage_flags(model_config: str, stage: str) -> list[str]:
+    """Extra per-stage CLI flags activated by --model-config.
+
+    The smooth-transition contract: 'legacy' returns [] for every stage, so the
+    pipeline reproduces pre-2026-06 behavior exactly. 'adaptive_bucket' injects
+    --diff-policy adaptive into stage 1 and --blend-weight-mode bucket into stage 3
+    (the validated cand_adapt_bucket config). Stage-2 parallelism is the engine's
+    own default and is intentionally NOT flag-gated here.
+    """
+    if model_config != "adaptive_bucket":
+        return []
+    return {
+        "order_selector": ["--diff-policy", "adaptive"],
+        "run_forecasts": ["--blend-weight-mode", "bucket"],
+    }.get(stage, [])
 
 
 def _sql_args(args: argparse.Namespace) -> list[str]:
@@ -468,6 +496,7 @@ def main() -> int:
             cmd_order += ["--sku-pairs", args.sku_pairs]
         if args.max_workers is not None:
             cmd_order += ["--max-workers", str(args.max_workers)]
+        cmd_order += _campaign_stage_flags(args.model_config, "order_selector")
         _run(cmd_order)
         order_run_dir = _latest_stage_run_dir("run_order_selector")
         stage_run_dirs["order_selector"] = order_run_dir
@@ -564,6 +593,7 @@ def main() -> int:
             cmd_fc += ["--sku-pairs", args.sku_pairs]
         if args.max_workers is not None:
             cmd_fc += ["--max-workers", str(args.max_workers)]
+        cmd_fc += _campaign_stage_flags(args.model_config, "run_forecasts")
         _run(cmd_fc)
         forecast_run_dir = _latest_stage_run_dir("run_forecasts")
         stage_run_dirs["run_forecasts"] = forecast_run_dir

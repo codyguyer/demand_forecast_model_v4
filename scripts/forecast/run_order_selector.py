@@ -9,7 +9,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+from statsmodels.tsa.seasonal import STL
 from statsmodels.tsa.statespace.sarimax import SARIMAX
+from statsmodels.tsa.stattools import kpss
 
 from src.demand_forecast.data_prep import (
     aggregate_monthly_duplicates,
@@ -84,6 +86,26 @@ HOLDOUT_HORIZON = 12
 MIN_TRAIN_FOR_HOLDOUT = 24
 MIN_SERIES_LENGTH = 30  # guardrail to skip very short series
 
+# Selection-policy defaults (see docs/projects/active/sarima_order_selection_implementation_plan.md)
+DEFAULT_FIT_MAXITER = 200
+DEFAULT_SELECTION_POLICY = "holdout_first"
+DEFAULT_DIFF_POLICY = "fixed"
+IC_FILTER_QUANTILE = 0.35
+HOLDOUT_VETO_THRESHOLD_PCT = 0.08
+HOLDOUT_VETO_MIN_ABS_MAE = 0.50
+KPSS_ALPHA = 0.05
+SEASONAL_STRENGTH_THRESHOLD = 0.64  # Hyndman seasonal-strength heuristic for D
+
+DEFAULT_SELECTOR_CONFIG = {
+    "selection_policy": DEFAULT_SELECTION_POLICY,
+    "diff_policy": DEFAULT_DIFF_POLICY,
+    "fit_maxiter": DEFAULT_FIT_MAXITER,
+    "candidate_top_n": TOP_N_CANDIDATES,
+    "ic_filter_quantile": IC_FILTER_QUANTILE,
+    "holdout_veto_threshold_pct": HOLDOUT_VETO_THRESHOLD_PCT,
+    "holdout_veto_min_abs_mae": HOLDOUT_VETO_MIN_ABS_MAE,
+}
+
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run SARIMA/SARIMAX order search per SKU.")
@@ -114,7 +136,74 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="Max worker processes for per-SKU order search. Default uses a conservative auto cap.",
     )
+    parser.add_argument(
+        "--as-of-month",
+        default=None,
+        help="Point-in-time cutoff YYYY-MM: only input rows with Month strictly before this month are used.",
+    )
+    parser.add_argument(
+        "--fit-maxiter",
+        type=int,
+        default=DEFAULT_FIT_MAXITER,
+        help="statsmodels SARIMAX fit maxiter for every grid/ROCV/holdout fit (default 200).",
+    )
+    parser.add_argument(
+        "--selection-policy",
+        choices=["holdout_first", "hybrid_cv_primary"],
+        default=DEFAULT_SELECTION_POLICY,
+        help="holdout_first = legacy behavior; hybrid_cv_primary = IC pre-filter, ROCV-primary rank, holdout veto.",
+    )
+    parser.add_argument(
+        "--diff-policy",
+        choices=["fixed", "adaptive"],
+        default=DEFAULT_DIFF_POLICY,
+        help="fixed = d=1,D=1 grid only; adaptive = per-SKU KPSS/seasonal-strength d,D plus the legacy (1,1) grid.",
+    )
+    parser.add_argument("--candidate-top-n", type=int, default=TOP_N_CANDIDATES)
+    parser.add_argument("--ic-filter-quantile", type=float, default=IC_FILTER_QUANTILE)
+    parser.add_argument("--holdout-veto-threshold-pct", type=float, default=HOLDOUT_VETO_THRESHOLD_PCT)
+    parser.add_argument("--holdout-veto-min-abs-mae", type=float, default=HOLDOUT_VETO_MIN_ABS_MAE)
     return parser.parse_args()
+
+
+def _selector_config_from_args(args: argparse.Namespace) -> Dict[str, object]:
+    cfg = dict(DEFAULT_SELECTOR_CONFIG)
+    cfg.update(
+        {
+            "selection_policy": getattr(args, "selection_policy", DEFAULT_SELECTION_POLICY),
+            "diff_policy": getattr(args, "diff_policy", DEFAULT_DIFF_POLICY),
+            "fit_maxiter": int(getattr(args, "fit_maxiter", DEFAULT_FIT_MAXITER) or DEFAULT_FIT_MAXITER),
+            "candidate_top_n": int(getattr(args, "candidate_top_n", TOP_N_CANDIDATES) or TOP_N_CANDIDATES),
+            "ic_filter_quantile": float(getattr(args, "ic_filter_quantile", IC_FILTER_QUANTILE)),
+            "holdout_veto_threshold_pct": float(
+                getattr(args, "holdout_veto_threshold_pct", HOLDOUT_VETO_THRESHOLD_PCT)
+            ),
+            "holdout_veto_min_abs_mae": float(
+                getattr(args, "holdout_veto_min_abs_mae", HOLDOUT_VETO_MIN_ABS_MAE)
+            ),
+        }
+    )
+    return cfg
+
+
+def _as_of_cutoff_ts(as_of_month: Optional[str]) -> Optional[pd.Timestamp]:
+    """First-of-month timestamp for --as-of-month; input rows must be strictly before it."""
+    if not as_of_month:
+        return None
+    return pd.Period(str(as_of_month), freq="M").to_timestamp()
+
+
+def _filter_month_col_before(
+    df: pd.DataFrame,
+    as_of_month: Optional[str],
+    month_col: str = "Month",
+) -> pd.DataFrame:
+    """Keep rows whose month_col parses strictly before the as-of month (PIT replay)."""
+    cutoff_ts = _as_of_cutoff_ts(as_of_month)
+    if cutoff_ts is None or df.empty or month_col not in df.columns:
+        return df
+    months = pd.to_datetime(df[month_col], errors="coerce")
+    return df[months.notna() & (months < cutoff_ts)].copy()
 
 
 def _parse_sku_pairs(raw: str) -> Optional[set]:
@@ -295,11 +384,55 @@ def _clean_series_and_exog(
 # --------------------------------------------------
 # 3. FIT + EVALUATE A SINGLE ORDER
 # --------------------------------------------------
+def select_diffs(
+    y: pd.Series,
+    period: int = SEASONAL_PERIOD,
+    kpss_alpha: float = KPSS_ALPHA,
+    seasonal_strength_threshold: float = SEASONAL_STRENGTH_THRESHOLD,
+) -> Tuple[int, int, Dict[str, float]]:
+    """Pick per-SKU differencing (d, D) from stationarity/seasonality pre-tests.
+
+    d: KPSS level-stationarity test - keep d=1 unless the level series already
+    looks stationary (fail to reject at kpss_alpha). D: STL seasonal strength
+    (Hyndman) - keep D=1 only when seasonality is strong. Falls back to the
+    legacy (1, 1) on short series or test failure.
+    """
+    y_clean = pd.to_numeric(pd.Series(y), errors="coerce").dropna().astype(float)
+    diagnostics: Dict[str, float] = {"kpss_pvalue": np.nan, "seasonal_strength": np.nan}
+
+    d = 1
+    if len(y_clean) >= 12:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                _, kpss_pvalue, _, _ = kpss(y_clean.values, regression="c", nlags="auto")
+            diagnostics["kpss_pvalue"] = float(kpss_pvalue)
+            d = 1 if kpss_pvalue < kpss_alpha else 0
+        except Exception:
+            d = 1
+
+    D = 1
+    if len(y_clean) >= 2 * period:
+        try:
+            stl = STL(y_clean.values, period=period, robust=True).fit()
+            resid_var = float(np.nanvar(stl.resid))
+            seas_var = float(np.nanvar(stl.resid + stl.seasonal))
+            strength = max(0.0, 1.0 - resid_var / seas_var) if seas_var > 0 else 0.0
+            diagnostics["seasonal_strength"] = strength
+            D = 1 if strength >= seasonal_strength_threshold else 0
+        except Exception:
+            D = 1
+
+    return d, D, diagnostics
+
+
 def evaluate_sarimax_order(
     y: pd.Series,
     exog: Optional[pd.DataFrame],
     order: Tuple[int, int, int],
     seasonal_order: Tuple[int, int, int, int],
+    maxiter: int = DEFAULT_FIT_MAXITER,
+    run_rocv: bool = True,
 ) -> dict:
     results = {
         "order": order,
@@ -324,7 +457,7 @@ def evaluate_sarimax_order(
             enforce_stationarity=False,
             enforce_invertibility=False,
         )
-        fit_res = model.fit(disp=False, maxiter=200)
+        fit_res = model.fit(disp=False, maxiter=maxiter)
     except Exception:
         return results
 
@@ -338,32 +471,34 @@ def evaluate_sarimax_order(
     bic = fit_res.bic
 
     # Rolling-origin CV
-    n_obs = len(y_clean)
-    splits = generate_rocv_splits(n_obs)
-    rocv_maes = []
-    for train_end, test_end in splits:
-        y_train = y_clean.iloc[:train_end]
-        y_test = y_clean.iloc[train_end:test_end]
-        exog_train = exog_clean.iloc[:train_end, :] if exog_clean is not None else None
-        exog_test = exog_clean.iloc[train_end:test_end, :] if exog_clean is not None else None
+    rocv_mae = np.nan
+    if run_rocv:
+        n_obs = len(y_clean)
+        splits = generate_rocv_splits(n_obs)
+        rocv_maes = []
+        for train_end, test_end in splits:
+            y_train = y_clean.iloc[:train_end]
+            y_test = y_clean.iloc[train_end:test_end]
+            exog_train = exog_clean.iloc[:train_end, :] if exog_clean is not None else None
+            exog_test = exog_clean.iloc[train_end:test_end, :] if exog_clean is not None else None
 
-        try:
-            model_cv = SARIMAX(
-                y_train,
-                exog=exog_train,
-                order=order,
-                seasonal_order=seasonal_order,
-                enforce_stationarity=False,
-                enforce_invertibility=False,
-            )
-            fit_cv = model_cv.fit(disp=False, maxiter=200)
-            forecast = fit_cv.forecast(steps=len(y_test), exog=exog_test)
-            rocv_maes.append(_safe_mae(y_test, forecast))
-        except Exception:
-            rocv_maes = []
-            break
+            try:
+                model_cv = SARIMAX(
+                    y_train,
+                    exog=exog_train,
+                    order=order,
+                    seasonal_order=seasonal_order,
+                    enforce_stationarity=False,
+                    enforce_invertibility=False,
+                )
+                fit_cv = model_cv.fit(disp=False, maxiter=maxiter)
+                forecast = fit_cv.forecast(steps=len(y_test), exog=exog_test)
+                rocv_maes.append(_safe_mae(y_test, forecast))
+            except Exception:
+                rocv_maes = []
+                break
 
-    rocv_mae = np.nanmean(rocv_maes) if rocv_maes else np.nan
+        rocv_mae = np.nanmean(rocv_maes) if rocv_maes else np.nan
 
     results.update(
         {
@@ -387,6 +522,7 @@ def evaluate_holdout_horizon(
     seasonal_order: Tuple[int, int, int, int],
     horizon: int = HOLDOUT_HORIZON,
     min_train: int = MIN_TRAIN_FOR_HOLDOUT,
+    maxiter: int = DEFAULT_FIT_MAXITER,
 ) -> float:
     """Evaluate a single order on a final holdout block (weighted MAE)."""
     y_clean, exog_clean = _clean_series_and_exog(y, exog)
@@ -409,7 +545,7 @@ def evaluate_holdout_horizon(
             enforce_stationarity=False,
             enforce_invertibility=False,
         )
-        fit_res = model.fit(disp=False, maxiter=200)
+        fit_res = model.fit(disp=False, maxiter=maxiter)
         forecast = fit_res.forecast(steps=horizon, exog=exog_test)
         holdout_mae = _weighted_mae(y_test, forecast, y_test.index)
         if not np.isfinite(holdout_mae):
@@ -433,16 +569,173 @@ def _selection_series_for_tuning(
     return tune_y, tune_exog, True
 
 
-def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None):
+def apply_holdout_veto(
+    provisional: dict,
+    finalists: pd.DataFrame,
+    threshold_pct: float,
+    min_abs_mae: float,
+) -> Tuple[dict, bool, str]:
+    """Holdout as veto: replace the ROCV winner only when its holdout degrades
+    materially (relative AND absolute) versus the best finalist holdout."""
+    prov_holdout = provisional.get("holdout_MAE", np.nan)
+    valid = finalists[np.isfinite(finalists["holdout_MAE"])].copy()
+    if valid.empty:
+        return provisional, False, "no_finite_holdout"
+    if not np.isfinite(prov_holdout):
+        replacement = valid.sort_values(["rocv_MAE", "in_sample_MAE", "AIC"]).iloc[0].to_dict()
+        return replacement, True, "provisional_holdout_invalid"
+
+    best_holdout = float(valid["holdout_MAE"].min())
+    rel_degradation = (prov_holdout - best_holdout) / max(best_holdout, 1e-9)
+    abs_degradation = prov_holdout - best_holdout
+    if rel_degradation > threshold_pct and abs_degradation > min_abs_mae:
+        valid["_rel_deg"] = (valid["holdout_MAE"] - best_holdout) / max(best_holdout, 1e-9)
+        valid["_abs_deg"] = valid["holdout_MAE"] - best_holdout
+        survivors = valid[~((valid["_rel_deg"] > threshold_pct) & (valid["_abs_deg"] > min_abs_mae))]
+        if survivors.empty:
+            survivors = valid
+        replacement = (
+            survivors.sort_values(["rocv_MAE", "in_sample_MAE", "AIC"])
+            .iloc[0]
+            .drop(labels=["_rel_deg", "_abs_deg"], errors="ignore")
+            .to_dict()
+        )
+        return replacement, True, (
+            f"holdout_degradation rel={rel_degradation:.3f} abs={abs_degradation:.3f}"
+        )
+    return provisional, False, ""
+
+
+def _diff_configs_for_series(
+    selection_y: pd.Series,
+    config: Dict[str, object],
+) -> Tuple[List[Tuple[int, int]], Dict[str, float]]:
+    """Differencing configs to grid over: legacy (1,1) always competes."""
+    diagnostics: Dict[str, float] = {"kpss_pvalue": np.nan, "seasonal_strength": np.nan}
+    configs = [(DEFAULT_D, DEFAULT_D_SEASONAL)]
+    if config.get("diff_policy") == "adaptive":
+        d_star, D_star, diagnostics = select_diffs(selection_y)
+        configs = list(dict.fromkeys([(d_star, D_star), (DEFAULT_D, DEFAULT_D_SEASONAL)]))
+    return configs, diagnostics
+
+
+def select_best_model_for_sku(
+    y: pd.Series,
+    exog: Optional[pd.DataFrame] = None,
+    config: Optional[Dict[str, object]] = None,
+):
     """
     Grid-search SARIMA/SARIMAX orders for a single SKU.
     Returns (df_results, best_row_dict or None).
+
+    Policies:
+    - holdout_first (legacy): full ROCV on every order, rank by ROCV then
+      in-sample, best holdout among top-N wins.
+    - hybrid_cv_primary: cheap single fit per order for AIC, IC-quantile
+      pre-filter, ROCV on survivors (primary rank), holdout as veto only.
     """
+    cfg = dict(DEFAULT_SELECTOR_CONFIG)
+    if config:
+        cfg.update(config)
+    maxiter = int(cfg["fit_maxiter"])
+    top_n = int(cfg["candidate_top_n"])
+
     selection_y, selection_exog, supports_separate_holdout = _selection_series_for_tuning(y, exog)
-    order_grid = build_order_grid()
+    diff_configs, diff_diagnostics = _diff_configs_for_series(selection_y, cfg)
+    order_grid = []
+    for d_val, D_val in diff_configs:
+        order_grid.extend(build_order_grid(d=d_val, D=D_val))
+
+    audit = {
+        "selection_policy": cfg["selection_policy"],
+        "diff_policy": cfg["diff_policy"],
+        "diff_configs": diff_configs,
+        "kpss_pvalue": diff_diagnostics.get("kpss_pvalue", np.nan),
+        "seasonal_strength": diff_diagnostics.get("seasonal_strength", np.nan),
+        "holdout_veto_applied": False,
+        "holdout_veto_reason": "",
+        "provisional_order": None,
+        "provisional_seasonal_order": None,
+    }
+
+    if cfg["selection_policy"] == "hybrid_cv_primary":
+        # Phase A: one cheap fit per order for IC + in-sample quality.
+        screen_results = []
+        for order, seasonal_order in order_grid:
+            screen_results.append(
+                evaluate_sarimax_order(
+                    selection_y, selection_exog, order, seasonal_order,
+                    maxiter=maxiter, run_rocv=False,
+                )
+            )
+        df_results = pd.DataFrame(screen_results)
+        df_valid = df_results[df_results["converged"] & np.isfinite(df_results["AIC"])].copy()
+        if df_valid.empty:
+            df_valid = df_results[df_results["converged"]].copy()
+        if df_valid.empty:
+            return df_results, None
+
+        # Phase B: IC-quantile pre-filter (back off to ROCV-by-in-sample if too few).
+        ic_cutoff = df_valid["AIC"].quantile(float(cfg["ic_filter_quantile"]))
+        ic_filtered = df_valid[df_valid["AIC"] <= ic_cutoff].copy()
+        if len(ic_filtered) < 3:
+            ic_filtered = df_valid.sort_values(["in_sample_MAE", "AIC"]).head(max(3, top_n)).copy()
+
+        # Phase C: ROCV on survivors only (primary signal).
+        rocv_rows = []
+        for _, row in ic_filtered.iterrows():
+            rocv_rows.append(
+                evaluate_sarimax_order(
+                    selection_y, selection_exog, tuple(row["order"]), tuple(row["seasonal_order"]),
+                    maxiter=maxiter, run_rocv=True,
+                )
+            )
+        df_rocv = pd.DataFrame(rocv_rows)
+        df_rocv = df_rocv[df_rocv["converged"]].copy()
+        if df_rocv.empty:
+            return df_results, None
+        df_rocv = df_rocv.sort_values(["rocv_MAE", "in_sample_MAE", "AIC"], ascending=True)
+        finalists = df_rocv.head(top_n).copy()
+
+        # Phase D: holdout on finalists, applied as a veto on the ROCV winner.
+        holdout_maes = []
+        if supports_separate_holdout:
+            for _, row in finalists.iterrows():
+                holdout_maes.append(
+                    evaluate_holdout_horizon(
+                        selection_y, selection_exog,
+                        tuple(row["order"]), tuple(row["seasonal_order"]),
+                        horizon=HOLDOUT_HORIZON, min_train=MIN_TRAIN_FOR_HOLDOUT,
+                        maxiter=maxiter,
+                    )
+                )
+        else:
+            holdout_maes = [np.nan] * len(finalists)
+        finalists["holdout_MAE"] = holdout_maes
+
+        provisional = finalists.iloc[0].to_dict()
+        audit["provisional_order"] = provisional.get("order")
+        audit["provisional_seasonal_order"] = provisional.get("seasonal_order")
+        if supports_separate_holdout:
+            best_row, vetoed, veto_reason = apply_holdout_veto(
+                provisional,
+                finalists,
+                threshold_pct=float(cfg["holdout_veto_threshold_pct"]),
+                min_abs_mae=float(cfg["holdout_veto_min_abs_mae"]),
+            )
+            audit["holdout_veto_applied"] = bool(vetoed)
+            audit["holdout_veto_reason"] = veto_reason
+        else:
+            best_row = provisional
+        best_row["_audit"] = audit
+        return df_results, best_row
+
+    # Legacy holdout_first policy (full ROCV on every order).
     all_results = []
     for order, seasonal_order in order_grid:
-        metrics = evaluate_sarimax_order(selection_y, selection_exog, order, seasonal_order)
+        metrics = evaluate_sarimax_order(
+            selection_y, selection_exog, order, seasonal_order, maxiter=maxiter
+        )
         all_results.append(metrics)
     df_results = pd.DataFrame(all_results)
 
@@ -453,7 +746,7 @@ def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None)
         return df_results, None
 
     df_valid = df_valid.sort_values(["rocv_MAE", "in_sample_MAE"], ascending=[True, True])
-    top_candidates = df_valid.head(TOP_N_CANDIDATES).copy()
+    top_candidates = df_valid.head(top_n).copy()
 
     holdout_maes = []
     if supports_separate_holdout:
@@ -467,6 +760,7 @@ def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None)
                 seasonal_order,
                 horizon=HOLDOUT_HORIZON,
                 min_train=MIN_TRAIN_FOR_HOLDOUT,
+                maxiter=maxiter,
             )
             holdout_maes.append(holdout_mae)
     else:
@@ -480,6 +774,7 @@ def select_best_model_for_sku(y: pd.Series, exog: Optional[pd.DataFrame] = None)
     else:
         best_row = top_candidates.iloc[0].to_dict()
 
+    best_row["_audit"] = audit
     return df_results, best_row
 
 
@@ -494,6 +789,7 @@ def run_order_search_for_all_products(
     target_col: str = "Actuals",
     exog_cols: Optional[List[str]] = None,
     max_workers: Optional[int] = None,
+    selector_config: Optional[Dict[str, object]] = None,
 ) -> pd.DataFrame:
     """Run order search for every (product, division) pair."""
     df = df.copy()
@@ -510,8 +806,11 @@ def run_order_search_for_all_products(
     workers = _resolve_max_workers(max_workers=max_workers, sku_count=len(sku_groups), total_rows=len(df))
     print(f"Order search worker pool: {workers} process(es) for {len(sku_groups)} SKU pair(s).")
 
+    config = dict(DEFAULT_SELECTOR_CONFIG)
+    if selector_config:
+        config.update(selector_config)
     tasks = [
-        (prod, div, grp[[date_col, target_col] + (exog_cols or [])].copy(), date_col, target_col, exog_cols)
+        (prod, div, grp[[date_col, target_col] + (exog_cols or [])].copy(), date_col, target_col, exog_cols, config)
         for (prod, div), grp in sku_groups
     ]
 
@@ -576,6 +875,7 @@ def _evaluate_sku_group(
     date_col: str,
     target_col: str,
     exog_cols: Optional[List[str]],
+    config: Optional[Dict[str, object]] = None,
 ) -> Dict[str, object]:
     try:
         grp = grp.set_index(date_col)
@@ -593,10 +893,11 @@ def _evaluate_sku_group(
         if len(y) < MIN_SERIES_LENGTH:
             return _error_result_row(prod, div, f"Too short (<{MIN_SERIES_LENGTH})")
 
-        all_results, best = select_best_model_for_sku(y, exog)
+        all_results, best = select_best_model_for_sku(y, exog, config=config)
         if best is None:
             return _error_result_row(prod, div, "No converged models")
 
+        audit = best.get("_audit", {}) or {}
         return {
             "Product": prod,
             "Division": div,
@@ -608,6 +909,15 @@ def _evaluate_sku_group(
             "Chosen_Holdout_MAE": best.get("holdout_MAE", np.nan),
             "Chosen_AIC": best.get("AIC", np.nan),
             "Chosen_BIC": best.get("BIC", np.nan),
+            "Selection_Policy": audit.get("selection_policy", DEFAULT_SELECTION_POLICY),
+            "Diff_Policy": audit.get("diff_policy", DEFAULT_DIFF_POLICY),
+            "Diff_Configs": str(audit.get("diff_configs", "")),
+            "KPSS_Pvalue": audit.get("kpss_pvalue", np.nan),
+            "Seasonal_Strength": audit.get("seasonal_strength", np.nan),
+            "Provisional_Order": str(audit.get("provisional_order", "")),
+            "Provisional_Seasonal_Order": str(audit.get("provisional_seasonal_order", "")),
+            "Holdout_Veto_Applied": bool(audit.get("holdout_veto_applied", False)),
+            "Holdout_Veto_Reason": audit.get("holdout_veto_reason", ""),
         }
     except Exception as exc:
         return _error_result_row(prod, div, f"Worker error: {exc}")
@@ -615,6 +925,8 @@ def _evaluate_sku_group(
 
 def main() -> int:
     args = _parse_args()
+    # Tolerate hand-built Namespaces (tests, callers) that predate this flag.
+    args.as_of_month = getattr(args, "as_of_month", None)
     fallback_policy = validate_fallback_policy(args.data_source, args.fallback_policy)
     allow_auto_fallback = allows_implicit_excel_fallback(args.data_source, fallback_policy)
     sku_filter = _parse_sku_pairs(args.sku_pairs)
@@ -760,6 +1072,12 @@ def main() -> int:
         finally:
             if trans_conn is not None:
                 trans_conn.close()
+    if args.as_of_month:
+        pre_pit_rows = len(df_all)
+        df_all = _filter_month_col_before(df_all, args.as_of_month)
+        print(
+            f"PIT replay: kept {len(df_all):,} of {pre_pit_rows:,} rows strictly before {args.as_of_month}."
+        )
     if sku_filter:
         pre_filter_rows = len(df_all)
         df_all = _filter_to_sku_pairs(df_all, sku_filter)
@@ -790,6 +1108,12 @@ def main() -> int:
         "Early_to_Late_Ratio",
     ]
 
+    selector_config = _selector_config_from_args(args)
+    print(
+        "Selector config: "
+        f"policy={selector_config['selection_policy']}, diff={selector_config['diff_policy']}, "
+        f"maxiter={selector_config['fit_maxiter']}, top_n={selector_config['candidate_top_n']}"
+    )
     summary = run_order_search_for_all_products(
         df_all,
         product_col="Product",
@@ -798,6 +1122,7 @@ def main() -> int:
         target_col="Actuals",
         exog_cols=exog_columns,
         max_workers=args.max_workers,
+        selector_config=selector_config,
     )
     parquet_output = run_dir / "order_search_summary.parquet"
     summary.to_parquet(parquet_output, index=False)

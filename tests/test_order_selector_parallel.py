@@ -57,7 +57,7 @@ class TestOrderSelectorParallel(unittest.TestCase):
         y = pd.Series(np.arange(MIN_TRAIN_FOR_HOLDOUT + (2 * HOLDOUT_HORIZON) + 2, dtype=float))
         captured_lengths = []
 
-        def fake_evaluate(y_input, exog_input, order, seasonal_order):
+        def fake_evaluate(y_input, exog_input, order, seasonal_order, **kwargs):
             captured_lengths.append(len(y_input))
             return {
                 "order": order,
