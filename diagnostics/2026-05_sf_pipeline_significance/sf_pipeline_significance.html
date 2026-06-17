@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Salesforce Pipeline Data - Significance for Marketing Forecasting</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --navy: #0E2A47;
+    --navy-deep: #0a1f36;
+    --mm-blue: #236192;
+    --sky: #4FB6E0;
+    --sky-light: #8FD0EC;
+    --coral: #DF4661;
+    --plum: #8A1B61;
+    --orange: #FF8200;
+    --teal: #00A499;
+    --teal-dark: #1F9D8E;
+    --gold: #F2A93B;
+    --ink: #1a2230;
+    --muted: #5b6b80;
+    --line: #e3e8ef;
+    --bg: #f5f8fb;
+    --card: #ffffff;
+    --good: #00A499;
+    --bad: #DF4661;
+    --shadow-sm: 0 1px 2px rgba(14,42,71,.06), 0 1px 3px rgba(14,42,71,.04);
+    --shadow-md: 0 4px 12px rgba(14,42,71,.08), 0 2px 4px rgba(14,42,71,.05);
+    --shadow-lg: 0 14px 40px rgba(14,42,71,.12), 0 4px 12px rgba(14,42,71,.06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: 'Century Gothic', 'Apple Gothic', 'AppleGothic', 'URW Gothic', 'Avant Garde', 'Segoe UI', Arial, sans-serif;
+    background:
+      radial-gradient(1200px 600px at 90% -10%, rgba(79,182,224,.18), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(0,164,153,.12), transparent 60%),
+      var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.48;
+    min-height: 100vh;
+  }
+  .container { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  .header {
+    background: linear-gradient(135deg, var(--navy) 0%, var(--navy-deep) 100%);
+    color: #fff;
+    border-radius: 18px;
+    padding: 32px 36px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: var(--shadow-lg);
+  }
+  .header::before {
+    content: '';
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(400px 200px at 100% 0%, rgba(79,182,224,.25), transparent 70%),
+      radial-gradient(300px 200px at 0% 100%, rgba(223,70,97,.15), transparent 70%);
+    pointer-events: none;
+  }
+  .header-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; position: relative; z-index: 1; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
+  .logo {
+    width: 44px; height: 44px;
+    background: linear-gradient(135deg, var(--coral), #b51b32);
+    border-radius: 10px;
+    display: grid; place-items: center;
+    font-weight: 900; font-size: 22px;
+    box-shadow: 0 4px 14px rgba(223,70,97,.4);
+  }
+  .brand-text { line-height: 1.15; }
+  .brand-text .name { font-weight: 700; font-size: 18px; letter-spacing: .5px; text-transform: lowercase; }
+  .brand-text .sub { font-size: 12px; opacity: .75; letter-spacing: 1.4px; text-transform: uppercase; }
+  .header h1 {
+    font-size: clamp(28px, 4vw, 40px);
+    font-weight: 700;
+    margin: 14px 0 4px;
+    letter-spacing: -.5px;
+    line-height: 1.1;
+    position: relative; z-index: 1;
+  }
+  .header h1 .accent { color: var(--sky-light); display: block; font-weight: 400; font-size: 1em; margin-top: 2px; }
+  .meta {
+    font-size: 13px; color: rgba(255,255,255,.72);
+    margin-top: 12px;
+    display: flex; gap: 18px; flex-wrap: wrap;
+    position: relative; z-index: 1;
+  }
+  .meta strong { color: #fff; font-weight: 600; }
+  .pill {
+    background: linear-gradient(135deg, #6b1d4e, var(--plum));
+    color: #fff;
+    padding: 12px 18px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 14px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 4px 14px rgba(138,27,97,.35);
+  }
+  .pill .icon { font-size: 18px; }
+
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; gap: 6px;
+    background: rgba(245,248,251,.86); backdrop-filter: blur(10px);
+    padding: 10px; margin: 18px 0 0;
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  nav a {
+    color: var(--muted); text-decoration: none;
+    padding: 8px 12px; border-radius: 9px;
+    font-size: 12px; font-weight: 700; letter-spacing: .2px;
+    transition: all .2s ease;
+  }
+  nav a:hover, nav a.active { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+
+  .big-picture {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 22px 28px;
+    margin-top: 22px;
+    display: flex; gap: 22px; align-items: center;
+    border-left: 5px solid var(--sky);
+    box-shadow: var(--shadow-md);
+  }
+  .big-picture .icon-box {
+    width: 56px; height: 56px;
+    background: linear-gradient(135deg, var(--sky), var(--teal));
+    border-radius: 14px;
+    display: grid; place-items: center;
+    color: #fff; font-size: 26px;
+    flex-shrink: 0;
+    box-shadow: 0 4px 14px rgba(79,182,224,.35);
+  }
+  .big-picture h3 { margin: 0 0 4px; color: var(--navy); font-size: 14px; letter-spacing: 2px; text-transform: uppercase; font-weight: 700; }
+  .big-picture p { margin: 0; color: var(--ink); font-size: 15px; line-height: 1.55; }
+  .big-picture p strong { color: var(--navy); }
+
+  section { margin-top: 24px; scroll-margin-top: 80px; }
+  .panel {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 26px;
+    box-shadow: var(--shadow-md);
+    border: 1px solid rgba(227,232,239,.9);
+    position: relative;
+    overflow: hidden;
+  }
+  .panel.accent { border-left: 5px solid var(--sky); }
+  .panel.warn-panel { border-left: 5px solid var(--coral); }
+  .panel.good-panel { border-left: 5px solid var(--teal); }
+  .panel h2 {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--navy);
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+    margin: 0 0 14px;
+  }
+  .panel h3 {
+    color: var(--navy); font-size: 12px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1.4px; margin: 24px 0 10px;
+  }
+  .panel p { font-size: 14px; color: var(--ink); margin: 8px 0; }
+  .panel p.small { font-size: 12.5px; color: var(--muted); margin: 0 0 14px; line-height: 1.5; }
+
+  .takeaway, .recommend, .warn {
+    border-radius: 10px;
+    padding: 15px 17px;
+    margin-top: 16px;
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .takeaway {
+    background: linear-gradient(135deg, rgba(79,182,224,.08), rgba(0,164,153,.06));
+    border-left: 3px solid var(--sky);
+  }
+  .recommend {
+    background: linear-gradient(135deg, rgba(0,164,153,.09), rgba(79,182,224,.05));
+    border-left: 3px solid var(--teal);
+  }
+  .warn {
+    background: linear-gradient(135deg, rgba(223,70,97,.08), rgba(255,130,0,.04));
+    border-left: 3px solid var(--coral);
+  }
+  .takeaway strong, .recommend strong, .warn strong { color: var(--navy); }
+
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 18px;
+  }
+  .kpi {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 22px 20px;
+    box-shadow: var(--shadow-md);
+    transition: transform .25s ease, box-shadow .25s ease;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(227,232,239,.88);
+    --accent: var(--sky);
+  }
+  .kpi.bad { --accent: var(--coral); }
+  .kpi.good { --accent: var(--teal); }
+  .kpi.sky { --accent: var(--sky); }
+  .kpi.navy { --accent: var(--navy); }
+  .kpi:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
+  .kpi::after {
+    content: '';
+    position: absolute; bottom: 0; left: 0; right: 0; height: 3px;
+    background: var(--accent);
+    transform: scaleX(0); transform-origin: left;
+    transition: transform .35s ease;
+  }
+  .kpi:hover::after { transform: scaleX(1); }
+  .kpi-label {
+    font-size: 11px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 1.5px;
+    min-height: 28px;
+  }
+  .kpi-value {
+    font-size: 38px; font-weight: 700; letter-spacing: -1.4px;
+    color: var(--accent); line-height: 1; margin-top: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-sub {
+    margin-top: 12px; font-size: 12px; font-weight: 600;
+    color: var(--muted); line-height: 1.4;
+  }
+
+  .chart-wrap { position: relative; height: 360px; margin: 16px 0; }
+  .chart-wrap.short { height: 280px; }
+
+  table {
+    width: 100%; border-collapse: collapse; margin: 14px 0 6px;
+    font-size: 13px; font-variant-numeric: tabular-nums;
+    overflow: hidden; border-radius: 10px;
+  }
+  thead th {
+    background: #fafbfd; color: var(--muted); text-align: left;
+    padding: 12px 14px; font-weight: 700; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 1px;
+    border-bottom: 1px solid var(--line);
+  }
+  tbody td { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  tbody tr { transition: background .15s ease; }
+  tbody tr:hover { background: rgba(79,182,224,.06); }
+  td.num, th.num { text-align: right; }
+  td.bad, tr.row-bad td:first-child { color: var(--coral); font-weight: 700; }
+  td.good, tr.row-good td:first-child { color: var(--teal); font-weight: 700; }
+  tr.row-bad { background: rgba(223,70,97,.04); }
+  tr.row-good { background: rgba(0,164,153,.05); }
+  tr.row-bad td:first-child, tr.row-good td:first-child {
+    border-left: 3px solid currentColor;
+    padding-left: 12px;
+  }
+
+  .three-bug-list {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px;
+  }
+  .bug-card {
+    background: #fff;
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 12px;
+    padding: 16px 16px 14px;
+    box-shadow: var(--shadow-sm);
+    border-top: 3px solid var(--coral);
+  }
+  .bug-card .bug-num {
+    display: inline-block; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--coral); color: #fff;
+    text-align: center; line-height: 28px;
+    font-weight: 800; font-size: 13px;
+    margin-bottom: 8px;
+    box-shadow: 0 2px 8px rgba(223,70,97,.35);
+  }
+  .bug-card h4 { margin: 0 0 6px; color: var(--navy); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
+  .bug-card p { margin: 0; font-size: 13px; color: var(--ink); line-height: 1.5; }
+
+  .file-list { margin: 12px 0 0; padding-left: 0; list-style: none; font-size: 13px; }
+  .file-list li {
+    padding: 8px 12px; margin: 4px 0;
+    background: #fafbfd; border-radius: 8px;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12.5px;
+    color: var(--ink);
+    border-left: 3px solid var(--sky);
+    overflow-wrap: anywhere;
+  }
+  .file-list li strong {
+    color: var(--navy); font-family: inherit; font-weight: 700;
+    display: block; margin-bottom: 2px;
+    font-family: 'Century Gothic', 'Segoe UI', Arial, sans-serif;
+    font-size: 11px; letter-spacing: 1px; text-transform: uppercase;
+  }
+
+  .footer {
+    margin-top: 28px;
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 12px;
+    font-size: 11px; color: var(--muted);
+  }
+  .footer-logo { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--navy); }
+  .footer-logo-mark {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: linear-gradient(135deg, var(--coral), #b51b32);
+    display: grid; place-items: center;
+    color: #fff; font-weight: 900; font-size: 13px;
+  }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  .kpi { animation: fadeUp .6s ease both; }
+  .kpi:nth-child(1) { animation-delay: .05s; }
+  .kpi:nth-child(2) { animation-delay: .12s; }
+  .kpi:nth-child(3) { animation-delay: .19s; }
+  .kpi:nth-child(4) { animation-delay: .26s; }
+
+  @media (max-width: 980px) {
+    .kpi-grid { grid-template-columns: repeat(2, 1fr) !important; }
+    .three-bug-list { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: 1fr !important; }
+    .container { padding: 16px 12px 32px; }
+    .big-picture { flex-direction: column; align-items: flex-start; padding: 20px; }
+    nav { position: relative; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header class="header">
+    <div class="header-row">
+      <div>
+        <div class="brand">
+          <div class="logo">M</div>
+          <div class="brand-text">
+            <div class="name">midmark</div>
+            <div class="sub">forecast diagnostics</div>
+          </div>
+        </div>
+        <h1>Salesforce pipeline data
+          <span class="accent">Significance for marketing forecasting</span>
+        </h1>
+        <div class="meta">
+          <span>Author <strong>Cody Guyer</strong></span>
+          <span>Generated <strong>2026-05-14</strong></span>
+          <span>Data through <strong>2026-01 snapshots</strong></span>
+          <span>Sample <strong>n = 20,403 opp-snapshots</strong></span>
+        </div>
+      </div>
+      <div class="pill"><span class="icon">&#9745;</span> Status: VALIDATED</div>
+    </div>
+  </header>
+
+  <nav>
+    <a href="#tldr">TL;DR</a>
+    <a href="#question">The Question</a>
+    <a href="#comparison">Method Comparison</a>
+    <a href="#per-snapshot">Per-Snapshot Detail</a>
+    <a href="#lead-time">Lead-Time Accuracy</a>
+    <a href="#actual-close">Actual-Close Companion</a>
+    <a href="#layer2">Layer-2 Bump</a>
+    <a href="#recommendations">Recommendations</a>
+    <a href="#caveats">Caveats</a>
+    <a href="#where">Where to find more</a>
+  </nav>
+
+  <div class="big-picture" id="tldr">
+    <div class="icon-box">&#9888;</div>
+    <div>
+      <h3>BOTTOM LINE</h3>
+      <p>Taking Salesforce pipeline close dates <strong>at face value</strong> lands within &plusmn;1 month only <strong>51%</strong> of the time, with an average error of <strong>2.08 months</strong>. An ML regression on the same underlying data hits <strong>71%</strong> within &plusmn;1 month and cuts MAE to <strong>1.15 months</strong>. SF pipeline data carries real signal &mdash; but it needs to be transformed, not consumed raw, for forecasting.</p>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi bad">
+      <div class="kpi-label">Face-value &plusmn;1 mo hit rate</div>
+      <div class="kpi-value">51%</div>
+      <div class="kpi-sub">Salesperson-stated close date,<br>scored vs actual close month</div>
+    </div>
+    <div class="kpi good">
+      <div class="kpi-label">ML regression &plusmn;1 mo hit rate</div>
+      <div class="kpi-value">71%</div>
+      <div class="kpi-sub">Same pipeline data,<br>transformed through ml_rich model</div>
+    </div>
+    <div class="kpi sky">
+      <div class="kpi-label">Error reduction (MAE)</div>
+      <div class="kpi-value">&minus;45%</div>
+      <div class="kpi-sub">2.08 months &rarr; 1.15 months<br>average absolute error</div>
+    </div>
+    <div class="kpi navy">
+      <div class="kpi-label">Sample size</div>
+      <div class="kpi-value">20,403</div>
+      <div class="kpi-sub">opportunity-snapshot pairs across<br>3 walk-forward test periods</div>
+    </div>
+  </div>
+
+  <section id="question">
+    <div class="panel accent">
+      <h2>The question we tested</h2>
+      <p><strong>Can the Salesforce pipeline's stated close dates be trusted at face value &mdash; or does the data need to be transformed before it informs a forecast?</strong></p>
+      <p class="small">Five methods were scored against the actual close month of each opportunity (using <code>last_stage_change_date</code> on closed opps as ground truth). Each method was tested on three walk-forward snapshots &mdash; 2025-07, 2025-10, and 2026-01 &mdash; so every prediction was made using only data that would have been available at the time.</p>
+
+      <h3>The five methods</h3>
+      <p class="small" style="margin-bottom: 6px;"><strong>1. stated</strong> &mdash; the salesperson's stated close date, used as-is. This is the "face value" baseline.</p>
+      <p class="small" style="margin-bottom: 6px;"><strong>2. stage_pushed</strong> &mdash; rule-based: take the median historical close lag for the opportunity's current stage and apply it. The previously-deployed rule.</p>
+      <p class="small" style="margin-bottom: 6px;"><strong>3. stage_median</strong> &mdash; rule-based: median of all historical close months across opportunities that passed through the same stage path. A simpler alternative.</p>
+      <p class="small" style="margin-bottom: 6px;"><strong>4. ml_behavior_only</strong> &mdash; ML regression (HistGradientBoostingRegressor) trained on pipeline behavior features <em>only</em>, excluding the salesperson's stated close.</p>
+      <p class="small"><strong>5. ml_rich</strong> &mdash; same ML regression, but with the salesperson's stated close <em>included</em> as one input feature among many.</p>
+
+      <div class="takeaway">
+        <strong>Why this matters for marketing.</strong> If the pipeline's stated close dates are off by 2 months on average, marketing's forecast cannot lean on them directly without absorbing that noise. The question this report answers is whether a better signal exists in the same data &mdash; and what to do about it.
+      </div>
+    </div>
+  </section>
+
+  <section id="comparison">
+    <div class="panel accent">
+      <h2>Method comparison &mdash; aggregate across 3 snapshots</h2>
+      <p class="small">Each method scored on the same 20,403 opportunity-snapshot pairs. Higher hit rate is better; lower MAE is better.</p>
+
+      <div class="chart-wrap"><canvas id="chMethods"></canvas></div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Method</th>
+            <th class="num">&plusmn;0 mo</th>
+            <th class="num">&plusmn;1 mo</th>
+            <th class="num">&plusmn;2 mo</th>
+            <th class="num">&plusmn;3 mo</th>
+            <th class="num">MAE (months)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="row-bad">
+            <td>stated (face value)</td>
+            <td class="num">15.4%</td>
+            <td class="num">51.1%</td>
+            <td class="num">73.8%</td>
+            <td class="num">84.5%</td>
+            <td class="num">2.08</td>
+          </tr>
+          <tr>
+            <td>stage_pushed (deployed rule)</td>
+            <td class="num">17.5%</td>
+            <td class="num">53.8%</td>
+            <td class="num">78.9%</td>
+            <td class="num">90.9%</td>
+            <td class="num">1.65</td>
+          </tr>
+          <tr>
+            <td>stage_median</td>
+            <td class="num">21.4%</td>
+            <td class="num">61.6%</td>
+            <td class="num">82.8%</td>
+            <td class="num">88.7%</td>
+            <td class="num">1.58</td>
+          </tr>
+          <tr>
+            <td>ml_behavior_only</td>
+            <td class="num">19.3%</td>
+            <td class="num">57.7%</td>
+            <td class="num">83.8%</td>
+            <td class="num">95.1%</td>
+            <td class="num">1.46</td>
+          </tr>
+          <tr class="row-good">
+            <td>ml_rich</td>
+            <td class="num">31.1%</td>
+            <td class="num">71.0%</td>
+            <td class="num">89.3%</td>
+            <td class="num">96.4%</td>
+            <td class="num">1.15</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="takeaway">
+        <strong>Reading this table.</strong> <code>ml_rich</code> beats face-value by <strong>+20 percentage points</strong> at &plusmn;1 month and roughly <strong>halves the MAE</strong> (2.08 &rarr; 1.15 months). It also beats the previously-deployed <code>stage_pushed</code> rule by +17 pp / &minus;0.50 mo. Even the simple <code>stage_median</code> rule beats face-value by +11 pp.
+      </div>
+    </div>
+  </section>
+
+  <section id="per-snapshot">
+    <div class="panel accent">
+      <h2>Per-snapshot detail &mdash; does the lift hold across time?</h2>
+      <p class="small">Pre-registered pass bar (set before testing): the ML model must beat <code>stage_pushed</code> by at least 2 percentage points at &plusmn;1 month <em>and</em> at least 0.20 months on MAE, sustained across most snapshots. <code>ml_rich</code> cleared the bar in <strong>all 3 of 3</strong> snapshots tested.</p>
+
+      <div class="chart-wrap"><canvas id="chPerSnapshot"></canvas></div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Snapshot</th>
+            <th class="num">n</th>
+            <th class="num">stated &plusmn;1mo</th>
+            <th class="num">stage_pushed &plusmn;1mo</th>
+            <th class="num">ml_rich &plusmn;1mo</th>
+            <th class="num">&Delta; ml_rich &minus; stage_pushed</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>2025-07-01</td>
+            <td class="num">8,702</td>
+            <td class="num">47.1%</td>
+            <td class="num">56.7%</td>
+            <td class="num">65.1%</td>
+            <td class="num good">+8.4 pp</td>
+          </tr>
+          <tr>
+            <td>2025-10-01</td>
+            <td class="num">7,456</td>
+            <td class="num">52.8%</td>
+            <td class="num">59.3%</td>
+            <td class="num">72.4%</td>
+            <td class="num good">+13.1 pp</td>
+          </tr>
+          <tr>
+            <td>2026-01-01</td>
+            <td class="num">4,245</td>
+            <td class="num">53.5%</td>
+            <td class="num">45.4%</td>
+            <td class="num">75.4%</td>
+            <td class="num good">+30.0 pp</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="takeaway">
+        <strong>The lift is consistent and growing.</strong> ml_rich beats the deployed rule in every snapshot, with the gap widening from +8 pp to +30 pp as more training history accumulates. Held-out MAE on the ML model (1.18 / 1.18 / 1.11 months) matches inner-validation MAE &mdash; no severe overfit.
+      </div>
+
+      <div class="takeaway" style="margin-top: 10px;">
+        <strong>Surprise finding:</strong> <code>ml_behavior_only</code> (the ML model that excludes the salesperson's stated close as a feature) <em>fails</em> the bar in 2 of 3 snapshots. Even though the salesperson's stated date is the worst stand-alone predictor, it is still a <strong>useful input feature</strong> for the ML model. The model is doing more than just "fix the salesperson's bias" &mdash; it is using stated close as one signal among many.
+      </div>
+    </div>
+  </section>
+
+  <section id="lead-time">
+    <div class="panel accent">
+      <h2>When is the salesperson's stated close most accurate?</h2>
+      <p class="small">Intuition says a close date should get more reliable as the deal nears closing. This slice tests that directly &mdash; buckets every opp-snapshot pair by how many months sit between the snapshot and the salesperson's stated close, then re-scores each method per bucket. The same 20,235 pairs from the main analysis are reused (168 pairs with missing or already-past stated close are excluded). Bins are equal-width 3-month buckets so the near-term bucket is not artificially narrowed.</p>
+
+      <div class="chart-wrap"><canvas id="chLeadTimeEqual"></canvas></div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Stated lead at snapshot</th>
+            <th class="num">n</th>
+            <th class="num">stated &plusmn;1mo</th>
+            <th class="num">stage_pushed &plusmn;1mo</th>
+            <th class="num">ml_rich &plusmn;1mo</th>
+            <th class="num">stated MAE</th>
+            <th class="num">ml_rich MAE</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="row-good">
+            <td>0-3 mo</td>
+            <td class="num">9,018</td>
+            <td class="num">71.2%</td>
+            <td class="num">58.8%</td>
+            <td class="num">80.6%</td>
+            <td class="num">1.20</td>
+            <td class="num">0.85</td>
+          </tr>
+          <tr>
+            <td>3-6 mo</td>
+            <td class="num">8,273</td>
+            <td class="num">40.6%</td>
+            <td class="num">57.7%</td>
+            <td class="num">67.2%</td>
+            <td class="num">1.96</td>
+            <td class="num">1.24</td>
+          </tr>
+          <tr>
+            <td>6-9 mo</td>
+            <td class="num">1,957</td>
+            <td class="num">20.5%</td>
+            <td class="num">40.3%</td>
+            <td class="num">48.5%</td>
+            <td class="num">3.58</td>
+            <td class="num">1.74</td>
+          </tr>
+          <tr>
+            <td>9-12 mo</td>
+            <td class="num">607</td>
+            <td class="num">9.2%</td>
+            <td class="num">36.2%</td>
+            <td class="num">40.4%</td>
+            <td class="num">5.85</td>
+            <td class="num">2.23</td>
+          </tr>
+          <tr class="row-bad">
+            <td>12+ mo (long-tail)</td>
+            <td class="num">380</td>
+            <td class="num">0.0%</td>
+            <td class="num">33.2%</td>
+            <td class="num">35.8%</td>
+            <td class="num">10.77</td>
+            <td class="num">2.40</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="takeaway">
+        <strong>Accuracy decays monotonically with lead time, and the decay is steep.</strong> When the salesperson says an opp will close within 3 months, they hit within &plusmn;1 month <strong>71.2%</strong> of the time. By 3-6 months out it's <strong>40.6%</strong>, by 6-9 months it's <strong>20.5%</strong>, by 9-12 it's <strong>9.2%</strong>, and beyond 12 months <strong>literally 0%</strong> of stated-close dates land within &plusmn;1 month of reality. The further out the deal, the less the date means.
+      </div>
+
+      <div class="warn" style="margin-top: 12px;">
+        <strong>Stated close also drops below the deployed rule outside the first quarter.</strong> <code>stage_pushed</code> beats stated from 3-6mo onward (57.7% vs 40.6%, 40.3% vs 20.5%, 36.2% vs 9.2%, 33.2% vs 0.0%). Trusting the salesperson's date at face value past ~3 months of lead is strictly worse than the simple median-stage rule already in production.
+      </div>
+
+      <div class="recommend" style="margin-top: 12px;">
+        <strong>ML's value grows with lead time.</strong> <code>ml_rich</code> beats stated by +9 pp at 0-3 months, +27 pp at 3-6, +28 pp at 6-9, +31 pp at 9-12, and +36 pp at 12+. It also beats the deployed <code>stage_pushed</code> rule in every bucket. The crossover is inside the first quarter: within 0-3 months, trust the salesperson; outside that window, transform the signal.
+      </div>
+    </div>
+  </section>
+
+  <section id="actual-close">
+    <div class="panel accent">
+      <h2>Actual-close companion: how accurate is each method for opps that actually closed within X months?</h2>
+      <p class="small">The previous view bins on <em>stated</em> lead at the snapshot &mdash; "what did the salesperson think when we took this snapshot?" This view flips the question: bin on <em>actual</em> lead at the snapshot (months between snapshot_T and <code>actual_close_month</code>) &mdash; "for opps that really closed within X months of the snapshot, how often did each method nail the date?" That matches the natural mental model that every closed opp should appear in the near-term bucket at some point. n=20,216 (19 pairs dropped where actual close preceded the snapshot). Distribution: min=0, median=2, max=9 months &mdash; the dataset has very few snapshots taken &gt;9 months before close.</p>
+
+      <div class="chart-wrap"><canvas id="chActualClose"></canvas></div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Actual lead at snapshot</th>
+            <th class="num">n</th>
+            <th class="num">stated &plusmn;1mo</th>
+            <th class="num">stage_pushed &plusmn;1mo</th>
+            <th class="num">ml_rich &plusmn;1mo</th>
+            <th class="num">stated MAE</th>
+            <th class="num">ml_rich MAE</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="row-good">
+            <td>0-3 mo (closing within a quarter)</td>
+            <td class="num">13,237</td>
+            <td class="num">53.0%</td>
+            <td class="num">63.8%</td>
+            <td class="num">72.6%</td>
+            <td class="num">1.97</td>
+            <td class="num">1.09</td>
+          </tr>
+          <tr>
+            <td>3-6 mo</td>
+            <td class="num">5,389</td>
+            <td class="num">52.7%</td>
+            <td class="num">48.4%</td>
+            <td class="num">68.6%</td>
+            <td class="num">1.94</td>
+            <td class="num">1.18</td>
+          </tr>
+          <tr>
+            <td>6-9 mo</td>
+            <td class="num">1,589</td>
+            <td class="num">23.4%</td>
+            <td class="num">9.9%</td>
+            <td class="num">53.5%</td>
+            <td class="num">3.10</td>
+            <td class="num">1.62</td>
+          </tr>
+          <tr class="row-bad">
+            <td>9-12 mo (sparse, n=1)</td>
+            <td class="num">1</td>
+            <td class="num">0.0%</td>
+            <td class="num">0.0%</td>
+            <td class="num">0.0%</td>
+            <td class="num">6.00</td>
+            <td class="num">3.00</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="takeaway">
+        <strong>The headline number deflates once the question is reframed.</strong> Of every opp that actually closed within 3 months of a snapshot, the salesperson nailed it within &plusmn;1 month only <strong>53.0%</strong> of the time. The 71.2% hit rate in the previous chart only counted opp-snapshot pairs where the salesperson had <em>already moved stated_close inside the next 3 months</em>; many opps that really closed soon were still sitting at stated_close = "next quarter" at the time of the snapshot, and those land in this view but not in the previous one. When you instead ask "given this opp really did close soon, was the stated date right?", stated is no better than coin-flip-plus on a one-month tolerance.
+      </div>
+
+      <div class="warn" style="margin-top: 12px;">
+        <strong>The deployed rule also degrades sharply when the opp actually closes in the 6-9mo window.</strong> <code>stage_pushed</code> hits only <strong>9.9%</strong> at &plusmn;1 month in that bucket &mdash; far worse than stated (23.4%) and far worse than <code>ml_rich</code> (53.5%). The rule's median-stage anchoring helps when the deal is roughly on its expected stage timeline but breaks down for deals that drag and then finally close at a non-typical horizon.
+      </div>
+
+      <div class="recommend" style="margin-top: 12px;">
+        <strong>ml_rich is the only method that holds up across actual-close horizons.</strong> It stays at <strong>53.5%-72.6%</strong> hit rate across all three populated buckets and keeps MAE between 1.09 and 1.62 months. Stated and stage_pushed each have at least one bucket where their hit rate collapses below 25%. For a single deployed method that has to handle the full mix of horizons that show up in production, the ml_rich case strengthens further when scored this way.
+      </div>
+
+      <div class="small" style="margin-top: 12px; color: var(--muted);">
+        <em>Note on sparsity:</em> the 9-12mo bucket contains only 1 pair because the validation dataset's snapshots are all relatively close to actuals (median 2 months, max 9). The 12+ bucket from the stated-lead view does not have a counterpart here at all. Read 6-9mo cautiously (n=1,589) and treat the 9-12mo row as an audit artifact, not a signal.
+      </div>
+    </div>
+  </section>
+
+  <section id="layer2">
+    <div class="panel warn-panel">
+      <h2>Separate question &mdash; does SF signal help the demand forecast itself?</h2>
+      <p class="small">There is a related (but distinct) workstream in flight: using the SF pipeline signal as a "bump" on top of the SKU-level demand forecast (Layer-2 stack-and-bump). This is not the same question as "is the close date trustworthy" &mdash; it's "does adding SF signal to the forecast actually improve accuracy."</p>
+
+      <div class="warn">
+        <strong>Status as of 2026-05-04: INCONCLUSIVE.</strong> Two rounds of backtests ran on opt-in SKUs in early May. Round 1 (5 SKUs) appeared to show wins on certain SKU/BU combinations. Round 2 (12 SKUs, single-worker with audit logging) discovered three architectural bugs that <strong>invalidated Round 1's apparent results</strong>. The reported lifts turned out to be code drift between the months-old prod baselines and the current forecast code, not ML signal.
+      </div>
+
+      <h3>The three bugs Round 2 surfaced</h3>
+      <div class="three-bug-list">
+        <div class="bug-card">
+          <div class="bug-num">1</div>
+          <h4>ML gate excludes most SKUs</h4>
+          <p>The ML branch only fires when a SKU has rows in both <code>fact_salesforce_monthly_summary_raw</code> and <code>fact_salesforce_pipeline_snapshot_raw</code>. Only 5 of 12 test SKUs cleared both gates.</p>
+        </div>
+        <div class="bug-card">
+          <div class="bug-num">2</div>
+          <h4>Audit log race</h4>
+          <p>The predicted-close audit log is opened in append mode by parallel workers; only one worker's rows survive. This is why no one caught Round 1's drift &mdash; the audit looked empty under default parallelism.</p>
+        </div>
+        <div class="bug-card">
+          <div class="bug-num">3</div>
+          <h4>PREVA bump path returns NaN</h4>
+          <p>The one SKU that did clear all gates (PREVA/D200) produced NaN baseline and NaN excess, so the bump was zero. Two separate NaN bugs in the bump compute path.</p>
+        </div>
+      </div>
+
+      <div class="warn" style="margin-top: 18px;">
+        <strong>Implication.</strong> Until these are fixed, no Layer-2 shadow run can produce trustworthy ML-signal evidence. The Workstream-1 result (this report's main subject) is unaffected &mdash; it's a clean retrospective validation, not a live forecast experiment.
+      </div>
+    </div>
+  </section>
+
+  <section id="recommendations">
+    <div class="panel good-panel">
+      <h2>Recommendations</h2>
+
+      <h3>For the marketing team's use of SF pipeline data</h3>
+      <div class="recommend">
+        <strong>Trust face-value inside the first quarter, with a caveat.</strong> When the salesperson's stated close is within the next 3 months of the snapshot, the stated date is <strong>71.2%</strong> accurate within &plusmn;1 month with an average error of <strong>1.2 months</strong>. This is the most accurate regime, but note the actual-close companion view: among opps that <em>actually</em> closed within 3 months, only 53.0% had a stated date within &plusmn;1 month &mdash; many near-term closers had stated_close still parked further out at snapshot. Net: trust stated when the salesperson explicitly says "this quarter," but don't infer "must be far out" from the absence of a near-term stated date.
+      </div>
+      <div class="recommend" style="margin-top: 10px;">
+        <strong>Don't trust face-value at 3+ months out.</strong> Beyond a 3-month horizon, stated-close accuracy collapses (40.6% at 3-6 months, 20.5% at 6-9 months, 9.2% at 9-12 months, 0% at 12+ months). Forecasts that consume the raw stated date for medium- and long-horizon opportunities will absorb the salesperson's optimism bias directly into the demand forecast.
+      </div>
+      <div class="recommend" style="margin-top: 10px;">
+        <strong>Use a transformed signal beyond 1-3 months out.</strong> Even a simple stage-history rule (<code>stage_median</code>) lifts portfolio-wide accuracy to 62% / 1.58mo. The ML regression (<code>ml_rich</code>) lifts you to 71% / 1.15mo on the same underlying data, with the ML advantage growing the further out the deal sits.
+      </div>
+      <div class="recommend" style="margin-top: 10px;">
+        <strong>Pilot the ml_rich regression</strong> alongside the deployed <code>stage_pushed</code> rule for one quarter. Track per-snapshot accuracy and drift, including the lead-time slice. Roll out broadly only if the lift sustains. Initial estimated lift: roughly +17 percentage points at &plusmn;1 month portfolio-wide, MAE cut by half a month.
+      </div>
+
+      <h3>For the forecast team</h3>
+      <div class="recommend">
+        <strong>Continue Layer-2 backtest work only after</strong> the three architectural bugs in the bump path are addressed. The Round-1 "wins" should not be treated as confirmed signal.
+      </div>
+      <div class="recommend" style="margin-top: 10px;">
+        <strong>Cleanest next experiment</strong> is a same-cutoff A/B at one cutoff (opt-in YAML vs empty YAML, identical code state) &mdash; but only once the gate is widened so meaningful SKU coverage is possible.
+      </div>
+    </div>
+  </section>
+
+  <section id="caveats">
+    <div class="panel">
+      <h2>Caveats and limitations</h2>
+      <ul style="margin-top: 8px;">
+        <li><strong>3 walk-forward periods tested, not 4.</strong> The original plan was 4 snapshots (2025-04, 2025-07, 2025-10, 2026-01). The 2025-04 snapshot was silently dropped because the pipeline-history zip starts on 2025-03-09 &mdash; there is no training data with snapshot_month before 2025-03-01. The remaining 3 had at least 3 months of training history.</li>
+        <li><strong>Ground truth = <code>last_stage_change_date</code></strong> on closed opportunities. Still-open opps are excluded from the holdout by definition (no realized close month to score against).</li>
+        <li><strong>ML model = HistGradientBoostingRegressor</strong> (Ridge as backup; LightGBM not installed). Held-out MAE 1.18 / 1.18 / 1.11 months matches inner-validation MAE, suggesting no severe overfitting.</li>
+        <li><strong>Only ~1 year of pipeline history</strong> available. More history would tighten estimates and enable longer walk-forward sequences.</li>
+        <li><strong>Result framing.</strong> This is a <em>retrospective</em> validation &mdash; the question is "would this model have been more accurate had it been live?" It is not yet a live A/B test in production.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="where">
+    <div class="panel">
+      <h2>Where to find more</h2>
+
+      <h3>Workstream 1 &mdash; SF Opp Shift validation v3 (this report's source)</h3>
+      <ul class="file-list">
+        <li><strong>Executive summary (Word)</strong>Demand Planning Projects/Forecast Modeling/demand_forecast_model_v4/outputs/regression_validation_v3/Regression_vs_Rule_Exec_Summary.docx</li>
+        <li><strong>Aggregate scores (CSV)</strong>outputs/regression_validation_v3/validation_aggregate.csv</li>
+        <li><strong>Per-snapshot scores (CSV)</strong>outputs/regression_validation_v3/validation_summary.csv</li>
+        <li><strong>Per-opportunity predictions (Parquet)</strong>outputs/regression_validation_v3/validation_per_opp.parquet</li>
+        <li><strong>Fit diagnostics (CSV)</strong>outputs/regression_validation_v3/fit_diagnostics.csv</li>
+        <li><strong>v2 &rarr; v3 method diff (Markdown)</strong>outputs/regression_validation_v3/v2_vs_v3_diff.md</li>
+        <li><strong>Dossier copy of exec summary</strong>Mission_Control/02_Projects/Dossiers/Active/Current/Salesforce_Opp_Shift_Exec_Summary.docx</li>
+      </ul>
+
+      <h3>Workstream 2 &mdash; SF Hazard Layer-2 backtest (inconclusive)</h3>
+      <ul class="file-list">
+        <li><strong>Round 1 results (5 SKUs)</strong>demand_forecast_model_v4_dev/outputs/sfhazard_scoring_2026-05-04/results.md</li>
+        <li><strong>Round 2 results + 3-bug summary (12 SKUs)</strong>demand_forecast_model_v4_dev/outputs/sfhazard_scoring_newskus_2026-05-04/results.md</li>
+        <li><strong>Opt-in config</strong>demand_forecast_model_v4_dev/config/sf_predicted_close_optin.yaml</li>
+      </ul>
+
+      <h3>Code</h3>
+      <ul class="file-list">
+        <li><strong>Regression module</strong>src/demand_forecast/salesforce_hazard/regression.py</li>
+        <li><strong>Validation orchestrator</strong>src/demand_forecast/salesforce_hazard/validation.py</li>
+        <li><strong>CLI</strong>scripts/analysis/run_regression_validation.py --variant both</li>
+        <li><strong>Doc generator</strong>scripts/analysis/generate_regression_validation_doc.py</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="footer">
+    <div class="footer-logo">
+      <div class="footer-logo-mark">M</div>
+      <span>Midmark Sales Ops &middot; Forecast Diagnostics</span>
+    </div>
+    <div>Generated 2026-05-14 &middot; SF pipeline significance for marketing forecasting</div>
+  </div>
+
+</div>
+
+<script>
+  // Shared Chart.js defaults
+  Chart.defaults.font.family = "'Century Gothic', 'Segoe UI', Arial, sans-serif";
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = '#5b6b80';
+  Chart.defaults.plugins.legend.labels.boxWidth = 14;
+  Chart.defaults.plugins.legend.labels.boxHeight = 14;
+  Chart.defaults.plugins.legend.labels.padding = 14;
+
+  // Colors
+  const C_CORAL  = '#DF4661';
+  const C_ORANGE = '#FF8200';
+  const C_GOLD   = '#F2A93B';
+  const C_SKY    = '#4FB6E0';
+  const C_TEAL   = '#00A499';
+  const C_NAVY   = '#0E2A47';
+  const C_MMBLUE = '#236192';
+  const C_MUTED  = '#5b6b80';
+
+  // CHART 1 - method comparison (dual axis: bars = +/-1 mo hit rate, line = MAE months)
+  const methodLabels = ['stated\n(face value)', 'stage_pushed', 'stage_median', 'ml_behavior_only', 'ml_rich'];
+  const methodColors = [C_CORAL, C_ORANGE, C_GOLD, C_SKY, C_TEAL];
+  const pm1Vals = [51.1, 53.8, 61.6, 57.7, 71.0];
+  const maeVals = [2.08, 1.65, 1.58, 1.46, 1.15];
+
+  new Chart(document.getElementById('chMethods'), {
+    type: 'bar',
+    data: {
+      labels: methodLabels,
+      datasets: [
+        {
+          label: '% within +/-1 month (higher is better)',
+          data: pm1Vals,
+          backgroundColor: methodColors,
+          borderColor: methodColors,
+          borderRadius: 6,
+          yAxisID: 'y',
+          order: 2
+        },
+        {
+          label: 'MAE in months (lower is better)',
+          data: maeVals,
+          type: 'line',
+          borderColor: C_NAVY,
+          backgroundColor: C_NAVY,
+          pointBackgroundColor: '#fff',
+          pointBorderColor: C_NAVY,
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 8,
+          tension: 0.25,
+          yAxisID: 'y1',
+          order: 1
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom' },
+        tooltip: {
+          callbacks: {
+            label: ctx => {
+              if (ctx.dataset.yAxisID === 'y') return `+/-1 mo hit rate: ${ctx.parsed.y.toFixed(1)}%`;
+              return `MAE: ${ctx.parsed.y.toFixed(2)} months`;
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { font: { weight: 700 }, color: C_NAVY }
+        },
+        y: {
+          position: 'left',
+          beginAtZero: true,
+          max: 100,
+          title: { display: true, text: '% within +/-1 month', color: C_MUTED, font: { weight: 700 } },
+          grid: { color: 'rgba(227,232,239,.6)' },
+          ticks: { callback: v => v + '%' }
+        },
+        y1: {
+          position: 'right',
+          beginAtZero: true,
+          max: 2.5,
+          title: { display: true, text: 'MAE (months)', color: C_MUTED, font: { weight: 700 } },
+          grid: { display: false },
+          ticks: { callback: v => v.toFixed(1) }
+        }
+      }
+    }
+  });
+
+  // CHART 2 - per-snapshot bars: stated vs stage_pushed vs ml_rich
+  new Chart(document.getElementById('chPerSnapshot'), {
+    type: 'bar',
+    data: {
+      labels: ['2025-07 snapshot (n=8,702)', '2025-10 snapshot (n=7,456)', '2026-01 snapshot (n=4,245)'],
+      datasets: [
+        {
+          label: 'stated (face value)',
+          data: [47.1, 52.8, 53.5],
+          backgroundColor: C_CORAL,
+          borderRadius: 6
+        },
+        {
+          label: 'stage_pushed (deployed rule)',
+          data: [56.7, 59.3, 45.4],
+          backgroundColor: C_ORANGE,
+          borderRadius: 6
+        },
+        {
+          label: 'ml_rich (proposed)',
+          data: [65.1, 72.4, 75.4],
+          backgroundColor: C_TEAL,
+          borderRadius: 6
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom' },
+        tooltip: {
+          callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(1)}% within +/-1 mo` }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { font: { weight: 700 }, color: C_NAVY } },
+        y: {
+          beginAtZero: true,
+          max: 90,
+          title: { display: true, text: '% of opps within +/-1 month of actual close', color: C_MUTED, font: { weight: 700 } },
+          grid: { color: 'rgba(227,232,239,.6)' },
+          ticks: { callback: v => v + '%' }
+        }
+      }
+    }
+  });
+
+  // CHART 3 - lead-time slice, equal 3-month-wide bins (line chart, 3 methods x 5 buckets)
+  new Chart(document.getElementById('chLeadTimeEqual'), {
+    type: 'line',
+    data: {
+      labels: ['0-3 mo\n(n=9,018)', '3-6 mo\n(n=8,273)', '6-9 mo\n(n=1,957)', '9-12 mo\n(n=607)', '12+ mo\n(n=380)'],
+      datasets: [
+        {
+          label: 'stated (face value)',
+          data: [71.2, 40.6, 20.5, 9.2, 0.0],
+          borderColor: C_CORAL,
+          backgroundColor: 'rgba(223,70,97,.12)',
+          pointBackgroundColor: C_CORAL,
+          pointBorderColor: '#fff',
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 9,
+          borderWidth: 3,
+          tension: 0.2,
+          fill: false
+        },
+        {
+          label: 'stage_pushed (deployed rule)',
+          data: [58.8, 57.7, 40.3, 36.2, 33.2],
+          borderColor: C_ORANGE,
+          backgroundColor: 'rgba(255,130,0,.12)',
+          pointBackgroundColor: C_ORANGE,
+          pointBorderColor: '#fff',
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 9,
+          borderWidth: 3,
+          tension: 0.2,
+          fill: false
+        },
+        {
+          label: 'ml_rich (proposed)',
+          data: [80.6, 67.2, 48.5, 40.4, 35.8],
+          borderColor: C_TEAL,
+          backgroundColor: 'rgba(0,164,153,.12)',
+          pointBackgroundColor: C_TEAL,
+          pointBorderColor: '#fff',
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 9,
+          borderWidth: 3,
+          tension: 0.2,
+          fill: false
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom' },
+        tooltip: {
+          callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(1)}% within +/-1 mo` }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { font: { weight: 700 }, color: C_NAVY, maxRotation: 0, autoSkip: false }
+        },
+        y: {
+          beginAtZero: true,
+          max: 100,
+          title: { display: true, text: '% of opps within +/-1 month of actual close', color: C_MUTED, font: { weight: 700 } },
+          grid: { color: 'rgba(227,232,239,.6)' },
+          ticks: { callback: v => v + '%' }
+        }
+      }
+    }
+  });
+
+  // CHART 4 - actual-close companion (line chart, 3 methods x 3 populated buckets)
+  // 9-12mo bucket excluded from the chart (n=1, audit artifact)
+  new Chart(document.getElementById('chActualClose'), {
+    type: 'line',
+    data: {
+      labels: ['0-3 mo\n(n=13,237)', '3-6 mo\n(n=5,389)', '6-9 mo\n(n=1,589)'],
+      datasets: [
+        {
+          label: 'stated (face value)',
+          data: [53.0, 52.7, 23.4],
+          borderColor: C_CORAL,
+          backgroundColor: 'rgba(223,70,97,.12)',
+          pointBackgroundColor: C_CORAL,
+          pointBorderColor: '#fff',
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 9,
+          borderWidth: 3,
+          tension: 0.2,
+          fill: false
+        },
+        {
+          label: 'stage_pushed (deployed rule)',
+          data: [63.8, 48.4, 9.9],
+          borderColor: C_ORANGE,
+          backgroundColor: 'rgba(255,130,0,.12)',
+          pointBackgroundColor: C_ORANGE,
+          pointBorderColor: '#fff',
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 9,
+          borderWidth: 3,
+          tension: 0.2,
+          fill: false
+        },
+        {
+          label: 'ml_rich (proposed)',
+          data: [72.6, 68.6, 53.5],
+          borderColor: C_TEAL,
+          backgroundColor: 'rgba(0,164,153,.12)',
+          pointBackgroundColor: C_TEAL,
+          pointBorderColor: '#fff',
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 9,
+          borderWidth: 3,
+          tension: 0.2,
+          fill: false
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom' },
+        tooltip: {
+          callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(1)}% within +/-1 mo` }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { font: { weight: 700 }, color: C_NAVY, maxRotation: 0, autoSkip: false }
+        },
+        y: {
+          beginAtZero: true,
+          max: 100,
+          title: { display: true, text: '% of opps within +/-1 month of actual close', color: C_MUTED, font: { weight: 700 } },
+          grid: { color: 'rgba(227,232,239,.6)' },
+          ticks: { callback: v => v + '%' }
+        }
+      }
+    }
+  });
+
+  // Smooth-scroll nav active-state
+  const sections = Array.from(document.querySelectorAll('section[id], div#tldr'));
+  const navLinks = Array.from(document.querySelectorAll('nav a'));
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        const id = e.target.id;
+        navLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + id));
+      }
+    });
+  }, { rootMargin: '-30% 0px -65% 0px', threshold: 0 });
+  sections.forEach(s => observer.observe(s));
+</script>
+</body>
+</html>

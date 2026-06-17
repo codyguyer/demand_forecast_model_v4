@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Devil's Advocate - SKU 225 D100 - April 2026</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --navy: #0E2A47;
+    --navy-deep: #0a1f36;
+    --mm-blue: #236192;
+    --sky: #4FB6E0;
+    --sky-light: #8FD0EC;
+    --coral: #DF4661;
+    --coral-deep: #b51b32;
+    --plum: #8A1B61;
+    --orange: #FF8200;
+    --teal: #00A499;
+    --teal-dark: #1F9D8E;
+    --gold: #F2A93B;
+    --ink: #1a2230;
+    --muted: #5b6b80;
+    --line: #e3e8ef;
+    --bg: #f5f8fb;
+    --card: #ffffff;
+    --good: #00A499;
+    --bad: #DF4661;
+    --shadow-sm: 0 1px 2px rgba(14,42,71,.06), 0 1px 3px rgba(14,42,71,.04);
+    --shadow-md: 0 4px 12px rgba(14,42,71,.08), 0 2px 4px rgba(14,42,71,.05);
+    --shadow-lg: 0 14px 40px rgba(14,42,71,.12), 0 4px 12px rgba(14,42,71,.06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: 'Century Gothic', 'Apple Gothic', 'AppleGothic', 'URW Gothic', 'Avant Garde', 'Segoe UI', Arial, sans-serif;
+    background:
+      radial-gradient(1200px 600px at 90% -10%, rgba(223,70,97,.18), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(255,130,0,.10), transparent 60%),
+      var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.48;
+    min-height: 100vh;
+  }
+  .container { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  .header {
+    background: linear-gradient(135deg, var(--coral-deep) 0%, var(--plum) 100%);
+    color: #fff;
+    border-radius: 18px;
+    padding: 32px 36px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: var(--shadow-lg);
+  }
+  .header::before {
+    content: '';
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(400px 200px at 100% 0%, rgba(255,130,0,.22), transparent 70%),
+      radial-gradient(300px 200px at 0% 100%, rgba(14,42,71,.25), transparent 70%);
+    pointer-events: none;
+  }
+  .header-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; position: relative; z-index: 1; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
+  .logo {
+    width: 44px; height: 44px;
+    background: linear-gradient(135deg, var(--orange), var(--gold));
+    border-radius: 10px;
+    display: grid; place-items: center;
+    font-weight: 900; font-size: 22px;
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(255,130,0,.4);
+  }
+  .brand-text { line-height: 1.15; }
+  .brand-text .name { font-weight: 700; font-size: 18px; letter-spacing: .5px; text-transform: lowercase; }
+  .brand-text .sub { font-size: 12px; opacity: .8; letter-spacing: 1.4px; text-transform: uppercase; }
+  .header h1 {
+    font-size: clamp(28px, 4vw, 40px);
+    font-weight: 700;
+    margin: 14px 0 4px;
+    letter-spacing: -.5px;
+    line-height: 1.1;
+    position: relative; z-index: 1;
+  }
+  .header h1 .accent { color: var(--sky-light); display: block; font-weight: 400; font-size: 1em; margin-top: 2px; }
+  .meta {
+    font-size: 13px; color: rgba(255,255,255,.78);
+    margin-top: 12px;
+    display: flex; gap: 18px; flex-wrap: wrap;
+    position: relative; z-index: 1;
+  }
+  .meta strong { color: #fff; font-weight: 600; }
+  .pill {
+    background: linear-gradient(135deg, #1a3358, var(--navy));
+    color: #fff;
+    padding: 12px 18px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 14px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 4px 14px rgba(14,42,71,.4);
+  }
+
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; gap: 6px;
+    background: rgba(245,248,251,.86); backdrop-filter: blur(10px);
+    padding: 10px; margin: 18px 0 0;
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  nav a {
+    color: var(--muted); text-decoration: none;
+    padding: 8px 12px; border-radius: 9px;
+    font-size: 12px; font-weight: 700; letter-spacing: .2px;
+    transition: all .2s ease;
+  }
+  nav a:hover, nav a.active { background: #fff; color: var(--coral); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+
+  .key-finding {
+    background: linear-gradient(135deg, rgba(223,70,97,.10), rgba(255,130,0,.06));
+    border-left: 5px solid var(--coral);
+    border-radius: 14px;
+    padding: 20px 26px;
+    margin-top: 22px;
+    font-size: 14.5px; line-height: 1.6;
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+  }
+  .key-finding strong:first-child {
+    color: var(--coral);
+    text-transform: uppercase;
+    letter-spacing: 1.4px;
+    font-size: 11px;
+    display: inline-block;
+    margin-right: 6px;
+  }
+
+  .companion-note {
+    background: linear-gradient(135deg, rgba(35,97,146,.07), rgba(79,182,224,.04));
+    border-left: 4px solid var(--mm-blue);
+    border-radius: 12px;
+    padding: 14px 20px;
+    margin-top: 18px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .companion-note strong { color: var(--navy); }
+
+  section { margin-top: 24px; }
+  .panel {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 26px;
+    box-shadow: var(--shadow-md);
+    border: 1px solid rgba(227,232,239,.9);
+    position: relative;
+    overflow: hidden;
+  }
+  .panel.hole { border-left: 5px solid var(--coral); }
+  .panel.recap { border-left: 5px solid var(--teal); }
+  .panel h2 {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--coral);
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+    margin: 0 0 4px;
+  }
+  .panel.recap h2 { color: var(--teal); }
+  .panel h2 .hole-num {
+    display: inline-grid; place-items: center;
+    width: 28px; height: 28px;
+    background: linear-gradient(135deg, var(--coral), var(--coral-deep));
+    color: #fff;
+    border-radius: 50%;
+    font-size: 13px;
+    font-weight: 800;
+    margin-right: 10px;
+    box-shadow: 0 2px 6px rgba(223,70,97,.4);
+    vertical-align: middle;
+  }
+  .panel h3 {
+    color: var(--navy); font-size: 12px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1.4px; margin: 22px 0 10px;
+  }
+  .panel p { font-size: 14px; color: var(--ink); margin: 8px 0; }
+  .panel p.lede { font-size: 16px; font-weight: 500; color: var(--ink); margin: 10px 0 14px; line-height: 1.55; }
+  .panel p.small { font-size: 12.5px; color: var(--muted); margin: 0 0 14px; line-height: 1.55; }
+
+  .takeaway, .recommend, .warn, .caution {
+    border-radius: 10px;
+    padding: 15px 18px;
+    margin-top: 16px;
+    display: block;
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .takeaway {
+    background: linear-gradient(135deg, rgba(79,182,224,.10), rgba(0,164,153,.06));
+    border-left: 3px solid var(--sky);
+  }
+  .recommend {
+    background: linear-gradient(135deg, rgba(0,164,153,.10), rgba(79,182,224,.05));
+    border-left: 3px solid var(--teal);
+  }
+  .warn {
+    background: linear-gradient(135deg, rgba(223,70,97,.10), rgba(255,130,0,.04));
+    border-left: 3px solid var(--coral);
+  }
+  .caution {
+    background: linear-gradient(135deg, rgba(255,130,0,.10), rgba(242,169,59,.06));
+    border-left: 3px solid var(--orange);
+  }
+
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 18px;
+  }
+  .kpi {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 22px 20px;
+    box-shadow: var(--shadow-md);
+    transition: transform .25s ease, box-shadow .25s ease;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(227,232,239,.88);
+    --accent: var(--coral);
+    --accent-bg: rgba(223,70,97,.10);
+  }
+  .kpi.stats     { --accent: var(--mm-blue); --accent-bg: rgba(35,97,146,.10); }
+  .kpi.statsAlt  { --accent: var(--coral); --accent-bg: rgba(223,70,97,.10); }
+  .kpi.marketing { --accent: var(--orange); --accent-bg: rgba(255,130,0,.10); }
+  .kpi.gap       { --accent: var(--plum); --accent-bg: rgba(138,27,97,.10); }
+  .kpi:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
+  .kpi::after {
+    content: '';
+    position: absolute; bottom: 0; left: 0; right: 0; height: 3px;
+    background: var(--accent);
+    transform: scaleX(0); transform-origin: left;
+    transition: transform .35s ease;
+  }
+  .kpi:hover::after { transform: scaleX(1); }
+  .kpi-label {
+    font-size: 11px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 1.5px;
+    min-height: 36px;
+    display: flex; align-items: center;
+  }
+  .kpi-value {
+    font-size: 38px; font-weight: 700; letter-spacing: -1.4px;
+    color: var(--accent); line-height: 1; margin-top: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-sub {
+    margin-top: 10px; font-size: 12px; color: var(--muted);
+    line-height: 1.4;
+  }
+  .kpi-delta {
+    margin-top: 12px; font-size: 12px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 11px; border-radius: 8px;
+    background: var(--accent-bg); color: var(--accent);
+  }
+
+  .chart-wrap { position: relative; height: 340px; margin: 16px 0; }
+  .chart-wrap.tall { height: 440px; }
+  .chart-wrap.short { height: 260px; }
+  .legend-row {
+    display: flex; gap: 18px; flex-wrap: wrap; align-items: center;
+    margin: 10px 0 4px; font-size: 12px; color: var(--muted);
+  }
+  .legend-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+
+  table {
+    width: 100%; border-collapse: collapse; margin: 12px 0;
+    font-size: 13px; font-variant-numeric: tabular-nums;
+    overflow: hidden; border-radius: 10px;
+  }
+  thead th {
+    background: #fafbfd; color: var(--muted); text-align: left;
+    padding: 12px 14px; font-weight: 700; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 1px;
+    border-bottom: 1px solid var(--line);
+  }
+  tbody td { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  tbody tr { transition: background .15s ease; }
+  tbody tr:hover { background: rgba(79,182,224,.06); }
+  td.num, th.num { text-align: right; }
+  td.bad { color: var(--coral); font-weight: 700; }
+  td.good { color: var(--teal); font-weight: 700; }
+  td.warn { color: var(--orange); font-weight: 700; }
+  td.muted { color: var(--muted); }
+  tr.highlight { background: rgba(255,130,0,.06); }
+  tr.highlight:hover { background: rgba(255,130,0,.10); }
+
+  .two-col {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 14px;
+  }
+  @media (max-width: 980px) {
+    .two-col { grid-template-columns: 1fr; }
+    .kpi-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  }
+
+  .footer {
+    margin-top: 32px;
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 12px;
+    font-size: 11px; color: var(--muted);
+  }
+  .footer-logo { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--navy); }
+  .footer-logo-mark {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: linear-gradient(135deg, var(--coral), var(--coral-deep));
+    display: grid; place-items: center;
+    color: #fff; font-weight: 900; font-size: 13px;
+  }
+
+  .stamp {
+    display: inline-block;
+    border: 2px solid var(--coral);
+    color: var(--coral);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    transform: rotate(-2deg);
+    margin-left: 8px;
+  }
+
+  details { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #FAFCFD; }
+  summary { cursor: pointer; font-weight: 700; color: var(--navy); font-size: 13px; }
+  ol, ul { line-height: 1.65; padding-left: 22px; }
+  li { margin: 6px 0; }
+
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: 1fr !important; }
+    .container { padding: 16px 12px 32px; }
+    .header h1 { font-size: 27px; }
+    nav { position: relative; }
+  }
+
+  /* ---------- Entrance animations (mirror of the original investigation report) ---------- */
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  .kpi { animation: fadeUp .6s ease both; }
+  .kpi:nth-child(1) { animation-delay: .05s; }
+  .kpi:nth-child(2) { animation-delay: .12s; }
+  .kpi:nth-child(3) { animation-delay: .19s; }
+  .kpi:nth-child(4) { animation-delay: .26s; }
+  .reveal { opacity: 0; transform: translateY(14px); transition: opacity .55s ease, transform .55s ease; }
+  .reveal.is-visible { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header class="header">
+    <div class="header-row">
+      <div>
+        <div class="brand">
+          <div class="logo">!</div>
+          <div class="brand-text">
+            <div class="name">midmark</div>
+            <div class="sub">devil's advocate review</div>
+          </div>
+        </div>
+        <h1>Stress-testing the SKU 225 D100 conclusion
+          <span class="accent">Did the stats model really beat marketing on April 2026?</span>
+        </h1>
+        <div class="meta">
+          <span>Companion to <strong>225_d100_investigation.html</strong></span>
+          <span>BU <strong>D100 Medical</strong></span>
+          <span>Window <strong>Jan&ndash;Apr 2026</strong></span>
+          <span>Generated <strong>2026-05-14</strong></span>
+        </div>
+      </div>
+      <div class="pill"><span>&#9888;</span> Counter-argument <span class="stamp">red team</span></div>
+    </div>
+  </header>
+
+  <nav>
+    <a href="#frame">Frame</a>
+    <a href="#hole1">1. Cycle mismatch</a>
+    <a href="#hole2">2. Marketing won January</a>
+    <a href="#hole3">3. Significance</a>
+    <a href="#hole4">4. Cherry-pick</a>
+    <a href="#hole5">5. Dollar miss</a>
+    <a href="#calibrated">Calibrated re-statement</a>
+  </nav>
+
+  <div class="key-finding">
+    <strong>Bottom line.</strong>
+    Both sides published a forecast for April every calendar month leading up to it. The <strong>March cycle</strong> (the last cycle before April started) is the natural like-for-like comparison: stats at <strong>454 (+7% over)</strong> vs marketing at <strong>500 (+18% over)</strong> &mdash; an 11-pp gap.
+    The headline 413 vs 500 widens that to 15 pp because the <strong>April cycle</strong> stats run incorporated newly-landed March actuals, while marketing's April snapshot is effectively unchanged from its March snapshot (500 carried forward).
+    Beyond April, the picture is more mixed: <strong>marketing won January at the portfolio level</strong> (WAPE 20% vs 24%), the <strong>aggregate 56-cell stats win is not statistically significant</strong> (p = 0.23), and <strong>stats still missed ~$2.3M absolute on this SKU</strong> &mdash; only ~$300K better than marketing in dollar terms.
+    The original conclusion is directionally correct; the magnitude is oversold.
+  </div>
+
+  <div class="companion-note">
+    <strong>What this report is and isn't.</strong> This is a red-team companion to <code>225_d100_investigation.html</code> &mdash; not a replacement.
+    It does not argue marketing was right (they over-forecast on this SKU in every month). It argues that the case for "stats was clearly better" has framing choices that should be made explicit before the original is used to push process changes at marketing.
+    All numbers come from <code>fact_forecast_monthly</code> (stats) and <code>vw_marketing_forecast_monthly_2026_history</code> (marketing) &mdash; the same tables the Forecast Accuracy Dashboard surfaces. Each cycle has one published value per side; no intra-month run-to-run comparisons are used in any of the arguments here.
+  </div>
+
+  <section id="frame">
+    <div class="panel hole">
+      <h2>The frame &mdash; both sides published a forecast for April every month leading up to it</h2>
+      <p class="lede">For each calendar month from January through April, both stats and marketing published a forecast for April 2026. The headline 413 vs 500 uses the April cycle; that picks the moment stats had the most information advantage.</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Cycle</th>
+            <th class="num">Stats April fcst</th>
+            <th class="num">Stats |err%|</th>
+            <th class="num">Marketing April fcst</th>
+            <th class="num">Mkt |err%|</th>
+            <th class="num">Gap (pp)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>January</td>
+            <td class="num">461</td>
+            <td class="num warn">9%</td>
+            <td class="num">465</td>
+            <td class="num warn">10%</td>
+            <td class="num muted">1</td>
+          </tr>
+          <tr class="highlight">
+            <td>February</td>
+            <td class="num">454</td>
+            <td class="num warn">7%</td>
+            <td class="num good">415</td>
+            <td class="num good">2%</td>
+            <td class="num bad">&minus;5</td>
+          </tr>
+          <tr>
+            <td>March</td>
+            <td class="num">454</td>
+            <td class="num warn">7%</td>
+            <td class="num bad">500</td>
+            <td class="num bad">18%</td>
+            <td class="num good">11</td>
+          </tr>
+          <tr style="background:rgba(35,97,146,.07);font-weight:600;">
+            <td><strong>April</strong> &mdash; the headline cycle</td>
+            <td class="num good">413</td>
+            <td class="num good">3%</td>
+            <td class="num bad">500</td>
+            <td class="num bad">18%</td>
+            <td class="num good">15</td>
+          </tr>
+          <tr><td colspan="6" class="muted" style="font-size:11px;text-align:center;background:#fafbfd;">Actual = 424 units</td></tr>
+        </tbody>
+      </table>
+      <p class="small">Source: <code>fact_forecast_monthly</code> (stats, one value per calendar month, matching <code>vw_forecast_upload_monthly</code>) and <code>vw_marketing_forecast_monthly_2026_history</code> (marketing snapshots). Marketing's April snapshot is effectively a carry-forward of its March snapshot.</p>
+
+      <div class="chart-wrap"><canvas id="chFrame"></canvas></div>
+
+      <div class="takeaway">
+        <strong>Two notable things in the trajectory.</strong>
+        <strong>(1) Marketing's February cycle was its best work</strong> &mdash; 415, within 2% of the eventual 424. Marketing then reversed direction up to 500 in the March cycle (the "raise against contrary data" the original report criticizes &mdash; correctly).
+        <strong>(2) The headline 15-pp gap is built on the April cycle</strong>, where stats had the benefit of a fresh refresh using March actuals while marketing's April cycle is mostly a carry-forward. At the March cycle &mdash; the last cycle before April started for both sides &mdash; the gap was 11 pp.
+      </div>
+    </div>
+  </section>
+
+  <section id="hole1">
+    <div class="panel hole">
+      <h2><span class="hole-num">1</span>Cycle mismatch &mdash; the March-cycle comparison is the like-for-like one</h2>
+      <p class="lede">The most natural apples-to-apples comparison is each side's last published forecast <em>before April started</em> &mdash; the March cycle. At that point both estimators had access to the same January and February actuals and neither had March actuals yet. After April starts, marketing's cycle is effectively locked (the April snapshot is a carry-forward) while stats can refit with newly-landed March data.</p>
+
+      <h3>Cross-month: how each side's April forecast moved across cycles</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Cycle</th>
+            <th class="num">Stats Apr fcst</th>
+            <th class="num">Stats &Delta;</th>
+            <th class="num">Marketing Apr fcst</th>
+            <th class="num">Marketing &Delta;</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>January</td><td class="num">461</td><td class="num muted">&mdash;</td><td class="num">465</td><td class="num muted">&mdash;</td></tr>
+          <tr><td>February</td><td class="num">454</td><td class="num">&minus;7</td><td class="num good">415</td><td class="num">&minus;50</td></tr>
+          <tr class="highlight"><td>March</td><td class="num">454</td><td class="num muted">0</td><td class="num bad">500</td><td class="num bad">+85</td></tr>
+          <tr><td>April</td><td class="num good">413</td><td class="num">&minus;41</td><td class="num bad">500</td><td class="num muted">0</td></tr>
+        </tbody>
+      </table>
+      <p class="small">Source: <code>fact_forecast_monthly</code> (stats) and <code>vw_marketing_forecast_monthly_2026_history</code> (marketing). Actual = 424.</p>
+
+      <div class="warn">
+        <strong>Marketing's April snapshot didn't really refresh; stats' did.</strong> Marketing's published April-cycle value is 500, essentially unchanged from its March-cycle 500. Stats moved 41 units between cycles because the April run trained on a different data window that included March actuals. The 15-pp April-cycle gap captures that asymmetry; the 11-pp March-cycle gap is what each side was actually saying about April with the same data available.
+      </div>
+
+      <h3>The two defensible ways to frame the April win</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Framing</th>
+            <th class="num">Stats |err%|</th>
+            <th class="num">Marketing |err%|</th>
+            <th class="num">Gap (pp)</th>
+            <th>What it captures</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="highlight">
+            <td><strong>March-cycle (pre-April lock)</strong></td>
+            <td class="num warn">7%</td>
+            <td class="num bad">18%</td>
+            <td class="num warn">11</td>
+            <td>Same data on both sides &mdash; pure forecast quality</td>
+          </tr>
+          <tr>
+            <td><strong>April-cycle</strong></td>
+            <td class="num good">3%</td>
+            <td class="num bad">18%</td>
+            <td class="num bad">15</td>
+            <td>Includes stats' refresh advantage &mdash; what the dashboard shows</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="caution">
+        <strong>Implication for the recommendations.</strong> The original report's process critique of marketing &mdash; the March-cycle raise from 415 to 500 against contrary Jan-Feb actuals &mdash; is unchanged and still the strongest single piece of evidence. But the magnitude of the win (11 pp on the March-cycle basis, 15 pp on the April-cycle basis) should be stated explicitly so the marketing team understands which one they're being compared against.
+      </div>
+    </div>
+  </section>
+
+  <section id="hole2">
+    <div class="panel hole">
+      <h2><span class="hole-num">2</span>Marketing won January &mdash; the original report doesn't lead with this</h2>
+      <p class="lede">The original report's head-to-head section shows the portfolio-wide comparison across 14 SKUs &times; 4 months = 56 cells. When you stratify by forecast month, the result is mixed:</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Forecast month</th>
+            <th class="num">Marketing WAPE</th>
+            <th class="num">Stats WAPE</th>
+            <th class="num">Gap (pp)</th>
+            <th class="num">Stats wins / 14</th>
+            <th>Verdict</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>2026-01</td>
+            <td class="num good">20%</td>
+            <td class="num bad">24%</td>
+            <td class="num bad">+4</td>
+            <td class="num">8</td>
+            <td><strong style="color: var(--orange);">Marketing wins by WAPE</strong></td>
+          </tr>
+          <tr>
+            <td>2026-02</td>
+            <td class="num">21%</td>
+            <td class="num">20%</td>
+            <td class="num warn">&minus;1</td>
+            <td class="num">8</td>
+            <td><strong style="color: var(--muted);">Effective tie</strong></td>
+          </tr>
+          <tr>
+            <td>2026-03</td>
+            <td class="num bad">24%</td>
+            <td class="num">20%</td>
+            <td class="num good">&minus;4</td>
+            <td class="num">6</td>
+            <td><strong style="color: var(--mm-blue);">Stats edges by WAPE; marketing wins cell-count</strong></td>
+          </tr>
+          <tr class="highlight">
+            <td>2026-04</td>
+            <td class="num bad">22%</td>
+            <td class="num good">16%</td>
+            <td class="num good">&minus;6</td>
+            <td class="num good">11</td>
+            <td><strong style="color: var(--teal);">Stats wins decisively</strong></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="small">Source: portfolio WAPE figures from the original investigation's head-to-head card (<code>head_to_head.by_month</code> in <code>DATA</code>) &mdash; same numbers the business sees in the report.</p>
+
+      <div class="chart-wrap"><canvas id="chHole2"></canvas></div>
+
+      <div class="warn">
+        <strong>One month, one decisive win.</strong> The original report's narrative is built on the April result. The same dataset shows marketing won January at the portfolio level, February was effectively tied, and March was close. The April win is real, but extending it into "stats has been consistently more accurate this year" doesn't survive a month-by-month look.
+      </div>
+    </div>
+  </section>
+
+  <section id="hole3">
+    <div class="panel hole">
+      <h2><span class="hole-num">3</span>Statistical significance &mdash; the 56-cell aggregate isn't significant</h2>
+      <p class="lede">The original report's head-to-head card shows stats winning 33 of 56 cells (59%). That sounds like a sweep until you compute a binomial significance test &mdash; with 56 trials and 33 wins, the two-sided p-value is <strong>0.23</strong>.</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Horizon (months ahead)</th>
+            <th class="num">N cells</th>
+            <th class="num">Stats wins</th>
+            <th class="num">Stats win-rate</th>
+            <th class="num">Binomial p</th>
+            <th>Significant?</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Same month</td><td class="num">56</td><td class="num">33</td><td class="num">59%</td><td class="num">0.229</td><td class="muted">No</td></tr>
+          <tr><td>1 month ahead</td><td class="num">42</td><td class="num">23</td><td class="num">55%</td><td class="num">0.644</td><td class="muted">No</td></tr>
+          <tr class="highlight"><td>2 months ahead</td><td class="num">28</td><td class="num">20</td><td class="num good">71%</td><td class="num warn">0.036</td><td class="warn">Yes</td></tr>
+          <tr><td>3 months ahead</td><td class="num">14</td><td class="num">8</td><td class="num">57%</td><td class="num">0.791</td><td class="muted">No</td></tr>
+        </tbody>
+      </table>
+      <p class="small">P-values from the original investigation's <code>head_to_head.by_horizon</code>. Same data the report displays in its "WAPE by lead time" chart.</p>
+
+      <div class="chart-wrap short"><canvas id="chHole3"></canvas></div>
+
+      <div class="warn">
+        <strong>Only at 2 months ahead does stats win significantly.</strong> The aggregate "33 of 56" win-rate that gets quoted is within sampling noise of 50-50. The April-only sub-result (stats 11/14, p = 0.057) is borderline. The genuinely defensible significance claim is "stats wins at 2-months-ahead lead time" &mdash; which the original report's own panel actually highlights, just less prominently than the aggregate framing implies.
+      </div>
+
+      <div class="caution">
+        <strong>What this DOES support.</strong> Recommendation #2 in the original report (default to stats at 2-3 months out unless an event is documented) holds up &mdash; 2 months ahead is the one lead time where the difference is statistically real. The "trust stats more by default" extension to all horizons doesn't.
+      </div>
+    </div>
+  </section>
+
+  <section id="hole4">
+    <div class="panel hole">
+      <h2><span class="hole-num">4</span>Cherry-picking April &mdash; the same SKU tells a different story per month</h2>
+      <p class="lede">The original report uses April as the lead exhibit. The chart below puts all four months of SKU 225 head-to-head with the same y-axis. April is the month that drives the conclusion; the other three are mixed or worse for stats.</p>
+
+      <div class="chart-wrap tall"><canvas id="chHole4"></canvas></div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th class="num">Actual</th>
+            <th class="num">Stats published</th>
+            <th class="num">Stats |err%|</th>
+            <th class="num">Marketing</th>
+            <th class="num">Mkt |err%|</th>
+            <th>Winner</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>2026-01</td><td class="num">323</td><td class="num">247</td><td class="num bad">24%</td><td class="num">401</td><td class="num bad">24%</td><td><strong style="color: var(--muted);">Effective tie</strong></td></tr>
+          <tr><td>2026-02</td><td class="num">251</td><td class="num">458</td><td class="num bad">82%</td><td class="num">472</td><td class="num bad">88%</td><td><strong style="color: var(--muted);">Both terrible (stats narrowly better)</strong></td></tr>
+          <tr><td>2026-03</td><td class="num">328</td><td class="num">407</td><td class="num bad">24%</td><td class="num">375</td><td class="num warn">14%</td><td><strong style="color: var(--orange);">Marketing wins</strong></td></tr>
+          <tr class="highlight"><td>2026-04</td><td class="num">424</td><td class="num">413</td><td class="num good">3%</td><td class="num">500</td><td class="num bad">18%</td><td><strong style="color: var(--teal);">Stats wins decisively</strong></td></tr>
+        </tbody>
+      </table>
+      <p class="small">Source: <code>fact_forecast_monthly</code> (stats) and <code>vw_marketing_forecast_monthly_2026_history</code> (marketing) &mdash; data the Forecast Accuracy Dashboard surfaces.</p>
+
+      <div class="warn">
+        <strong>2 of 4 months for SKU 225 don't support the headline.</strong> Marketing was clearly closer in March; January was a tie at the SKU level; February was a disaster for both. April was the standout. The original report doesn't hide this &mdash; the data is all there in the per-month panel &mdash; but the executive-summary framing centers on April.
+      </div>
+
+      <div class="caution">
+        <strong>Why this matters for the recommendations.</strong> If process changes at marketing are calibrated to the April result, they target the one month where stats was definitively right. The other three months don't establish a pattern of stats-better-than-marketing for this SKU.
+      </div>
+    </div>
+  </section>
+
+  <section id="hole5">
+    <div class="panel hole">
+      <h2><span class="hole-num">5</span>The dollar miss &mdash; stats was still ~$2.3M wrong on this SKU</h2>
+      <p class="lede">Translate the unit errors to dollars at SKU 225's current ASP of $6,208/unit. Both estimators have large absolute dollar misses across Jan&ndash;Apr; stats is only modestly better than marketing.</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th class="num">Stats unit err</th>
+            <th class="num">Stats $ err</th>
+            <th class="num">Marketing unit err</th>
+            <th class="num">Marketing $ err</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>2026-01</td><td class="num bad">&minus;76</td><td class="num bad">&minus;$0.47M</td><td class="num bad">+78</td><td class="num bad">+$0.48M</td></tr>
+          <tr><td>2026-02</td><td class="num bad">+207</td><td class="num bad">+$1.28M</td><td class="num bad">+221</td><td class="num bad">+$1.37M</td></tr>
+          <tr><td>2026-03</td><td class="num bad">+79</td><td class="num bad">+$0.49M</td><td class="num warn">+47</td><td class="num warn">+$0.29M</td></tr>
+          <tr><td>2026-04</td><td class="num good">&minus;11</td><td class="num good">&minus;$0.07M</td><td class="num bad">+76</td><td class="num bad">+$0.47M</td></tr>
+          <tr style="background:rgba(223,70,97,.05);font-weight:700;">
+            <td>Sum of absolute errors</td>
+            <td class="num">373</td>
+            <td class="num bad">~$2.32M</td>
+            <td class="num">422</td>
+            <td class="num bad">~$2.62M</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="small">ASP $6,208/unit. Errors are absolute (sign-blind sum). Source: <code>fact_actuals_monthly</code> and <code>fact_forecast_monthly</code>.</p>
+
+      <div class="chart-wrap"><canvas id="chHole5"></canvas></div>
+
+      <div class="warn">
+        <strong>Stats beat marketing by ~$300K of absolute error on SKU 225 over 4 months.</strong> Both estimators have major dollar misses on this SKU &mdash; this is the model's <em>largest absolute dollar miss across the entire forecast portfolio for Jan&ndash;Apr 2026</em>. The signed bias is also worth noting: stats was net +$1.24M over, marketing was net +$2.62M over &mdash; same direction, marketing twice as bad. But the takeaway "the stats model handled this well" doesn't reconcile with a $2.3M absolute miss over four months on a single SKU.
+      </div>
+
+      <div class="caution">
+        <strong>This is the angle the original report under-emphasizes.</strong> Cody specifically flagged 225 D100 as the stats model's highest-dollar absolute miss across Q1&ndash;Q2 2026. The original report focuses on April as a stats win, but the cumulative dollar impact of Jan&ndash;Mar isn't surfaced in the executive summary. If demand planning is making financial decisions off forecast accuracy, this is the material number, not "April was a 3% miss."
+      </div>
+    </div>
+  </section>
+
+  <section id="calibrated">
+    <div class="panel recap">
+      <h2>Calibrated re-statement &mdash; what the data actually supports</h2>
+      <p class="lede">This red-team review does not flip the original report's conclusion. It tightens the magnitude and surfaces the parts of the picture the executive summary doesn't lead with.</p>
+
+      <h3>What this critique concedes (the original is right)</h3>
+      <ol>
+        <li><strong>Marketing over-forecast SKU 225 in all 4 months</strong> (+24%, +88%, +14%, +18%). Signed bias is real and consistent.</li>
+        <li><strong>Marketing raised April from 415 to 500 in the March cycle</strong> &mdash; against Jan 2026 actuals that had already shown ~30% YoY weakness. The direction-of-revision against contrary data is unimpeachable.</li>
+
+        <li><strong>The portfolio over-bias is structural.</strong> 11 of 14 SKUs are marketing-over across the panel; 225 is not idiosyncratic.</li>
+        <li><strong>Reason-coding overrides is a good practice change</strong> regardless of which estimator "won." It's accountability infrastructure.</li>
+        <li><strong>Stats is the better estimator on this SKU and this window on a head-to-head basis</strong>, by every defensible cycle-matched measure (~11 pp on April; ~4 pp on Jan&ndash;Apr WAPE).</li>
+      </ol>
+
+      <h3>What this critique pushes back on (the original overclaims)</h3>
+      <ol>
+        <li><strong>"413 vs 500" overstates the April gap.</strong> The same-data comparison (each side's March cycle) is "454 vs 500" &mdash; gap of 11 pp, not 15 pp. The wider gap captures stats' April-cycle refresh advantage, which marketing structurally doesn't have.</li>
+        <li><strong>Stats did NOT consistently beat marketing across Jan&ndash;Apr.</strong> Marketing won January at the portfolio level (WAPE 20% vs 24%) and SKU-225 March (14% vs 24%). Marketing's <em>February</em> April-cycle forecast (415) was also the closest single forecast either side produced for April. The April win is one decisive cycle, not a streak.</li>
+        <li><strong>The "stats wins 33 of 56 cells" portfolio number is not statistically significant</strong> (p = 0.23). Only the 2-months-ahead sub-slice (p = 0.036) is decisive.</li>
+        <li><strong>The stats model still missed ~$2.3M absolute on SKU 225 over 4 months</strong> &mdash; this is the highest-dollar absolute SKU miss in the stats portfolio for the window. "Stats handled this well" doesn't reconcile with that scale of error.</li>
+      </ol>
+
+      <h3>How the marketing brief should be re-stated</h3>
+      <div class="recommend">
+        <ul>
+          <li><strong>Lead with the March-cycle comparison</strong>, not the April-cycle headline. "Stats March cycle: 454 (+7% over). Marketing March cycle: 500 (+18% over). On the same data both sides had at the time, stats was 11 pp closer." That is the same-data, like-for-like win.</li>
+          <li><strong>Reason-codes on overrides is the primary ask.</strong> Marketing's Feb&rarr;Mar +85-unit raise on SKU 225 is the strongest single piece of evidence and doesn't depend on any framing choice. Marketing's own February forecast (415) was the best single forecast either side produced; the March reversal is what blew it up.</li>
+          <li><strong>Drop the "stats consistently more accurate" framing.</strong> January was marketing's month at the portfolio level; April was stats'; February was a disaster for both at the SKU level. The honest position is "stats has a modest WAPE advantage in this window; the largest contributor is the April result."</li>
+          <li><strong>Acknowledge the dollar magnitude.</strong> Stats' SKU 225 absolute miss across Jan&ndash;Apr is ~$2.3M. The marketing team should hear that the model is the better baseline, not a small-error baseline.</li>
+          <li><strong>Apply the trailing-N-bias-gate recommendation to stats too.</strong> Stats was structurally over-forecasting April from the January cycle through the March cycle (always around 454&ndash;461, always +7&ndash;10% high). A short-window bias gate would have flagged that pattern in the model independently of marketing's behavior.</li>
+        </ul>
+      </div>
+
+      <div class="caution">
+        <strong>The honest one-sentence framing.</strong>
+        <em>"On SKU 225 April 2026, the stats model produced a forecast 11 pp closer to actual than marketing's on the same-data March-cycle basis (15 pp on the April-cycle basis); across the broader Jan&ndash;Apr 2026 window the portfolio-level head-to-head is roughly 20% vs 22% WAPE &mdash; a modest stats edge that is not statistically significant at the 56-cell aggregate level &mdash; and both estimators missed materially in dollar terms ($2.3M and $2.6M absolute respectively on this single SKU)."</em>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer">
+    <div class="footer-logo">
+      <div class="footer-logo-mark">!</div>
+      <span>Midmark Sales Ops &middot; Red-team review</span>
+    </div>
+    <div>Companion to <code>225_d100_investigation.html</code> &middot; Generated 2026-05-14 &middot; Cody Guyer</div>
+  </div>
+</div>
+
+<script>
+const DATA = {
+  monthLabels: ['2026-01', '2026-02', '2026-03', '2026-04'],
+  actuals: [323, 251, 328, 424],
+  statsContemp: [247, 458, 407, 413],
+  marketing: [401, 472, 375, 500],
+
+  frame: {
+    cycles: ['January', 'February', 'March', 'April'],
+    stats:     [461, 454, 454, 413],
+    marketing: [465, 415, 500, 500],
+    actual: 424
+  },
+
+  h2h_by_month: [
+    { month: '2026-01', mkt_wape: 20, stats_wape: 24 },
+    { month: '2026-02', mkt_wape: 21, stats_wape: 20 },
+    { month: '2026-03', mkt_wape: 24, stats_wape: 20 },
+    { month: '2026-04', mkt_wape: 22, stats_wape: 16 }
+  ],
+
+  significance: [
+    { horizon: 'Same month',     winrate: 59, p: 0.229 },
+    { horizon: '1 month ahead',  winrate: 55, p: 0.644 },
+    { horizon: '2 months ahead', winrate: 71, p: 0.036 },
+    { horizon: '3 months ahead', winrate: 57, p: 0.791 }
+  ]
+};
+
+const COLOR = {
+  navy: '#0E2A47', mmBlue: '#236192',
+  sky: '#4FB6E0', skyLight: '#8FD0EC',
+  coral: '#DF4661', coralDeep: '#b51b32',
+  plum: '#8A1B61', orange: '#FF8200',
+  teal: '#00A499', gold: '#F2A93B',
+  muted: '#5b6b80', ink: '#1a2230'
+};
+
+Chart.defaults.font.family = "'Century Gothic','Apple Gothic','URW Gothic','Segoe UI',Arial,sans-serif";
+Chart.defaults.font.size = 12;
+Chart.defaults.color = COLOR.muted;
+Chart.defaults.elements.point.borderWidth = 0;
+
+const tooltipBase = {
+  backgroundColor: COLOR.navy, padding: 10, cornerRadius: 8,
+  titleFont: { weight: 'bold', size: 13 }, bodyFont: { size: 12 }
+};
+
+/* ---------- FRAME: cycle-by-cycle April forecast trajectory ---------- */
+new Chart(document.getElementById('chFrame'), {
+  type: 'line',
+  data: {
+    labels: DATA.frame.cycles,
+    datasets: [
+      {
+        label: 'Stats April forecast',
+        data: DATA.frame.stats,
+        borderColor: COLOR.sky,
+        backgroundColor: 'rgba(89,203,232,.10)',
+        borderWidth: 3,
+        pointRadius: 6,
+        pointHoverRadius: 9,
+        pointBackgroundColor: COLOR.sky,
+        pointBorderColor: 'transparent',
+        pointBorderWidth: 0,
+        tension: 0.3,
+        fill: false
+      },
+      {
+        label: 'Marketing April forecast',
+        data: DATA.frame.marketing,
+        borderColor: COLOR.orange,
+        backgroundColor: 'rgba(255,130,0,.10)',
+        borderWidth: 3,
+        pointRadius: 6,
+        pointHoverRadius: 9,
+        pointBackgroundColor: COLOR.orange,
+        pointBorderColor: 'transparent',
+        pointBorderWidth: 0,
+        tension: 0.3,
+        fill: false
+      }
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' ' + c.dataset.label + ': ' + Math.round(c.parsed.y) }
+      }),
+      title: { display: true, text: 'SKU 225 — each side\'s April forecast at the end of each calendar month', font: { size: 13, weight: 'bold' }, color: COLOR.navy }
+    },
+    scales: {
+      y: { grid: { color: 'rgba(91,107,128,.10)' }, suggestedMin: 400, suggestedMax: 520,
+           title: { display: true, text: 'April forecast (units)' }, ticks: { callback: v => Math.round(v) } },
+      x: { grid: { display: false }, title: { display: true, text: 'Forecast cycle' } }
+    },
+    animation: { duration: 1100, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  },
+  plugins: [{
+    id: 'actualLine',
+    afterDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      const y = scales.y.getPixelForValue(424);
+      ctx.save();
+      ctx.strokeStyle = COLOR.navy;
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(chartArea.left, y);
+      ctx.lineTo(chartArea.right, y);
+      ctx.stroke();
+      ctx.fillStyle = COLOR.navy;
+      ctx.font = 'bold 11px ' + Chart.defaults.font.family;
+      ctx.fillText('Actual = 424', chartArea.left + 8, y - 6);
+      ctx.restore();
+    }
+  }]
+});
+
+/* ---------- HOLE 2: WAPE by forecast month ---------- */
+new Chart(document.getElementById('chHole2'), {
+  type: 'bar',
+  data: {
+    labels: DATA.h2h_by_month.map(d => d.month),
+    datasets: [
+      { label: 'Marketing WAPE', data: DATA.h2h_by_month.map(d => d.mkt_wape),    backgroundColor: COLOR.orange, borderRadius: 6, barPercentage: 0.7 },
+      { label: 'Stats WAPE',     data: DATA.h2h_by_month.map(d => d.stats_wape), backgroundColor: COLOR.sky,    borderRadius: 6, barPercentage: 0.7 }
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' ' + c.dataset.label + ': ' + Math.round(c.parsed.y) + '%' }
+      }),
+      title: { display: true, text: 'Portfolio WAPE by forecast month — marketing wins January', font: { size: 13, weight: 'bold' }, color: COLOR.navy }
+    },
+    scales: {
+      y: { grid: { color: 'rgba(91,107,128,.10)' }, ticks: { callback: v => v + '%' }, title: { display: true, text: 'WAPE' } },
+      x: { grid: { display: false } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  }
+});
+
+/* ---------- HOLE 3: significance by horizon ---------- */
+new Chart(document.getElementById('chHole3'), {
+  type: 'bar',
+  data: {
+    labels: DATA.significance.map(d => d.horizon),
+    datasets: [{
+      label: 'Stats win-rate (%)',
+      data: DATA.significance.map(d => d.winrate),
+      backgroundColor: DATA.significance.map(d => d.p < 0.05 ? COLOR.teal : COLOR.sky),
+      borderRadius: 6,
+      barPercentage: 0.6
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: {
+          label: c => ' Win-rate: ' + c.parsed.y + '% (binomial p = ' + DATA.significance[c.dataIndex].p.toFixed(3) + ')'
+        }
+      }),
+      title: { display: true, text: 'Stats win-rate by lead time — only 2 months ahead is statistically significant', font: { size: 13, weight: 'bold' }, color: COLOR.navy }
+    },
+    scales: {
+      y: { grid: { color: 'rgba(91,107,128,.10)' }, suggestedMin: 0, suggestedMax: 100,
+           ticks: { callback: v => v + '%' }, title: { display: true, text: 'Stats win-rate' } },
+      x: { grid: { display: false } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' }
+  },
+  plugins: [{
+    id: 'fiftyLine',
+    afterDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      const y = scales.y.getPixelForValue(50);
+      ctx.save();
+      ctx.strokeStyle = COLOR.muted;
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(chartArea.left, y);
+      ctx.lineTo(chartArea.right, y);
+      ctx.stroke();
+      ctx.fillStyle = COLOR.muted;
+      ctx.font = 'bold 10px ' + Chart.defaults.font.family;
+      ctx.fillText('50% = no edge', chartArea.right - 80, y - 4);
+      ctx.restore();
+    }
+  }]
+});
+
+/* ---------- HOLE 4: per-month |err%| stats vs marketing ---------- */
+const statsErrPct = DATA.actuals.map((a, i) => Math.abs((DATA.statsContemp[i] - a) / a * 100));
+const mktErrPct   = DATA.actuals.map((a, i) => Math.abs((DATA.marketing[i] - a) / a * 100));
+new Chart(document.getElementById('chHole4'), {
+  type: 'bar',
+  data: {
+    labels: DATA.monthLabels,
+    datasets: [
+      { label: 'Stats |error %|',     data: statsErrPct, backgroundColor: COLOR.sky,    borderRadius: 6, barPercentage: 0.7 },
+      { label: 'Marketing |error %|', data: mktErrPct,   backgroundColor: COLOR.orange, borderRadius: 6, barPercentage: 0.7 }
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' ' + c.dataset.label + ': ' + Math.round(c.parsed.y) + '%' }
+      }),
+      title: { display: true, text: 'SKU 225 only — stats vs marketing |error %| per month (cherry-pick check)', font: { size: 13, weight: 'bold' }, color: COLOR.navy }
+    },
+    scales: {
+      y: { grid: { color: 'rgba(91,107,128,.10)' }, ticks: { callback: v => v + '%' }, title: { display: true, text: 'Absolute % error' } },
+      x: { grid: { display: false } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  }
+});
+
+/* ---------- HOLE 5: dollar errors per month ---------- */
+const ASP = 6208.24;
+new Chart(document.getElementById('chHole5'), {
+  type: 'bar',
+  data: {
+    labels: DATA.monthLabels,
+    datasets: [
+      { label: 'Stats |$ error|',     data: DATA.statsContemp.map((s, i) => Math.abs(s - DATA.actuals[i]) * ASP / 1e6), backgroundColor: COLOR.sky,     borderRadius: 6, barPercentage: 0.7 },
+      { label: 'Marketing |$ error|', data: DATA.marketing.map((m, i) => Math.abs(m - DATA.actuals[i]) * ASP / 1e6),    backgroundColor: COLOR.orange,  borderRadius: 6, barPercentage: 0.7 }
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' ' + c.dataset.label + ': $' + c.parsed.y.toFixed(2) + 'M' }
+      }),
+      title: { display: true, text: 'Absolute dollar error per month — both estimators have material $ misses', font: { size: 13, weight: 'bold' }, color: COLOR.navy }
+    },
+    scales: {
+      y: { grid: { color: 'rgba(91,107,128,.10)' }, ticks: { callback: v => '$' + v.toFixed(1) + 'M' }, title: { display: true, text: '|$ error| (at $6,208 ASP)' } },
+      x: { grid: { display: false } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  }
+});
+
+/* ---------- Reveal-on-scroll observer (matches original report) ---------- */
+const revealObserver = new IntersectionObserver((entries) => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      e.target.classList.add('is-visible');
+      revealObserver.unobserve(e.target);
+    }
+  });
+}, { threshold: 0.12 });
+document.querySelectorAll('.panel, .key-finding, .companion-note').forEach(el => {
+  el.classList.add('reveal');
+  revealObserver.observe(el);
+});
+
+// Active-nav scrollspy: walk sections in DOM order and activate the last one
+// whose top has crossed the viewport offset. More robust than IntersectionObserver
+// when sections have very different heights — guarantees the active link advances
+// past the first/tallest section and lands on the final section at page bottom.
+(function activeNavScrollspy() {
+  const navLinks = Array.from(document.querySelectorAll('nav a[href^="#"]'));
+  const sections = navLinks
+    .map(a => document.getElementById(a.getAttribute('href').slice(1)))
+    .filter(Boolean);
+  const offset = 100;  // px below viewport top — accounts for sticky nav height
+
+  function update() {
+    const scrollY = window.scrollY + offset;
+    let activeIdx = 0;
+    for (let i = 0; i < sections.length; i++) {
+      if (sections[i].offsetTop <= scrollY) activeIdx = i;
+    }
+    navLinks.forEach((a, i) => a.classList.toggle('active', i === activeIdx));
+  }
+
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>

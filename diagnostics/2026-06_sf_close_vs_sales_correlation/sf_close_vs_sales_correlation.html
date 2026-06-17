@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Salesforce Close Dates vs Invoiced Demand — Medical Tables</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --navy:#0E2A47; --navy-deep:#0a1f36; --mm-blue:#236192; --sky:#4FB6E0; --sky-light:#8FD0EC;
+    --coral:#DF4661; --plum:#8A1B61; --orange:#FF8200; --teal:#00A499; --teal-dark:#1F9D8E;
+    --gold:#F2A93B; --ink:#1a2230; --muted:#5b6b80; --line:#e3e8ef; --bg:#f5f8fb; --card:#fff;
+    --good:#00A499; --bad:#DF4661;
+    --shadow-sm:0 1px 2px rgba(14,42,71,.06),0 1px 3px rgba(14,42,71,.04);
+    --shadow-md:0 4px 12px rgba(14,42,71,.08),0 2px 4px rgba(14,42,71,.05);
+    --shadow-lg:0 14px 40px rgba(14,42,71,.12),0 4px 12px rgba(14,42,71,.06);
+  }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; } html,body { margin:0; padding:0; }
+  body {
+    font-family:'Century Gothic','Apple Gothic','URW Gothic','Avant Garde','Segoe UI',Arial,sans-serif;
+    background:radial-gradient(1200px 600px at 90% -10%,rgba(79,182,224,.18),transparent 60%),
+      radial-gradient(900px 500px at -10% 110%,rgba(0,164,153,.12),transparent 60%),var(--bg);
+    color:var(--ink); -webkit-font-smoothing:antialiased; line-height:1.48; min-height:100vh;
+  }
+  .container { max-width:1180px; margin:0 auto; padding:32px 24px 64px; }
+  .header { background:linear-gradient(135deg,var(--navy),var(--navy-deep)); color:#fff;
+    border-radius:18px; padding:32px 36px; position:relative; overflow:hidden; box-shadow:var(--shadow-lg); }
+  .header::before { content:''; position:absolute; inset:0;
+    background:radial-gradient(400px 200px at 100% 0%,rgba(79,182,224,.25),transparent 70%),
+      radial-gradient(300px 200px at 0% 100%,rgba(223,70,97,.15),transparent 70%); pointer-events:none; }
+  .header-row { display:flex; align-items:center; justify-content:space-between; gap:24px; position:relative; z-index:1; flex-wrap:wrap; }
+  .brand { display:flex; align-items:center; gap:14px; }
+  .logo { width:44px; height:44px; background:linear-gradient(135deg,var(--coral),#b51b32); border-radius:10px;
+    display:grid; place-items:center; font-weight:900; font-size:22px; box-shadow:0 4px 14px rgba(223,70,97,.4); }
+  .brand-text .name { font-weight:700; font-size:18px; letter-spacing:.5px; text-transform:lowercase; }
+  .brand-text .sub { font-size:12px; opacity:.75; letter-spacing:1.4px; text-transform:uppercase; }
+  .header h1 { font-size:clamp(26px,4vw,38px); font-weight:700; margin:14px 0 4px; letter-spacing:-.5px; line-height:1.1; position:relative; z-index:1; }
+  .header h1 .accent { color:var(--sky-light); display:block; font-weight:400; font-size:.62em; margin-top:6px; }
+  .meta { font-size:13px; color:rgba(255,255,255,.72); margin-top:12px; display:flex; gap:18px; flex-wrap:wrap; position:relative; z-index:1; }
+  .meta strong { color:#fff; font-weight:600; }
+  .pill { background:linear-gradient(135deg,#a8341f,var(--orange)); color:#fff; padding:12px 18px; border-radius:12px;
+    font-weight:700; font-size:13px; display:flex; align-items:center; gap:10px; box-shadow:0 4px 14px rgba(255,130,0,.32); }
+  .pill .icon { font-size:18px; }
+  nav { position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; gap:6px; background:rgba(245,248,251,.86);
+    backdrop-filter:blur(10px); padding:10px; margin:18px 0 0; border:1px solid rgba(227,232,239,.85); border-radius:14px; box-shadow:var(--shadow-sm); }
+  nav a { color:var(--muted); text-decoration:none; padding:8px 12px; border-radius:9px; font-size:12px; font-weight:700; transition:all .2s; }
+  nav a:hover { background:#fff; color:var(--navy); box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .big-picture { background:var(--card); border-radius:14px; padding:22px 28px; margin-top:22px; display:flex; gap:22px;
+    align-items:center; border-left:5px solid var(--orange); box-shadow:var(--shadow-md); }
+  .big-picture .icon-box { width:56px; height:56px; background:linear-gradient(135deg,var(--orange),var(--gold)); border-radius:14px;
+    display:grid; place-items:center; color:#fff; font-size:26px; flex-shrink:0; box-shadow:0 4px 14px rgba(255,130,0,.32); }
+  .big-picture h3 { margin:0 0 4px; color:var(--navy); font-size:14px; letter-spacing:2px; text-transform:uppercase; font-weight:700; }
+  .big-picture p { margin:0; color:var(--ink); font-size:15px; line-height:1.55; }
+  .big-picture p strong { color:var(--navy); }
+  section { margin-top:24px; scroll-margin-top:80px; }
+  .panel { background:var(--card); border-radius:14px; padding:26px; box-shadow:var(--shadow-md); border:1px solid rgba(227,232,239,.9); position:relative; overflow:hidden; }
+  .panel.accent { border-left:5px solid var(--sky); }
+  .panel.warn-panel { border-left:5px solid var(--coral); }
+  .panel.good-panel { border-left:5px solid var(--teal); }
+  .panel h2 { font-size:14px; font-weight:700; color:var(--navy); letter-spacing:1.8px; text-transform:uppercase; margin:0 0 14px; }
+  .panel h3 { color:var(--navy); font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:1.4px; margin:24px 0 10px; }
+  .panel p { font-size:14px; color:var(--ink); margin:8px 0; }
+  .panel p.small { font-size:12.5px; color:var(--muted); margin:0 0 14px; line-height:1.5; }
+  .takeaway,.warn { border-radius:10px; padding:15px 17px; margin-top:16px; font-size:13.5px; line-height:1.6; }
+  .takeaway { background:linear-gradient(135deg,rgba(79,182,224,.08),rgba(0,164,153,.06)); border-left:3px solid var(--sky); }
+  .warn { background:linear-gradient(135deg,rgba(223,70,97,.08),rgba(255,130,0,.04)); border-left:3px solid var(--coral); }
+  .takeaway strong,.warn strong { color:var(--navy); }
+  .kpi-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-top:18px; }
+  .kpi { background:var(--card); border-radius:14px; padding:22px 20px; box-shadow:var(--shadow-md);
+    transition:transform .25s,box-shadow .25s; position:relative; overflow:hidden; border:1px solid rgba(227,232,239,.88); --accent:var(--sky); }
+  .kpi.bad { --accent:var(--coral); } .kpi.good { --accent:var(--teal); } .kpi.navy { --accent:var(--navy); } .kpi.orange { --accent:var(--orange); }
+  .kpi:hover { transform:translateY(-4px); box-shadow:var(--shadow-lg); }
+  .kpi::after { content:''; position:absolute; bottom:0; left:0; right:0; height:3px; background:var(--accent); transform:scaleX(0); transform-origin:left; transition:transform .35s; }
+  .kpi:hover::after { transform:scaleX(1); }
+  .kpi-label { font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:1.5px; min-height:28px; }
+  .kpi-value { font-size:36px; font-weight:700; letter-spacing:-1.4px; color:var(--accent); line-height:1; margin-top:12px; font-variant-numeric:tabular-nums; }
+  .kpi-sub { margin-top:12px; font-size:12px; font-weight:600; color:var(--muted); line-height:1.4; }
+  .chart-wrap { position:relative; height:360px; margin:16px 0; }
+  .chart-wrap.short { height:300px; }
+  table { width:100%; border-collapse:collapse; margin:14px 0 6px; font-size:13px; font-variant-numeric:tabular-nums; overflow:hidden; border-radius:10px; }
+  thead th { background:#fafbfd; color:var(--muted); text-align:left; padding:11px 13px; font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:1px; border-bottom:1px solid var(--line); }
+  tbody td { padding:11px 13px; border-bottom:1px solid var(--line); }
+  tbody tr:hover { background:rgba(79,182,224,.06); }
+  td.num,th.num { text-align:right; }
+  td.bad { color:var(--coral); font-weight:700; } td.good { color:var(--teal); font-weight:700; }
+  .two-card { display:grid; grid-template-columns:repeat(2,1fr); gap:14px; margin-top:14px; }
+  .road-card { background:#fff; border:1px solid rgba(227,232,239,.85); border-radius:12px; padding:18px; box-shadow:var(--shadow-sm); border-top:3px solid var(--coral); }
+  .road-card .num { display:inline-block; width:28px; height:28px; border-radius:50%; background:var(--coral); color:#fff; text-align:center; line-height:28px; font-weight:800; font-size:13px; margin-bottom:8px; box-shadow:0 2px 8px rgba(223,70,97,.35); }
+  .road-card h4 { margin:0 0 6px; color:var(--navy); font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:1px; }
+  .road-card p { margin:0; font-size:13px; color:var(--ink); line-height:1.5; }
+  .file-list { margin:12px 0 0; padding-left:0; list-style:none; font-size:13px; }
+  .file-list li { padding:8px 12px; margin:4px 0; background:#fafbfd; border-radius:8px; font-family:'Consolas','Monaco',monospace; font-size:12.5px; color:var(--ink); border-left:3px solid var(--sky); overflow-wrap:anywhere; }
+  .footer { margin-top:28px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; font-size:11px; color:var(--muted); }
+  .footer-logo { display:flex; align-items:center; gap:8px; font-weight:700; color:var(--navy); }
+  .footer-logo-mark { width:24px; height:24px; border-radius:6px; background:linear-gradient(135deg,var(--coral),#b51b32); display:grid; place-items:center; color:#fff; font-weight:900; font-size:13px; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+  .kpi { animation:fadeUp .6s ease both; }
+  .kpi:nth-child(1){animation-delay:.05s} .kpi:nth-child(2){animation-delay:.12s} .kpi:nth-child(3){animation-delay:.19s} .kpi:nth-child(4){animation-delay:.26s}
+  @media (max-width:980px) { .kpi-grid { grid-template-columns:repeat(2,1fr)!important; } .two-card { grid-template-columns:1fr; } }
+  @media (max-width:560px) { .kpi-grid { grid-template-columns:1fr!important; } .container { padding:16px 12px 32px; } nav { position:relative; } }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header class="header">
+    <div class="header-row">
+      <div class="brand">
+        <div class="logo">m</div>
+        <div class="brand-text"><div class="name">midmark</div><div class="sub">Sales Operations</div></div>
+      </div>
+      <div class="pill"><span class="icon">⚠</span> CAUTION — DIAGNOSTIC, NOT A FORECAST</div>
+    </div>
+    <h1>Salesforce close dates vs invoiced demand
+      <span class="accent">How well do opportunity close dates time Medical Tables sales?</span></h1>
+    <div class="meta">
+      <span><strong>Author</strong> Cody Guyer</span>
+      <span><strong>Generated</strong> 2026-06-03</span>
+      <span><strong>Scope</strong> D100 / Medical Tables</span>
+      <span><strong>Window</strong> Jan 2022 – May 2026 (n=53 months)</span>
+    </div>
+  </header>
+
+  <nav>
+    <a href="#tldr">TL;DR</a><a href="#roadblocks">Two roadblocks</a><a href="#coverage">Coverage</a>
+    <a href="#overlay">Shape overlay</a><a href="#correlation">Correlation</a><a href="#lag">Lag sweep</a>
+    <a href="#persku">By SKU</a><a href="#howto">How to read this</a><a href="#bottom">Bottom line</a><a href="#more">More</a>
+  </nav>
+
+  <div class="big-picture" id="tldr">
+    <div class="icon-box">∿</div>
+    <div>
+      <h3>The short version</h3>
+      <p>Over the 53 months where both datasets exist (Jan 2022 – May 2026), Salesforce
+      closed-won units equal only <strong>32%</strong> of invoiced Medical Tables units,
+      and the month-to-month relationship is <strong>no usable timing signal</strong> (contemporaneous
+      r = <strong>-0.13</strong>, 95% CI -0.39 to +0.14). No lag makes it materially better.
+      <strong>Close dates are not a reliable way to time monthly demand</strong> — two structural
+      roadblocks explain why.</p>
+    </div>
+  </div>
+
+  <section><div class="kpi-grid">
+    <div class="kpi orange">
+      <div class="kpi-label">SF coverage of demand</div>
+      <div class="kpi-value">32%</div>
+      <div class="kpi-sub">closed-won units &divide; invoiced units. The rest is flow business &amp; uncaptured project work.</div>
+    </div>
+    <div class="kpi bad">
+      <div class="kpi-label">Same-month correlation</div>
+      <div class="kpi-value">-0.13</div>
+      <div class="kpi-sub">Pearson, n=53. 95% CI -0.39 to +0.14. Differenced: -0.21.</div>
+    </div>
+    <div class="kpi navy">
+      <div class="kpi-label">Best lag (closes lead)</div>
+      <div class="kpi-value">L=2</div>
+      <div class="kpi-sub">r=+0.24 — descriptive only; 7 lags tested.</div>
+    </div>
+    <div class="kpi navy">
+      <div class="kpi-label">Sample size</div>
+      <div class="kpi-value">53</div>
+      <div class="kpi-sub">monthly points — small; confidence intervals are wide.</div>
+    </div>
+  </div></section>
+
+  <section id="roadblocks"><div class="panel warn-panel">
+    <h2>Why this is hard — two structural roadblocks</h2>
+    <p class="small">These are properties of our data, not of the analysis. They cap how much any
+      close-date signal can ever tell us about invoiced timing.</p>
+    <div class="two-card">
+      <div class="road-card">
+        <div class="num">1</div>
+        <h4>Project vs flow business</h4>
+        <p>Invoiced demand blends <strong>project</strong> business (which shows up as Salesforce
+        opportunities) with <strong>flow / transactional</strong> business (which never does). We
+        can't split an invoiced month into project vs flow, so an opportunity signal can explain
+        at most the project slice — here about <strong>32%</strong> of units.</p>
+      </div>
+      <div class="road-card">
+        <div class="num">2</div>
+        <h4>No opportunity-to-invoice key</h4>
+        <p>Nothing in our systems ties an opportunity's close date to the order, shipment, or
+        invoice it eventually becomes. We can't verify, deal by deal, when a close turns into
+        revenue — so an <strong>aggregate monthly correlation is the only available lens</strong>,
+        and at this sample size it is a blunt one.</p>
+      </div>
+    </div>
+  </div></section>
+
+  <section id="coverage"><div class="panel accent">
+    <h2>Coverage — how much of demand Salesforce even touches</h2>
+    <p class="small">Invoiced units vs Salesforce closed-won units, by month, in raw units. The gap
+      is the point: most invoiced volume never appears as a won opportunity.</p>
+    <div class="chart-wrap"><canvas id="chCoverage"></canvas></div>
+    <div class="takeaway"><strong>Read:</strong> Salesforce closed-won units run far below invoiced
+      units every month. Even a perfect close-date signal could only ever time the ~32% of
+      demand that flows through opportunities.</div>
+  </div></section>
+
+  <section id="overlay"><div class="panel accent">
+    <h2>Shape overlay — do the two series move together?</h2>
+    <p class="small">Both series indexed to their own average = 100 (levels aren't comparable, so we
+      compare shape). Dashed lines are 3-month rolling averages to cut noise.</p>
+    <div class="chart-wrap"><canvas id="chOverlay"></canvas></div>
+    <div class="takeaway"><strong>Read:</strong> If close dates timed demand, these lines would rise
+      and fall together. Judge the shape, not the smoothed dashed lines (smoothing inflates apparent
+      agreement and is shown for readability only).</div>
+  </div></section>
+
+  <section id="correlation"><div class="panel accent">
+    <h2>Same-month correlation</h2>
+    <table>
+      <thead><tr><th>Measure</th><th class="num">On levels</th><th class="num">On month-over-month change</th></tr></thead>
+      <tbody>
+        <tr><td>Pearson r</td><td class="num">-0.13</td><td class="num">-0.21</td></tr>
+        <tr><td>95% CI</td><td class="num">-0.39 to +0.14</td><td class="num">-0.46 to +0.07</td></tr>
+        <tr><td>Spearman &rho;</td><td class="num">-0.06</td><td class="num">-0.09</td></tr>
+        <tr><td>n (months)</td><td class="num">53</td><td class="num">52</td></tr>
+      </tbody>
+    </table>
+    <div class="takeaway"><strong>Read:</strong> The first-difference column is the honest robustness
+      check — two seasonal series can look correlated on levels by sharing a calendar, not a cause. If
+      the level correlation collapses once we compare month-over-month <em>changes</em>, the apparent
+      link was mostly shared seasonality.</div>
+  </div></section>
+
+  <section id="lag"><div class="panel accent">
+    <h2>Lag sweep — do closes lead invoices at a stable interval?</h2>
+    <p class="small">Shift Salesforce closes forward 0–6 months and re-correlate. A usable timing signal
+      would show a clear, stable peak at some positive lag. The shaded band is the "indistinguishable
+      from noise" zone (correlation below it isn't statistically meaningful at this sample size).</p>
+    <div class="chart-wrap short"><canvas id="chLag"></canvas></div>
+    <div class="takeaway"><strong>Read:</strong> No strong, stable, forward peak that clears the noise
+      band means close dates don't reliably lead invoiced volume by any fixed number of months.</div>
+  </div></section>
+
+  <section id="persku"><div class="panel accent">
+    <h2>By SKU — is it any better deal-by-deal?</h2>
+    <p class="small">Same-month Pearson r per Medical Tables SKU over the window (626 variants rolled to
+      626). Coverage = SF closed-won &divide; invoiced units. Blank r = too few overlapping months to compute.</p>
+    <table id="tblSku"><thead><tr>
+      <th>SKU</th><th class="num">Months</th><th class="num">Same-month r</th>
+      <th class="num">Coverage</th><th class="num">Invoiced units</th><th class="num">SF won units</th>
+    </tr></thead><tbody></tbody></table>
+    <div class="takeaway"><strong>Read:</strong> Correlations stay weak and noisy SKU by SKU, and
+      coverage is low across the board — the aggregate story isn't hiding a clean per-SKU signal.
+      SF-only codes with no actuals match (excluded): 203, 95, 9A600001, 9A600002, 9A615001, 9A638001, 9A643001, 9A645001, PMXX.</div>
+  </div></section>
+
+  <section id="howto"><div class="panel warn-panel">
+    <h2>How to read this — and what it can't say</h2>
+    <p>• <strong>Small sample.</strong> 53 months is thin. Confidence intervals are wide; one or
+      two unusual months can move the correlation a lot.</p>
+    <p>• <strong>The lag sweep is descriptive.</strong> Trying 7 lags and reporting the best is 7 chances
+      at a "peak" — read the whole curve's shape, not the single highest bar.</p>
+    <p>• <strong>Correlation isn't causation.</strong> Both series tend to rise into selling season, so they
+      can move together with no close→invoice link at all. The month-over-month column guards against this.</p>
+    <p>• <strong>We did not seasonally adjust.</strong> With only ~4 years of data you can't
+      estimate 12 monthly seasonal factors without overfitting — and doing so would erase the very signal
+      we're testing. The 3-month rolling lines are a milder noise reducer (and are not significance-tested).</p>
+  </div></section>
+
+  <section id="bottom"><div class="panel good-panel">
+    <h2>Bottom line</h2>
+    <p>For D100 Medical Tables, Salesforce opportunity close dates are <strong>no usable timing signal</strong> for timing
+      monthly invoiced demand. They cover only ~32% of units, can't be tied to invoices deal-by-deal,
+      and don't show a stable lead-time relationship. Treat them as soft context — not as a driver of the
+      monthly forecast.</p>
+    <p class="small">Revisit if (a) the overlap window grows past ~3–4 years, or (b) an opportunity→order/invoice
+      key becomes available, which would unlock the transaction-level analysis this report can't do today.</p>
+  </div></section>
+
+  <section id="more"><div class="panel">
+    <h2>Where to find more</h2>
+    <ul class="file-list">
+      <li><strong>Build script</strong> diagnostics/2026-06_sf_close_vs_sales_correlation/build_correlation_report.py</li>
+      <li><strong>Monthly series</strong> diagnostics/2026-06_sf_close_vs_sales_correlation/data/monthly_series.csv</li>
+      <li><strong>Lag table</strong> diagnostics/2026-06_sf_close_vs_sales_correlation/data/lag_table.csv</li>
+      <li><strong>Per-SKU correlation</strong> diagnostics/2026-06_sf_close_vs_sales_correlation/data/per_sku_correlation.csv</li>
+      <li><strong>Sources</strong> dbo.fact_salesforce_closed_opportunities_raw · dbo.fact_actuals_monthly · dbo.dim_product</li>
+      <li><strong>Companion (timing accuracy)</strong> diagnostics/2026-05_sf_pipeline_significance/sf_pipeline_significance.html</li>
+    </ul>
+  </div></section>
+
+  <div class="footer">
+    <div class="footer-logo"><div class="footer-logo-mark">m</div> Midmark Sales Operations</div>
+    <div>Generated 2026-06-03 · SF close dates vs invoiced demand correlation · D100 Medical Tables</div>
+  </div>
+</div>
+
+<script>
+const D = {"months": ["2022-01", "2022-02", "2022-03", "2022-04", "2022-05", "2022-06", "2022-07", "2022-08", "2022-09", "2022-10", "2022-11", "2022-12", "2023-01", "2023-02", "2023-03", "2023-04", "2023-05", "2023-06", "2023-07", "2023-08", "2023-09", "2023-10", "2023-11", "2023-12", "2024-01", "2024-02", "2024-03", "2024-04", "2024-05", "2024-06", "2024-07", "2024-08", "2024-09", "2024-10", "2024-11", "2024-12", "2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05"], "sf_raw": [1944.0, 747.0, 1301.0, 1285.0, 1590.0, 1465.0, 1373.0, 1605.0, 1293.0, 1538.0, 1124.0, 574.0, 1546.0, 1193.0, 1861.0, 1579.0, 1957.0, 1380.0, 1934.0, 1697.0, 1254.0, 1399.0, 1274.0, 774.0, 1546.0, 876.0, 933.0, 1693.0, 2472.0, 1579.0, 1755.0, 1839.0, 2062.0, 1647.0, 979.0, 1044.0, 1514.0, 1205.0, 1314.0, 1567.0, 1798.0, 1627.0, 1594.0, 1567.0, 1728.0, 2058.0, 1066.0, 679.0, 2083.0, 1254.0, 1270.0, 2872.0, 2519.0], "inv_raw": [3939.0, 5262.0, 6093.0, 5394.0, 5596.0, 5516.0, 5203.0, 6099.0, 4667.0, 5114.0, 5338.0, 6040.0, 3982.0, 5172.0, 5638.0, 4365.0, 4910.0, 5216.0, 4941.0, 5732.0, 4793.0, 4366.0, 4167.0, 4320.0, 4067.0, 4336.0, 4150.0, 4553.0, 4261.0, 3891.0, 5018.0, 4725.0, 4766.0, 5014.0, 3643.0, 4969.0, 3075.0, 4373.0, 4375.0, 4290.0, 4659.0, 4725.0, 4932.0, 4773.0, 4222.0, 5016.0, 4417.0, 4912.0, 3321.0, 3750.0, 4690.0, 4502.0, 4333.0], "sf_idx": [129.1, 49.6, 86.4, 85.3, 105.6, 97.3, 91.2, 106.6, 85.8, 102.1, 74.6, 38.1, 102.6, 79.2, 123.6, 104.8, 129.9, 91.6, 128.4, 112.7, 83.3, 92.9, 84.6, 51.4, 102.6, 58.2, 61.9, 112.4, 164.1, 104.8, 116.5, 122.1, 136.9, 109.4, 65.0, 69.3, 100.5, 80.0, 87.2, 104.0, 119.4, 108.0, 105.8, 104.0, 114.7, 136.6, 70.8, 45.1, 138.3, 83.3, 84.3, 190.7, 167.2], "inv_idx": [83.6, 111.7, 129.4, 114.5, 118.8, 117.1, 110.5, 129.5, 99.1, 108.6, 113.3, 128.2, 84.5, 109.8, 119.7, 92.7, 104.3, 110.7, 104.9, 121.7, 101.8, 92.7, 88.5, 91.7, 86.4, 92.1, 88.1, 96.7, 90.5, 82.6, 106.5, 100.3, 101.2, 106.5, 77.3, 105.5, 65.3, 92.8, 92.9, 91.1, 98.9, 100.3, 104.7, 101.3, 89.6, 106.5, 93.8, 104.3, 70.5, 79.6, 99.6, 95.6, 92.0], "sf_roll": [null, null, 88.3, 73.8, 92.4, 96.0, 98.0, 98.3, 94.5, 98.2, 87.5, 71.6, 71.8, 73.3, 101.8, 102.5, 119.4, 108.8, 116.7, 110.9, 108.1, 96.3, 86.9, 76.3, 79.5, 70.7, 74.3, 77.5, 112.8, 127.1, 128.5, 114.5, 125.2, 122.8, 103.8, 81.2, 78.3, 83.3, 89.3, 90.4, 103.6, 110.5, 111.1, 106.0, 108.2, 118.5, 107.4, 84.2, 84.7, 88.9, 102.0, 119.4, 147.4], "inv_roll": [null, null, 108.2, 118.5, 120.9, 116.8, 115.5, 119.0, 113.0, 112.4, 107.0, 116.7, 108.7, 107.5, 104.7, 107.4, 105.5, 102.6, 106.6, 112.5, 109.5, 105.4, 94.3, 91.0, 88.8, 90.0, 88.8, 92.3, 91.8, 89.9, 93.2, 96.5, 102.7, 102.7, 95.0, 96.4, 82.7, 87.9, 83.7, 92.3, 94.3, 96.8, 101.3, 102.1, 98.6, 99.2, 96.6, 101.5, 89.5, 84.8, 83.2, 91.6, 95.7], "lag": [{"lag": 0, "n": 53, "pearson_r": -0.135, "crit_r": 0.271}, {"lag": 1, "n": 52, "pearson_r": 0.012, "crit_r": 0.273}, {"lag": 2, "n": 51, "pearson_r": 0.241, "crit_r": 0.276}, {"lag": 3, "n": 50, "pearson_r": -0.037, "crit_r": 0.279}, {"lag": 4, "n": 49, "pearson_r": -0.14, "crit_r": 0.282}, {"lag": 5, "n": 48, "pearson_r": -0.066, "crit_r": 0.285}, {"lag": 6, "n": 47, "pearson_r": -0.319, "crit_r": 0.288}], "per_sku": [{"sku": "204", "n": 53, "pearson_r": -0.1, "coverage_pct": 14.0, "sf_units": 16235.0, "invoiced_units": 115629.0, "in_both": true}, {"sku": "224", "n": 53, "pearson_r": -0.03, "coverage_pct": 29.0, "sf_units": 12877.0, "invoiced_units": 44936.0, "in_both": true}, {"sku": "626", "n": 53, "pearson_r": 0.25, "coverage_pct": 74.0, "sf_units": 23338.0, "invoiced_units": 31473.0, "in_both": true}, {"sku": "225", "n": 53, "pearson_r": 0.1, "coverage_pct": 44.0, "sf_units": 10423.0, "invoiced_units": 23647.0, "in_both": true}, {"sku": "103/203", "n": 0, "pearson_r": null, "coverage_pct": 0.0, "sf_units": 0.0, "invoiced_units": 7578.0, "in_both": false}, {"sku": "630", "n": 53, "pearson_r": 0.17, "coverage_pct": 47.0, "sf_units": 3391.0, "invoiced_units": 7230.0, "in_both": true}, {"sku": "230", "n": 53, "pearson_r": 0.23, "coverage_pct": 24.0, "sf_units": 1637.0, "invoiced_units": 6760.0, "in_both": true}, {"sku": "647", "n": 51, "pearson_r": 0.2, "coverage_pct": 24.0, "sf_units": 888.0, "invoiced_units": 3692.0, "in_both": true}, {"sku": "641", "n": 53, "pearson_r": 0.11, "coverage_pct": 43.0, "sf_units": 1569.0, "invoiced_units": 3642.0, "in_both": true}, {"sku": "640", "n": 42, "pearson_r": 0.08, "coverage_pct": 12.0, "sf_units": 350.0, "invoiced_units": 2907.0, "in_both": true}, {"sku": "244", "n": 48, "pearson_r": 0.0, "coverage_pct": 37.0, "sf_units": 398.0, "invoiced_units": 1083.0, "in_both": true}, {"sku": "631", "n": 12, "pearson_r": 0.27, "coverage_pct": 69.0, "sf_units": 422.0, "invoiced_units": 614.0, "in_both": true}, {"sku": "646", "n": 7, "pearson_r": null, "coverage_pct": 3.0, "sf_units": 14.0, "invoiced_units": 430.0, "in_both": true}, {"sku": "203", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 440.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "95", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 530.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "9A600001", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 1143.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "9A600002", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 5638.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "9A615001", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 124.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "9A638001", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 72.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "9A643001", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 16.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "9A645001", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 179.0, "invoiced_units": 0.0, "in_both": false}, {"sku": "PMXX", "n": 0, "pearson_r": null, "coverage_pct": null, "sf_units": 143.0, "invoiced_units": 0.0, "in_both": false}]};
+const NAVY='#0E2A47', MMBLUE='#236192', SKY='#4FB6E0', CORAL='#DF4661', TEAL='#00A499', ORANGE='#FF8200', MUTED='#5b6b80';
+Chart.defaults.font.family = "'Century Gothic','Segoe UI',Arial,sans-serif";
+Chart.defaults.color = MUTED;
+
+new Chart(document.getElementById('chCoverage'), {
+  type:'bar',
+  data:{ labels:D.months, datasets:[
+    { label:'Invoiced units', data:D.inv_raw, backgroundColor:'rgba(35,97,146,.85)', borderRadius:3 },
+    { label:'SF closed-won units', data:D.sf_raw, backgroundColor:'rgba(255,130,0,.85)', borderRadius:3 }
+  ]},
+  options:{ responsive:true, maintainAspectRatio:false,
+    plugins:{ legend:{ position:'top' } },
+    scales:{ x:{ ticks:{ maxRotation:90, minRotation:45, autoSkip:true, maxTicksLimit:18 }, grid:{ display:false } },
+              y:{ beginAtZero:true, title:{ display:true, text:'units / month' } } } }
+});
+
+new Chart(document.getElementById('chOverlay'), {
+  type:'line',
+  data:{ labels:D.months, datasets:[
+    { label:'Invoiced (index=100)', data:D.inv_idx, borderColor:MMBLUE, backgroundColor:'transparent', borderWidth:2, pointRadius:2, spanGaps:false, tension:.25 },
+    { label:'SF closed-won (index=100)', data:D.sf_idx, borderColor:ORANGE, backgroundColor:'transparent', borderWidth:2, pointRadius:2, spanGaps:false, tension:.25 },
+    { label:'Invoiced 3-mo avg', data:D.inv_roll, borderColor:MMBLUE, borderDash:[6,4], borderWidth:1.5, pointRadius:0, spanGaps:false, tension:.3 },
+    { label:'SF 3-mo avg', data:D.sf_roll, borderColor:ORANGE, borderDash:[6,4], borderWidth:1.5, pointRadius:0, spanGaps:false, tension:.3 }
+  ]},
+  options:{ responsive:true, maintainAspectRatio:false,
+    plugins:{ legend:{ position:'top' } },
+    scales:{ x:{ ticks:{ maxRotation:90, minRotation:45, autoSkip:true, maxTicksLimit:18 }, grid:{ display:false } },
+              y:{ title:{ display:true, text:'index (own mean = 100)' } } } }
+});
+
+(function(){
+  const lag = D.lag;
+  const labels = lag.map(r => 'L='+r.lag);
+  const rvals = lag.map(r => r.pearson_r);
+  const crit  = lag.map(r => r.crit_r);
+  const critNeg = crit.map(v => v==null?null:-v);
+  new Chart(document.getElementById('chLag'), {
+    data:{ labels:labels, datasets:[
+      { type:'bar', label:'Pearson r (SF shifted forward L months)', data:rvals,
+         backgroundColor: rvals.map(v => v===Math.max(...rvals.filter(x=>x!=null)) ? 'rgba(0,164,153,.9)':'rgba(35,97,146,.75)'),
+         borderRadius:3, order:2 },
+      { type:'line', label:'+noise threshold', data:crit, borderColor:CORAL, borderDash:[5,4], borderWidth:1.5, pointRadius:0, fill:false, order:1 },
+      { type:'line', label:'-noise threshold', data:critNeg, borderColor:CORAL, borderDash:[5,4], borderWidth:1.5, pointRadius:0, fill:false, order:1 }
+    ]},
+    options:{ responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ position:'top' },
+        tooltip:{ callbacks:{ afterLabel:(c)=> 'n='+lag[c.dataIndex].n } } },
+      scales:{ y:{ suggestedMin:-0.4, suggestedMax:1, title:{ display:true, text:'correlation' } } } }
+  });
+})();
+
+(function(){
+  const tb = document.querySelector('#tblSku tbody');
+  D.per_sku.forEach(row => {
+    const tr = document.createElement('tr');
+    const rTxt = (row.pearson_r==null || isNaN(row.pearson_r)) ? '<span style="color:#9aa7b8">—</span>'
+       : (row.pearson_r>=0?'+':'') + Number(row.pearson_r).toFixed(2);
+    const rClass = (row.pearson_r==null||isNaN(row.pearson_r)) ? '' : (Math.abs(row.pearson_r)>=0.5 ? 'good' : 'bad');
+    const cov = (row.coverage_pct==null||isNaN(row.coverage_pct)) ? '—' : Math.round(row.coverage_pct)+'%';
+    tr.innerHTML = `<td><strong>${row.sku}</strong></td>`
+      + `<td class="num">${row.n}</td>`
+      + `<td class="num ${rClass}">${rTxt}</td>`
+      + `<td class="num">${cov}</td>`
+      + `<td class="num">${row.invoiced_units==null?'—':Number(row.invoiced_units).toLocaleString()}</td>`
+      + `<td class="num">${row.sf_units==null?'—':Number(row.sf_units).toLocaleString()}</td>`;
+    tb.appendChild(tr);
+  });
+})();
+</script>
+</body>
+</html>

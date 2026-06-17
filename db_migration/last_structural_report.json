@@ -1,0 +1,26 @@
+[
+  {
+    "change": "DEFAULT app_user.is_active = true",
+    "status": "applied"
+  },
+  {
+    "change": "DEFAULT dim_business_unit.is_active = true",
+    "status": "applied"
+  },
+  {
+    "change": "DEFAULT dim_guardrail_policy.is_active = true",
+    "status": "applied"
+  },
+  {
+    "change": "DEFAULT dim_product.is_active = true",
+    "status": "applied"
+  },
+  {
+    "change": "DEFAULT fact_pipeline_stage_run.is_subset_run = false",
+    "status": "applied"
+  },
+  {
+    "change": "DEFAULT product_bu_map.is_primary = false",
+    "status": "applied"
+  }
+]

@@ -1,6 +1,6 @@
 {
-  "run_id": "RUN_20260505_020800Z_PROD_ASEPSIS_PATCH",
-  "row_count": 4,
-  "load_batch_id": "07701392-61a1-4559-ad5d-699a8086bab2",
+  "run_id": "PGTEST_RUN_20260610",
+  "row_count": 270,
+  "load_batch_id": "9c279341-59da-41aa-975d-84d23fa2fff7",
   "order_file": "order_search_summary.parquet"
 }

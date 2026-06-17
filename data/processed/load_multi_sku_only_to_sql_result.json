@@ -1,14 +1,14 @@
 {
-  "load_batch_id": "b3516633-533d-401e-a518-184e5553fdd8",
-  "run_id": "RUN_20260505_020800Z_PROD_ASEPSIS_PATCH",
+  "load_batch_id": "fa8d5cd7-2cde-49da-828d-74ba7ec82d90",
+  "run_id": "PGTEST_RUN_20260610",
   "scope": "multi_sku_only",
   "source_multi_file": "multi_sku_parquet",
   "rowcounts": {
-    "model_summary": 4,
-    "recommended_summary": 4,
-    "model_rankings": 80,
-    "holdout": 960,
-    "holdout_detail": 1328,
-    "skipped_products": 0
+    "model_summary": 270,
+    "recommended_summary": 270,
+    "model_rankings": 3928,
+    "holdout": 40442,
+    "holdout_detail": 57784,
+    "skipped_products": 120
   }
 }

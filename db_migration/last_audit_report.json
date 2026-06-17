@@ -1,0 +1,1059 @@
+[
+  {
+    "object": "app_business_day",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 248,
+      "xor": 13951641476428962740,
+      "sum": 1609706211913532164
+    },
+    "postgres": {
+      "rows": 248,
+      "xor": 13951641476428962740,
+      "sum": 1609706211913532164
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_forecast_change_log",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 66,
+      "xor": 9333599906890945736,
+      "sum": 4268574361168856782
+    },
+    "postgres": {
+      "rows": 66,
+      "xor": 9333599906890945736,
+      "sum": 4268574361168856782
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_forecast_draft_header",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 20,
+      "xor": 1001044990859072563,
+      "sum": 8291881872092676513
+    },
+    "postgres": {
+      "rows": 20,
+      "xor": 1001044990859072563,
+      "sum": 8291881872092676513
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_forecast_draft_line",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 51,
+      "xor": 10143956959539643965,
+      "sum": 5738418435821408323
+    },
+    "postgres": {
+      "rows": 51,
+      "xor": 10143956959539643965,
+      "sum": 5738418435821408323
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_forecast_submission_header",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 15,
+      "xor": 12932562238373342092,
+      "sum": 11650658278798636798
+    },
+    "postgres": {
+      "rows": 15,
+      "xor": 12932562238373342092,
+      "sum": 11650658278798636798
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_forecast_submission_line",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 63,
+      "xor": 2134210216933381704,
+      "sum": 2419200604831384882
+    },
+    "postgres": {
+      "rows": 63,
+      "xor": 2134210216933381704,
+      "sum": 2419200604831384882
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_metric_monthly_snapshot",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "postgres": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_refresh_job_run",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "postgres": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_user",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 5,
+      "xor": 15907352469041566010,
+      "sum": 11597142647843347000
+    },
+    "postgres": {
+      "rows": 5,
+      "xor": 15907352469041566010,
+      "sum": 11597142647843347000
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "app_user_scope",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 7,
+      "xor": 15345657672224019616,
+      "sum": 13847865910472148438
+    },
+    "postgres": {
+      "rows": 7,
+      "xor": 15345657672224019616,
+      "sum": 13847865910472148438
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "dim_business_unit",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 4,
+      "xor": 1606685368247088511,
+      "sum": 17567468139591707691
+    },
+    "postgres": {
+      "rows": 4,
+      "xor": 1606685368247088511,
+      "sum": 17567468139591707691
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "dim_forecast_run",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 567,
+      "xor": 6398840297782133439,
+      "sum": 15144726971946161931
+    },
+    "postgres": {
+      "rows": 567,
+      "xor": 6398840297782133439,
+      "sum": 15144726971946161931
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "dim_guardrail_policy",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 1,
+      "xor": 18434929371229801439,
+      "sum": 18434929371229801439
+    },
+    "postgres": {
+      "rows": 1,
+      "xor": 18434929371229801439,
+      "sum": 18434929371229801439
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "dim_product",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 245,
+      "xor": 2327722537361178898,
+      "sum": 9376307077210412466
+    },
+    "postgres": {
+      "rows": 245,
+      "xor": 2327722537361178898,
+      "sum": 9376307077210412466
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "dim_product_bu_attributes",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 269,
+      "xor": 6074937373476451221,
+      "sum": 13334923689469558659
+    },
+    "postgres": {
+      "rows": 269,
+      "xor": 6074937373476451221,
+      "sum": 13334923689469558659
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "etl_load_audit",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 314,
+      "xor": 117595148820451734,
+      "sum": 10460233652501489204
+    },
+    "postgres": {
+      "rows": 314,
+      "xor": 117595148820451734,
+      "sum": 10460233652501489204
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "etl_project_flow_bookings_runs",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 9,
+      "xor": 5886907804790365865,
+      "sum": 4264734124395935717
+    },
+    "postgres": {
+      "rows": 9,
+      "xor": 5886907804790365865,
+      "sum": 4264734124395935717
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "etl_project_flow_runs",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 1,
+      "xor": 6178693821267639894,
+      "sum": 6178693821267639894
+    },
+    "postgres": {
+      "rows": 1,
+      "xor": 6178693821267639894,
+      "sum": 6178693821267639894
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_actuals_monthly",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 16320,
+      "xor": 7371373861207234883,
+      "sum": 12227580194570394009
+    },
+    "postgres": {
+      "rows": 16320,
+      "xor": 7371373861207234883,
+      "sum": 12227580194570394009
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_bf_distributor_orders",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 840,
+      "xor": 13303901256193316935,
+      "sum": 14775269954809135461
+    },
+    "postgres": {
+      "rows": 840,
+      "xor": 13303901256193316935,
+      "sum": 14775269954809135461
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_budget_monthly",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 64735,
+      "xor": 12490989845242311767,
+      "sum": 3446770353902875365
+    },
+    "postgres": {
+      "rows": 64735,
+      "xor": 12490989845242311767,
+      "sum": 3446770353902875365
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_forecast_accuracy_trend_tableau",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 1508,
+      "xor": 6181691123231485084,
+      "sum": 15866027961917630096
+    },
+    "postgres": {
+      "rows": 1508,
+      "xor": 6181691123231485084,
+      "sum": 15866027961917630096
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_forecast_input_monthly",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 64555,
+      "xor": 14891962907276312774,
+      "sum": 5658744351640321928
+    },
+    "postgres": {
+      "rows": 64555,
+      "xor": 14891962907276312774,
+      "sum": 5658744351640321928
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_forecast_monthly",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 26395,
+      "xor": 1727558266370859276,
+      "sum": 15747299835171615176
+    },
+    "postgres": {
+      "rows": 26395,
+      "xor": 1727558266370859276,
+      "sum": 15747299835171615176
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_forecast_monthly_24mo",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 12864,
+      "xor": 11295280351532953185,
+      "sum": 13113738000497859053
+    },
+    "postgres": {
+      "rows": 12864,
+      "xor": 11295280351532953185,
+      "sum": 13113738000497859053
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_forecast_monthly_test",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 46365,
+      "xor": 16828599358764248881,
+      "sum": 11522776033437673243
+    },
+    "postgres": {
+      "rows": 46365,
+      "xor": 16828599358764248881,
+      "sum": 11522776033437673243
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_guardrail_profile",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 10,
+      "xor": 6721331978287514300,
+      "sum": 17469375443252623024
+    },
+    "postgres": {
+      "rows": 10,
+      "xor": 6721331978287514300,
+      "sum": 17469375443252623024
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_guardrail_validation_result",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 12,
+      "xor": 2093775011913339065,
+      "sum": 15837997280220588717
+    },
+    "postgres": {
+      "rows": 12,
+      "xor": 2093775011913339065,
+      "sum": 15837997280220588717
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_holdout_forecast_actuals",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 920554,
+      "xor": 15014306568951284367,
+      "sum": 16145773927390901879
+    },
+    "postgres": {
+      "rows": 920554,
+      "xor": 15014306568951284367,
+      "sum": 16145773927390901879
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_holdout_forecast_actuals_detail",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 1231113,
+      "xor": 4105513817315958454,
+      "sum": 13602861305299421442
+    },
+    "postgres": {
+      "rows": 1231113,
+      "xor": 4105513817315958454,
+      "sum": 13602861305299421442
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_marketing_forecast_raw",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 16188,
+      "xor": 16449845171419121649,
+      "sum": 16965616731305276081
+    },
+    "postgres": {
+      "rows": 16188,
+      "xor": 16449845171419121649,
+      "sum": 16965616731305276081
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_model_rankings",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 88253,
+      "xor": 576760448355563950,
+      "sum": 14762389200747328124
+    },
+    "postgres": {
+      "rows": 88253,
+      "xor": 576760448355563950,
+      "sum": 14762389200747328124
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_model_summary",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 6230,
+      "xor": 13998645263717936150,
+      "sum": 9620850126496599224
+    },
+    "postgres": {
+      "rows": 6230,
+      "xor": 13998645263717936150,
+      "sum": 9620850126496599224
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_order_search_summary",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 6801,
+      "xor": 16788327551308092675,
+      "sum": 16044294513675348177
+    },
+    "postgres": {
+      "rows": 6801,
+      "xor": 16788327551308092675,
+      "sum": 16044294513675348177
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_pipeline_stage_run",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 152,
+      "xor": 11617371418840594850,
+      "sum": 17266653859645562310
+    },
+    "postgres": {
+      "rows": 152,
+      "xor": 11617371418840594850,
+      "sum": 17266653859645562310
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_project_flow_bookings_monthly",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 240,
+      "xor": 3308593582748920465,
+      "sum": 268113059156241319
+    },
+    "postgres": {
+      "rows": 240,
+      "xor": 3308593582748920465,
+      "sum": 268113059156241319
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_project_flow_monthly",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 1530,
+      "xor": 15590272523154767873,
+      "sum": 10009854908691990301
+    },
+    "postgres": {
+      "rows": 1530,
+      "xor": 15590272523154767873,
+      "sum": 10009854908691990301
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_recommended_model_summary",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 6230,
+      "xor": 4009252091999068467,
+      "sum": 7111721106149896421
+    },
+    "postgres": {
+      "rows": 6230,
+      "xor": 4009252091999068467,
+      "sum": 7111721106149896421
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_salesforce_closed_opportunities_raw",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 89948,
+      "xor": 13311677859592270203,
+      "sum": 14567008903117146427
+    },
+    "postgres": {
+      "rows": 89948,
+      "xor": 13311677859592270203,
+      "sum": 14567008903117146427
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_salesforce_monthly_summary_raw",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 8807,
+      "xor": 9869576237052779291,
+      "sum": 14143495473793866595
+    },
+    "postgres": {
+      "rows": 8807,
+      "xor": 9869576237052779291,
+      "sum": 14143495473793866595
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_salesforce_monthly_totals_stage_4_7",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 8291,
+      "xor": 3470312538600555980,
+      "sum": 10991191620684379304
+    },
+    "postgres": {
+      "rows": 8291,
+      "xor": 3470312538600555980,
+      "sum": 10991191620684379304
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_salesforce_pipeline_snapshot_raw",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 600883,
+      "xor": 720929916641011304,
+      "sum": 9896922000044338010
+    },
+    "postgres": {
+      "rows": 600883,
+      "xor": 720929916641011304,
+      "sum": 9896922000044338010
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_sarima_order_overrides_raw",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 32,
+      "xor": 7141891804511883545,
+      "sum": 16800585661370290487
+    },
+    "postgres": {
+      "rows": 32,
+      "xor": 7141891804511883545,
+      "sum": 16800585661370290487
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_sf_product_reference_raw",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 450,
+      "xor": 10482804969235849380,
+      "sum": 9011791415646115854
+    },
+    "postgres": {
+      "rows": 450,
+      "xor": 10482804969235849380,
+      "sum": 9011791415646115854
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_shipments_scheduled_monthly",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 17688,
+      "xor": 7530266078138662067,
+      "sum": 531245997167569477
+    },
+    "postgres": {
+      "rows": 17688,
+      "xor": 7530266078138662067,
+      "sum": 531245997167569477
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_shipments_unscheduled_snapshot",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 2219,
+      "xor": 5758139436346383007,
+      "sum": 9759669026071029505
+    },
+    "postgres": {
+      "rows": 2219,
+      "xor": 5758139436346383007,
+      "sum": 9759669026071029505
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_skipped_products_raw",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 2752,
+      "xor": 17878226937526386801,
+      "sum": 5720050711299468489
+    },
+    "postgres": {
+      "rows": 2752,
+      "xor": 17878226937526386801,
+      "sum": 5720050711299468489
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_sterilizer_distributor_orders",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 288,
+      "xor": 4685137203385052251,
+      "sum": 1518068983625357857
+    },
+    "postgres": {
+      "rows": 288,
+      "xor": 4685137203385052251,
+      "sum": 1518068983625357857
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "product_bu_map",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 271,
+      "xor": 3918550505404124509,
+      "sum": 9937878631961394007
+    },
+    "postgres": {
+      "rows": 271,
+      "xor": 3918550505404124509,
+      "sum": 9937878631961394007
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "product_transition_audit",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 1392,
+      "xor": 6028233477976529897,
+      "sum": 3714421461079029117
+    },
+    "postgres": {
+      "rows": 1392,
+      "xor": 6028233477976529897,
+      "sum": 3714421461079029117
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "product_transition_map",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 28,
+      "xor": 5896501993575177299,
+      "sum": 16350327268590551349
+    },
+    "postgres": {
+      "rows": 28,
+      "xor": 5896501993575177299,
+      "sum": 16350327268590551349
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_compiled_stats_model_forecasts_export",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 26395,
+      "xor": 3273979668670941445,
+      "sum": 12545266465250736451
+    },
+    "postgres": {
+      "rows": 26395,
+      "xor": 3273979668670941445,
+      "sum": 12545266465250736451
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_consolidated_monthly_reporting",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 13080,
+      "xor": 9480775684830143317,
+      "sum": 2829058021698438041
+    },
+    "postgres": {
+      "rows": 13080,
+      "xor": 5258969842257072593,
+      "sum": 7433677768992526369
+    },
+    "rows_match": true,
+    "content_match": false,
+    "known_divergent": true
+  },
+  {
+    "object": "vw_forecast_upload_24mo",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 6240,
+      "xor": 1255990295554259487,
+      "sum": 1451025663656914357
+    },
+    "postgres": {
+      "rows": 6240,
+      "xor": 1255990295554259487,
+      "sum": 1451025663656914357
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_forecast_upload_monthly",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 8522,
+      "xor": 8467934467483477033,
+      "sum": 15158931532186216059
+    },
+    "postgres": {
+      "rows": 8522,
+      "xor": 8467934467483477033,
+      "sum": 15158931532186216059
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_forecast_workflow_latest_draft_lines",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "postgres": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_forecast_workflow_latest_submission_lines",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 2,
+      "xor": 2368726497465021235,
+      "sum": 15501239607721905203
+    },
+    "postgres": {
+      "rows": 2,
+      "xor": 2368726497465021235,
+      "sum": 15501239607721905203
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_forecast_workflow_metric_latest",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "postgres": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_latest_recommended_model_summary",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 274,
+      "xor": 9304166793518610174,
+      "sum": 12926798434739155048
+    },
+    "postgres": {
+      "rows": 274,
+      "xor": 9304166793518610174,
+      "sum": 12926798434739155048
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_marketing_forecast_monthly_2026",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 4092,
+      "xor": 8804782338765586205,
+      "sum": 13350660770965860723
+    },
+    "postgres": {
+      "rows": 4092,
+      "xor": 8804782338765586205,
+      "sum": 13350660770965860723
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_marketing_forecast_monthly_2026_history",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 16188,
+      "xor": 4878703717815406,
+      "sum": 15315239053253731990
+    },
+    "postgres": {
+      "rows": 16188,
+      "xor": 4878703717815406,
+      "sum": 15315239053253731990
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_notes_overrides_raw",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 32,
+      "xor": 7141891804511883545,
+      "sum": 16800585661370290487
+    },
+    "postgres": {
+      "rows": 32,
+      "xor": 7141891804511883545,
+      "sum": 16800585661370290487
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_product_catalog_bu_reporting",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 269,
+      "xor": 8037885975383770416,
+      "sum": 3340780843092038694
+    },
+    "postgres": {
+      "rows": 269,
+      "xor": 8037885975383770416,
+      "sum": 3340780843092038694
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_salesforce_monthly_totals_stage_4_7",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 8291,
+      "xor": 2770083089643675769,
+      "sum": 16135948183927303591
+    },
+    "postgres": {
+      "rows": 8291,
+      "xor": 2770083089643675769,
+      "sum": 16135948183927303591
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_sku_to_group_key",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 257,
+      "xor": 6627164844614187760,
+      "sum": 15249897767173326134
+    },
+    "postgres": {
+      "rows": 257,
+      "xor": 6627164844614187760,
+      "sum": 15249897767173326134
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "vw_transition_labels",
+    "is_view": true,
+    "sqlserver": {
+      "rows": 28,
+      "xor": 10307516843491084593,
+      "sum": 13973927834421387197
+    },
+    "postgres": {
+      "rows": 28,
+      "xor": 10307516843491084593,
+      "sum": 13973927834421387197
+    },
+    "rows_match": true,
+    "content_match": true
+  }
+]

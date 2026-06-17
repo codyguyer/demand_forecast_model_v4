@@ -1,0 +1,1862 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Midmark Forecast Investigation - SKU 626 - April 2026</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --navy: #0E2A47;
+    --navy-deep: #0a1f36;
+    --mm-blue: #236192;
+    --sky: #4FB6E0;
+    --sky-light: #8FD0EC;
+    --coral: #DF4661;
+    --plum: #8A1B61;
+    --orange: #FF8200;
+    --teal: #00A499;
+    --teal-dark: #1F9D8E;
+    --gold: #F2A93B;
+    --ink: #1a2230;
+    --muted: #5b6b80;
+    --line: #e3e8ef;
+    --bg: #f5f8fb;
+    --card: #ffffff;
+    --good: #00A499;
+    --bad: #DF4661;
+    /* Legacy aliases so inline var() references in the body keep resolving */
+    --mm-light-blue: var(--sky);
+    --mm-orange: var(--orange);
+    --shadow-sm: 0 1px 2px rgba(14,42,71,.06), 0 1px 3px rgba(14,42,71,.04);
+    --shadow-md: 0 4px 12px rgba(14,42,71,.08), 0 2px 4px rgba(14,42,71,.05);
+    --shadow-lg: 0 14px 40px rgba(14,42,71,.12), 0 4px 12px rgba(14,42,71,.06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: 'Century Gothic', 'Apple Gothic', 'AppleGothic', 'URW Gothic', 'Avant Garde', 'Segoe UI', Arial, sans-serif;
+    background:
+      radial-gradient(1200px 600px at 90% -10%, rgba(79,182,224,.18), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(0,164,153,.12), transparent 60%),
+      var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.48;
+    min-height: 100vh;
+  }
+  .container { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  /* HERO HEADER */
+  .header {
+    background: linear-gradient(135deg, var(--navy) 0%, var(--navy-deep) 100%);
+    color: #fff;
+    border-radius: 18px;
+    padding: 32px 36px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: var(--shadow-lg);
+  }
+  .header::before {
+    content: '';
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(400px 200px at 100% 0%, rgba(79,182,224,.25), transparent 70%),
+      radial-gradient(300px 200px at 0% 100%, rgba(223,70,97,.15), transparent 70%);
+    pointer-events: none;
+  }
+  .header-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; position: relative; z-index: 1; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
+  .logo {
+    width: 44px; height: 44px;
+    background: linear-gradient(135deg, var(--coral), #b51b32);
+    border-radius: 10px;
+    display: grid; place-items: center;
+    font-weight: 900; font-size: 22px;
+    box-shadow: 0 4px 14px rgba(223,70,97,.4);
+  }
+  .brand-text { line-height: 1.15; }
+  .brand-text .name, .wordmark { font-weight: 700; font-size: 18px; letter-spacing: .5px; text-transform: lowercase; }
+  .brand-text .sub { font-size: 12px; opacity: .75; letter-spacing: 1.4px; text-transform: uppercase; }
+  .wordmark::after { display: none; }
+  .header h1, h1 {
+    font-size: clamp(28px, 4vw, 40px);
+    font-weight: 700;
+    margin: 14px 0 4px;
+    letter-spacing: -.5px;
+    line-height: 1.1;
+    position: relative; z-index: 1;
+  }
+  .header h1 .accent, h1 .accent { color: var(--sky-light); display: block; font-weight: 400; font-size: 1em; margin-top: 2px; }
+  .meta {
+    font-size: 13px; color: rgba(255,255,255,.72);
+    margin-top: 12px;
+    display: flex; gap: 18px; flex-wrap: wrap;
+    position: relative; z-index: 1;
+  }
+  .meta span strong, .meta strong { color: #fff; font-weight: 600; }
+  .pill {
+    background: linear-gradient(135deg, #6b1d4e, var(--plum));
+    color: #fff;
+    padding: 12px 18px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 14px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 4px 14px rgba(138,27,97,.35);
+  }
+  .pill .icon { font-size: 18px; }
+
+  /* NAV */
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; gap: 6px;
+    background: rgba(245,248,251,.86); backdrop-filter: blur(10px);
+    padding: 10px; margin: 18px 0 0;
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  nav a {
+    color: var(--muted); text-decoration: none;
+    padding: 8px 12px; border-radius: 9px;
+    font-size: 12px; font-weight: 700; letter-spacing: .2px;
+    transition: all .2s ease;
+  }
+  nav a:hover, nav a.active { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+
+  /* EXEC SUMMARY / BIG PICTURE */
+  .big-picture {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 22px 28px;
+    margin-top: 22px;
+    display: flex; gap: 22px; align-items: center;
+    border-left: 5px solid var(--sky);
+    box-shadow: var(--shadow-md);
+  }
+  .big-picture .icon-box {
+    width: 56px; height: 56px;
+    background: linear-gradient(135deg, var(--sky), var(--teal));
+    border-radius: 14px;
+    display: grid; place-items: center;
+    color: #fff;
+    flex-shrink: 0;
+    box-shadow: 0 4px 14px rgba(79,182,224,.35);
+  }
+  .big-picture h3 { margin: 0 0 4px; color: var(--navy); font-size: 14px; letter-spacing: 2px; text-transform: uppercase; font-weight: 700; }
+  .big-picture p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
+
+  section { margin-top: 24px; }
+  .panel, .card {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 26px;
+    box-shadow: var(--shadow-md);
+    border: 1px solid rgba(227,232,239,.9);
+    position: relative;
+    overflow: hidden;
+  }
+  .panel.accent { border-left: 5px solid var(--sky); }
+  .panel::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, var(--sky), var(--teal), var(--orange));
+    opacity: 0;
+    transition: opacity .25s ease;
+  }
+  .panel:hover::before { opacity: 1; }
+  .panel h2, .card-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--navy);
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+    margin: 0 0 4px;
+  }
+  .panel h3 {
+    color: var(--navy); font-size: 12px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1.4px; margin: 20px 0 10px;
+  }
+  .panel p { font-size: 14px; color: var(--ink); margin: 8px 0; }
+  .panel p.small, .card-subtitle { font-size: 12px; color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
+
+  .takeaway, .recommend, .warn, .insight {
+    border-radius: 10px;
+    padding: 15px 17px;
+    margin-top: 16px;
+    display: block;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .takeaway {
+    background: linear-gradient(135deg, rgba(79,182,224,.08), rgba(0,164,153,.06));
+    border-left: 3px solid var(--sky);
+  }
+  .recommend {
+    background: linear-gradient(135deg, rgba(0,164,153,.09), rgba(79,182,224,.05));
+    border-left: 3px solid var(--teal);
+  }
+  .warn {
+    background: linear-gradient(135deg, rgba(223,70,97,.08), rgba(255,130,0,.04));
+    border-left: 3px solid var(--coral);
+  }
+
+  /* KPI GRID */
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 18px;
+  }
+  .kpi {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 22px 20px;
+    box-shadow: var(--shadow-md);
+    transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+    cursor: default;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(227,232,239,.88);
+    border-left: 0;
+    --accent: var(--sky);
+    --accent-bg: rgba(79,182,224,.10);
+  }
+  .kpi.actual { --accent: var(--navy); --accent-bg: rgba(14,42,71,.08); }
+  .kpi.stats { --accent: var(--sky); --accent-bg: rgba(79,182,224,.11); }
+  .kpi.stats-rerun { --accent: var(--teal); --accent-bg: rgba(0,164,153,.11); }
+  .kpi.marketing { --accent: var(--orange); --accent-bg: rgba(255,130,0,.12); }
+  .kpi:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
+  .kpi::after {
+    content: '';
+    position: absolute; bottom: 0; left: 0; right: 0; height: 3px;
+    background: var(--accent, var(--sky));
+    transform: scaleX(0); transform-origin: left;
+    transition: transform .35s ease;
+  }
+  .kpi:hover::after { transform: scaleX(1); }
+  .kpi-label {
+    font-size: 11px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 1.5px;
+    min-height: 28px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .kpi-label::before {
+    content: var(--kpi-icon, '\25CE');
+    width: 34px; height: 34px; border-radius: 50%;
+    display: inline-grid; place-items: center;
+    background: var(--accent); color: #fff;
+    font-size: 15px; letter-spacing: 0;
+    flex-shrink: 0;
+  }
+  .kpi.actual { --kpi-icon: '\2713'; }
+  .kpi.stats { --kpi-icon: '\25CE'; }
+  .kpi.marketing { --kpi-icon: '\2197'; }
+  .kpi.stats-rerun { --kpi-icon: '\25C6'; }
+  .kpi-value {
+    font-size: 38px; font-weight: 700; letter-spacing: -1.4px;
+    color: var(--accent); line-height: 1; margin-top: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-delta {
+    margin-top: 14px; font-size: 12px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 11px; border-radius: 8px;
+    background: var(--accent-bg); color: var(--accent);
+  }
+  .kpi-delta.good { background: rgba(0,164,153,.12); color: var(--teal); }
+  .kpi-delta.bad { background: rgba(223,70,97,.11); color: var(--coral); }
+  .kpi-delta.warn { background: rgba(255,130,0,.14); color: var(--orange); }
+
+  .chart-wrap { position: relative; height: 340px; margin: 16px 0; }
+  .chart-wrap.tall { height: 470px; }
+  .chart-wrap.short { height: 285px; }
+  .h2h-traj-row {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px;
+    margin: 12px 0 6px;
+  }
+  .h2h-traj h4 { margin: 0 0 6px; font-size: 14px; color: var(--mm-blue); }
+  .h2h-traj .chart-wrap { height: 250px; margin: 8px 0; }
+  @media (max-width: 1100px) { .h2h-traj-row { grid-template-columns: 1fr; } }
+  .kpi-value .kpi-bias-row {
+    display: block; line-height: 1.15;
+  }
+  .kpi-value .kpi-bias-stats {
+    font-size: 0.55em; font-weight: 500; color: var(--muted); margin-top: 4px;
+  }
+  .legend-row {
+    display: flex; gap: 18px; flex-wrap: wrap; align-items: center;
+    margin: 10px 0 4px; font-size: 12px; color: var(--muted);
+  }
+  .legend-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+
+  .toggle-row {
+    display: flex; gap: 6px; margin: 14px 0 8px;
+    background: #eef2f7; padding: 4px; border-radius: 10px;
+    width: fit-content;
+  }
+  .toggle-btn {
+    background: transparent; border: 0; cursor: pointer;
+    padding: 6px 14px;
+    font-size: 12px; font-weight: 700;
+    color: var(--muted);
+    border-radius: 7px;
+    font-family: inherit;
+    transition: all .2s ease;
+  }
+  .toggle-btn.active { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .toggle-btn:hover:not(.active) { color: var(--navy); }
+
+  table {
+    width: 100%; border-collapse: collapse; margin: 12px 0;
+    font-size: 13px; font-variant-numeric: tabular-nums;
+    overflow: hidden; border-radius: 10px;
+  }
+  thead th {
+    background: #fafbfd; color: var(--muted); text-align: left;
+    padding: 12px 14px; font-weight: 700; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 1px;
+    border-bottom: 1px solid var(--line);
+  }
+  tbody td { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  tbody tr { transition: background .15s ease; cursor: default; }
+  tbody tr:hover { background: rgba(79,182,224,.06); }
+  td.num, th.num { text-align: right; }
+  td.bad { color: var(--coral); font-weight: 700; }
+  td.good { color: var(--teal); font-weight: 700; }
+
+  details { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #FAFCFD; }
+  summary { cursor: pointer; font-weight: 700; color: var(--navy); font-size: 13px; letter-spacing: .2px; }
+  ol, ul { line-height: 1.6; padding-left: 22px; }
+  li { margin: 6px 0; }
+
+  .footer {
+    margin-top: 28px;
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 12px;
+    font-size: 11px; color: var(--muted);
+  }
+  .footer-logo { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--navy); }
+  .footer-logo-mark {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: linear-gradient(135deg, var(--coral), #b51b32);
+    display: grid; place-items: center;
+    color: #fff; font-weight: 900; font-size: 13px;
+  }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  .kpi { animation: fadeUp .6s ease both; }
+  .kpi:nth-child(1) { animation-delay: .05s; }
+  .kpi:nth-child(2) { animation-delay: .12s; }
+  .kpi:nth-child(3) { animation-delay: .19s; }
+  .kpi:nth-child(4) { animation-delay: .26s; }
+  .reveal { opacity: 0; transform: translateY(14px); transition: opacity .55s ease, transform .55s ease; }
+  .reveal.is-visible { opacity: 1; transform: translateY(0); }
+
+  /* KEY-FINDING coral banner (above headline) */
+  .key-finding {
+    background: linear-gradient(135deg, rgba(223,70,97,.10), rgba(255,130,0,.05));
+    border-left: 5px solid var(--coral);
+    border-radius: 14px;
+    padding: 18px 24px;
+    margin-top: 22px;
+    font-size: 14px; line-height: 1.55;
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+  }
+  .key-finding strong:first-child {
+    color: var(--coral);
+    text-transform: uppercase;
+    letter-spacing: 1.4px;
+    font-size: 11px;
+    display: inline-block;
+    margin-right: 6px;
+  }
+
+  /* WHY (3-beat) section */
+  .beat-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 16px;
+  }
+  .beat {
+    background: #fff;
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 12px;
+    padding: 20px 18px;
+    box-shadow: var(--shadow-sm);
+    transition: transform .25s ease, box-shadow .25s ease;
+    display: flex; flex-direction: column; gap: 6px;
+    position: relative;
+  }
+  .beat:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
+  .beat-num {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--sky), var(--teal));
+    color: #fff; display: grid; place-items: center;
+    font-weight: 800; font-size: 16px;
+    box-shadow: 0 3px 10px rgba(79,182,224,.35);
+    margin-bottom: 4px;
+  }
+  .beat h3 {
+    color: var(--navy); font-size: 13px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1.2px;
+    margin: 4px 0 6px;
+  }
+  .beat p { margin: 0 0 10px; font-size: 13.5px; color: var(--ink); line-height: 1.55; }
+  .beat-link {
+    color: var(--teal); text-decoration: none;
+    font-weight: 700; font-size: 12px; letter-spacing: .3px;
+    margin-top: auto;
+    transition: color .15s ease;
+  }
+  .beat-link:hover { color: var(--teal-dark); text-decoration: underline; }
+
+  /* TIMELINE widget */
+  ol.timeline {
+    list-style: none; padding: 6px 0 0 14px; margin: 12px 0 0;
+    position: relative;
+  }
+  ol.timeline::before {
+    content: ''; position: absolute; left: 8px; top: 12px; bottom: 6px;
+    width: 2px; background: linear-gradient(180deg, var(--sky), var(--teal));
+    opacity: .35;
+  }
+  ol.timeline li {
+    position: relative;
+    margin: 0 0 14px 0;
+    padding: 4px 0 4px 28px;
+    font-size: 13.5px; line-height: 1.45;
+    color: var(--ink);
+  }
+  ol.timeline li::before {
+    content: '';
+    position: absolute; left: -1px; top: 8px;
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--muted);
+    box-shadow: 0 0 0 3px var(--card);
+  }
+  ol.timeline li.actual::before    { background: var(--mm-blue); }
+  ol.timeline li.stats::before     { background: var(--sky); }
+  ol.timeline li.marketing::before { background: var(--orange); }
+  ol.timeline li.inflection {
+    background: rgba(223,70,97,.07);
+    border-radius: 8px;
+    padding: 10px 12px 10px 28px;
+    margin-left: -4px;
+    border-left: 3px solid var(--coral);
+  }
+  ol.timeline li.inflection::before {
+    background: var(--coral); width: 16px; height: 16px; top: 12px; left: -3px;
+  }
+  ol.timeline li .tl-date {
+    display: inline-block;
+    font-weight: 700; color: var(--muted);
+    font-size: 11px; letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-right: 8px;
+    min-width: 64px;
+  }
+  ol.timeline li.inflection .tl-date { color: var(--coral); }
+
+  /* TREND CONTEXT (demoted) */
+  details#trend-context {
+    margin-top: 28px;
+    background: var(--card);
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 14px;
+    padding: 0;
+    box-shadow: var(--shadow-sm);
+  }
+  details#trend-context > summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 14px 20px;
+    font-weight: 700; color: var(--navy);
+    font-size: 13px;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    display: flex; align-items: center; gap: 10px;
+  }
+  details#trend-context > summary::-webkit-details-marker { display: none; }
+  details#trend-context > summary::before {
+    content: '▸';
+    color: var(--sky);
+    transition: transform .2s ease;
+    display: inline-block;
+  }
+  details#trend-context[open] > summary::before { transform: rotate(90deg); }
+  details#trend-context > .panel {
+    margin: 0 14px 14px 14px;
+    box-shadow: none;
+    border: 1px solid rgba(227,232,239,.6);
+  }
+
+  @media (max-width: 980px) { .kpi-grid { grid-template-columns: repeat(2, 1fr) !important; } .beat-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { .header { padding: 24px; } .big-picture { align-items: flex-start; } }
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: 1fr !important; }
+    .container { padding: 16px 12px 32px; }
+    .header h1, h1 { font-size: 27px; }
+    .big-picture { flex-direction: column; padding: 20px; }
+    nav { position: relative; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header class="header">
+    <div class="header-row">
+      <div>
+        <div class="brand">
+          <div class="logo">M</div>
+          <div class="brand-text">
+            <div class="name">midmark</div>
+            <div class="sub">forecast investigation</div>
+          </div>
+        </div>
+        <h1>April 2026 forecast investigation
+          <span class="accent">SKU 626 - Medical exam table - Medical Tables portfolio</span>
+        </h1>
+        <div class="meta">
+          <span>BU <strong>D100 Medical</strong></span>
+          <span>Product family <strong>Medical Tables</strong></span>
+          <span>Generated <strong>2026-05-27</strong></span>
+        </div>
+      </div>
+      <div class="pill"><span class="icon">&#128202;</span> April 2026 &middot; SKU deep dive</div>
+    </div>
+  </header>
+
+  <nav>
+    <a href="#headline">Headline</a>
+    <a href="#why">Why</a>
+    <a href="#timeline">Timeline</a>
+    <a href="#comparison">Comparison</a>
+    <a href="#snapshots">Snapshots</a>
+    <a href="#signals">Signals</a>
+    <a href="#portfolio">Portfolio</a>
+    <a href="#headtohead">Head-to-head</a>
+    <a href="#brief">Brief</a>
+    <a href="#deepdive">Deep dive</a>
+  </nav>
+
+  <div class="key-finding" id="keyFinding"></div>
+
+  <section id="headline">
+    <div class="panel accent">
+      <h2>Headline - what happened in April 2026</h2>
+      <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);">
+        <div class="kpi actual">
+          <div class="kpi-label">Actual</div>
+          <div class="kpi-value" id="kpiActual"></div>
+          <span class="kpi-delta" style="background:#F1F5F9;color:var(--mm-blue);">units shipped</span>
+        </div>
+        <div class="kpi stats">
+          <div class="kpi-label">Stats April forecast</div>
+          <div class="kpi-value" id="kpiStats"></div>
+          <span class="kpi-delta" id="kpiStatsDelta"></span>
+        </div>
+        <div class="kpi marketing">
+          <div class="kpi-label">Marketing April forecast</div>
+          <div class="kpi-value" id="kpiMkt"></div>
+          <span class="kpi-delta" id="kpiMktDelta"></span>
+        </div>
+      </div>
+      <div class="takeaway">
+        <strong>Reframe.</strong> Both estimators missed in opposite directions. Marketing finished +54% over (702 vs 455); the published April stats forecast finished &minus;33% under (305 vs 455). The two estimators reacted to the same Q1 inputs in opposite directions &mdash; marketing raised April by 290 units across three cycles, while stats trimmed April by about 50 units across the same window.
+      </div>
+    </div>
+  </section>
+
+  <section id="why">
+    <div class="panel accent">
+      <h2>Why the miss was worse than it had to be</h2>
+      <p class="small">Three reasons the marketing forecast diverged from actuals at the one moment it could be set. Each beat anchors to the section that proves it.</p>
+      <div class="beat-grid">
+        <div class="beat">
+          <div class="beat-num">1</div>
+          <h3>Direction divergence</h3>
+          <p>Stats trimmed April across cycles &mdash; <strong>355 &rarr; 351 &rarr; 350 &rarr; 305</strong> &mdash; while marketing raised April every cycle <strong>412 &rarr; 537 &rarr; 702</strong>. Same data, opposite reactions &mdash; opposite signs.</p>
+          <a href="#snapshots" class="beat-link">See the divergence &rarr;</a>
+        </div>
+        <div class="beat">
+          <div class="beat-num">2</div>
+          <h3>The bookings signal</h3>
+          <p>February 2026 bookings hit <strong>$4.72M (+43% YoY)</strong> &mdash; the biggest single-month positive signal in the window. The model uses Bookings(t-2) as a SARIMAX exog regressor, so February bookings feed directly into the April forecast. The published April BLEND did not act on this signal strongly enough; the bookings-feature candidate models were down-weighted at the time of the April publish.</p>
+          <a href="#trend-context" class="beat-link">See the signals &rarr;</a>
+        </div>
+        <div class="beat">
+          <div class="beat-num">3</div>
+          <h3>Stats trimmed at the wrong moment</h3>
+          <p>The April cycle trimmed April by 45 units (350 &rarr; 305), driven by the new March 2026 actual (332) landing as the 1-step training point. The cycle that should have read the Q1 bookings rebound as confirming evidence instead read the Q1-actuals dip as down-pressure on the level.</p>
+          <a href="#snapshots" class="beat-link">See the decision moment &rarr;</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="timeline">
+    <div class="panel">
+      <h2>Q: When did each side move, and what could they see at the time?</h2>
+      <p class="small">One beat per planning cycle. The March cycle is the inflection &mdash; both sides had the same Jan + Feb inputs and made opposite calls.</p>
+      <ol class="timeline" id="timelineList"></ol>
+    </div>
+  </section>
+
+  <section id="comparison">
+    <div class="panel accent">
+      <h2>Q: What did each side think April would be &mdash; and in which cycle?</h2>
+      <p class="small">X-axis is the forecast cycle. Stats was steady near 350 from January through March, then settled at 305 on the April cycle. Marketing climbed from 412 to 702 across its January, February, and March cycles &mdash; raising April by +290 units (+71%) cumulatively. The April-cycle marketing point is the carryover restatement of that March commitment (marketing cannot revise after the March cycle closes). The horizontal anchor is the realized April actual (455 units).</p>
+      <div class="legend-row">
+        <span><span class="legend-swatch" style="background:var(--sky);"></span>Stats forecast for April-2026 (one per cycle)</span>
+        <span><span class="legend-swatch" style="background:var(--orange);"></span>Marketing forecast for April-2026 (one per cycle)</span>
+        <span><span class="legend-swatch" style="background:var(--mm-blue);"></span>April actual</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chHero"></canvas></div>
+    </div>
+  </section>
+
+  <section id="snapshots">
+    <div class="panel">
+      <h2>Reading the divergence</h2>
+      <p class="small"><strong>Stats trajectory.</strong> Stats was remarkably stable near <strong>350</strong> from January through March cycles (355 / 351 / 350). The April cycle settled at <strong>305</strong> &mdash; a 45-unit trim driven by the new March 2026 actual (=332) landing as the 1-step training point.</p>
+      <p class="small"><strong>Marketing trajectory.</strong> Marketing climbed every cycle: <strong>412 (Jan) &rarr; 537 (Feb) &rarr; 702 (Mar)</strong> &mdash; a +71% lift over three snapshots. The +165-unit February&rarr;March raise is the single biggest one-cycle move in the panel.</p>
+
+      <div class="warn">
+        <strong>Investigation question for marketing:</strong> The actuals trend was rising (171 &rarr; 277 &rarr; 332 &rarr; 455 = +95% January-to-March, then +37% March-to-April). Marketing read the direction correctly. The error was magnitude: marketing's forecast climbed 71% while the trend climbed ~60-65%. What signal supported ending at <strong>702</strong> specifically vs holding the February number <strong>537</strong> &mdash; which would have come within 82 units of actual?
+      </div>
+    </div>
+  </section>
+
+  <section id="signals">
+    <div class="panel">
+      <h2>Q: What signals were available in the March cycle window &mdash; and which one was loudest?</h2>
+      <p class="small"><strong>February 2026 bookings spiked to $4.72M (+43% YoY) for SKU 626</strong> &mdash; the biggest single-month positive signal in the window. The model uses Bookings(t-2) as a SARIMAX exog regressor; that lag means February bookings flow into the April forecast. The published April BLEND did not act on this signal strongly enough &mdash; the bookings-feature candidate models had been down-weighted by the blend at the time of the April publish.</p>
+
+      <h3>Salesforce pipeline trajectory</h3>
+      <p class="small"><em>What this chart shows:</em> Open Opportunities and pipeline activity from late 2025 through Q1 2026. For SKU 626 the pipeline grew significantly (open opps 237 &rarr; 339, total price $26.4M &rarr; $45.7M). But the SARIMAX-on-SF-features candidates have weak in-sample correlations with shipments (|r| &lt; 0.31 across all SF features), so the blend correctly down-weights them.</p>
+      <div class="chart-wrap"><canvas id="chSfOpen"></canvas></div>
+
+      <h3>Pipeline predictions vs actuals &mdash; did each snapshot get close?</h3>
+      <p class="small"><em>What this chart shows:</em> Grouped bars per close month, one bar per <strong>pipeline snapshot</strong> (Jan-26, Feb-26, Mar-26, Apr-26 &mdash; faded to vivid). Each bar is the probability-weighted (factored) pipeline units that snapshot was carrying for that close month. The bold dark markers show <strong>actual shipments</strong>. At any close month with an actual, compare the bars to the marker: if successive bars climb toward the actual = pipeline was a useful lead signal. If they sit way above or below the actual = the pipeline outlook was structurally biased and should be discounted in forecast revisions. For 626 specifically, the question is whether the rising $-pipeline ($26M&rarr;$46M) translated into a forward unit outlook that tracked the 455 April actual.</p>
+      <div class="chart-wrap" style="height:380px;"><canvas id="chSfPipelineVol"></canvas></div>
+
+      <h3>Bookings vs shipments ratio (ASP proxy)</h3>
+      <p class="small"><em>What this chart shows:</em> Monthly $bookings divided by units shipped &mdash; rough ASP proxy. For SKU 626 the ratio hovers in the $5&ndash;6K range. The February 2026 spike represents real signal: a large bookings volume that should propagate forward via the lag-2 SARIMAX path.</p>
+      <div class="chart-wrap"><canvas id="chRatio"></canvas></div>
+
+      <div class="takeaway">
+        <strong>Synthesis.</strong> The bookings signal was loud and the correct direction. The model is designed to use it via SARIMAX bookings-lag candidates, but at April publish those candidates carried low blend weight. Marketing did not directly use bookings either &mdash; their forecast moved <em>further</em> in the right direction than the actuals (+71% lift on a ~60-65% trend) and overshot.
+      </div>
+      <div class="warn">
+        <strong>What the per-snapshot pipeline chart adds.</strong> Factored pipeline units for the April close month climbed snapshot-by-snapshot &mdash; 147 (Jan snap) &rarr; 244 (Feb) &rarr; 386 (Mar) &mdash; directionally right but still ~15% below the 455 actual at every reading. Marketing's 702 sat ~80% above the highest pipeline reading, so the over-shoot was not a case of marketing tracking pipeline; it was an independent multiplier applied on top of an already-rising signal. A marketing manager anchored to the Mar-snap factored pipeline (386 units) instead of the +71% lift would have cut the over-shoot by ~300 units.
+      </div>
+    </div>
+  </section>
+
+  <section id="portfolio">
+    <div class="panel">
+      <h2>Q: Was 626 a one-off, or systemic across the portfolio?</h2>
+      <div class="takeaway">
+        <strong>SKU 626 is the single largest absolute over-shoot in the portfolio (+247 units, +54%).</strong> The April Medical Tables portfolio came in <strong>+7% over</strong> at the rollup with <strong>21% WAPE</strong>, and <strong>9 of 14 SKUs over-shot</strong>. The 626 family (626 + 626_S_WD + 626_S_WS) alone contributes <strong>+325 units</strong> of the +292 net portfolio over-shoot &mdash; without it, August's portfolio would be net under.
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi actual">
+          <div class="kpi-label">Portfolio actual</div>
+          <div class="kpi-value" id="kpiPortActual"></div>
+          <span class="kpi-delta" id="kpiPortActualDelta" style="background:#F1F5F9;color:var(--mm-blue);"></span>
+        </div>
+        <div class="kpi marketing">
+          <div class="kpi-label">Portfolio marketing</div>
+          <div class="kpi-value" id="kpiPortMkt"></div>
+          <span class="kpi-delta" id="kpiPortMktDelta"></span>
+        </div>
+        <div class="kpi stats">
+          <div class="kpi-label">Portfolio WAPE</div>
+          <div class="kpi-value" id="kpiPortWape"></div>
+          <span class="kpi-delta warn">aggregate error</span>
+        </div>
+        <div class="kpi stats-rerun">
+          <div class="kpi-label">Over / Under split</div>
+          <div class="kpi-value" id="kpiPortSplit"></div>
+          <span class="kpi-delta" id="kpiPortSplitDelta"></span>
+        </div>
+      </div>
+      <div class="chart-wrap tall"><canvas id="chPortfolio"></canvas></div>
+      <table id="tblPort"></table>
+      <p class="small">SKU-level variance ranged from -20% to +153%. Positive and negative SKUs partially offset at the rollup, but the directional bias is portfolio-wide, not specific to 626. The 626 family (626 + 626_S_WD + 626_S_WS) accounts for 20% of marketing's total absolute error across Jan-Apr 2026.</p>
+
+      <hr class="section-rule" style="border:none;border-top:1px solid var(--line);margin:1.75rem 0 1.25rem;" />
+
+      <h3>Q: Was April's miss part of a broader pattern across Q1?</h3>
+      <p class="small">Same 14 Med Tables SKUs, now across the four months from January through April 2026. Each cell is one (SKU, month) marketing forecast vs the realized actual; January figures use the January backfill snapshot, February uses the February cycle, March uses the March cycle, and April uses the March-cycle forecast (marketing's last opportunity to set April). The chart counts how many of the 14 SKUs over-shot vs under-shot in each month. The April-626 result sits in the right-most column and is the largest single absolute over-shoot in the panel.</p>
+
+      <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);">
+        <div class="kpi marketing">
+          <div class="kpi-label">SKU-month cells over</div>
+          <div class="kpi-value" id="kpiGridOver">&mdash;</div>
+          <span class="kpi-delta" id="kpiGridOverDelta" style="background:#F1F5F9;color:var(--mm-blue);">of 56 portfolio cells</span>
+        </div>
+        <div class="kpi stats">
+          <div class="kpi-label">Months majority over</div>
+          <div class="kpi-value" id="kpiGridMonthsOver">&mdash;</div>
+          <span class="kpi-delta" style="background:#F1F5F9;color:var(--mm-blue);">of 4 months</span>
+        </div>
+        <div class="kpi marketing">
+          <div class="kpi-label">Worst-direction month</div>
+          <div class="kpi-value" id="kpiGridWorstMonth">&mdash;</div>
+          <span class="kpi-delta" id="kpiGridWorstMonthDelta">SKUs over-shot</span>
+        </div>
+      </div>
+
+      <div class="chart-wrap"><canvas id="chPortfolioGrid"></canvas></div>
+      <p class="small"><em>Reading the chart:</em> Each month has a stacked column of 14 SKUs split into over-shot (orange), under-shot (sky), and no-forecast-on-record (gray). The dashed line at 7 marks the portfolio midpoint &mdash; columns where the orange stack crosses it mean a majority of the portfolio over-shot that month.</p>
+
+      <div class="takeaway" id="portfolioGridTakeaway">&mdash;</div>
+    </div>
+  </section>
+
+  <section id="headtohead">
+    <div class="panel">
+      <h2>Q: Would the stats model have done better?</h2>
+      <p class="small">A direction-of-error pattern alone (e.g. &quot;9 of 14 over&quot;) does not show marketing was worse than what we could do internally. This section is the apples-to-apples comparison: marketing's freshest forecast vs the production stats model on the same 14-SKU Med Tables panel, same forecast months (Jan&ndash;Apr 2026), same actuals. The grid is 56 cells per forecaster.</p>
+
+      <div class="kpi-grid">
+        <div class="kpi stats">
+          <div class="kpi-label">Marketing WAPE</div>
+          <div class="kpi-value" id="kpiH2HMktWape">&mdash;</div>
+          <span class="kpi-delta" id="kpiH2HMktWapeDelta">aggregate</span>
+        </div>
+        <div class="kpi stats">
+          <div class="kpi-label">Stats WAPE</div>
+          <div class="kpi-value" id="kpiH2HStatsWape">&mdash;</div>
+          <span class="kpi-delta" id="kpiH2HStatsWapeDelta">aggregate</span>
+        </div>
+        <div class="kpi marketing">
+          <div class="kpi-label">Bias direction (per SKU)</div>
+          <div class="kpi-value" id="kpiH2HBiasDir">&mdash;</div>
+          <span class="kpi-delta" id="kpiH2HBiasDirDelta">marketing vs stats</span>
+        </div>
+        <div class="kpi marketing">
+          <div class="kpi-label" id="kpiH2HHorizonWinLabel">Stats win-rate, 2 months ahead</div>
+          <div class="kpi-value" id="kpiH2HHorizonWin">&mdash;</div>
+          <span class="kpi-delta" id="kpiH2HHorizonWinDelta">stats wins, p-value</span>
+        </div>
+      </div>
+
+      <div class="takeaway" id="h2hHeadlineTakeaway">&mdash;</div>
+
+      <h3>WAPE by forecast month</h3>
+      <p class="small">Stratifying the aggregate by forecast_month surfaces where the gap actually lives. Jan/Feb/Mar are essentially tied; April is the month that drives the result.</p>
+      <div class="chart-wrap"><canvas id="chH2HByMonth"></canvas></div>
+
+      <h3 id="h2hByHorizonHeading">WAPE by lead time &mdash; April-2026 forecasts only</h3>
+      <p class="small" id="h2hByHorizonIntro">Each bar holds the forecast month constant (April 2026) and walks the snapshot back one cycle at a time: same-month, 1 month ahead, 2 months ahead, 3 months ahead. This is the apples-to-apples view of whether the override gets sharper or duller as lead time grows. Aggregating WAPE across <em>different</em> forecast months at each lead time would mechanically advantage the longer-lead-time bars (h=3 ends up being the investigation month alone, while h=0 is a mix), so we don't do that here.</p>
+      <div class="chart-wrap"><canvas id="chH2HByHorizon"></canvas></div>
+
+      <h3>Where marketing's miss is concentrated</h3>
+      <p class="small">Top contributors to marketing's total absolute error. <strong>SKU 626 is the #2 absolute contributor (20% share, 54% WAPE, +668 units cumulative over)</strong>. SKU 204 is #1 by volume but only 12% WAPE; marketing's 626 miss is qualitatively different &mdash; high-percentage error on a high-volume SKU.</p>
+      <table id="tblH2HContrib"></table>
+
+      <h3>How the override failed &mdash; three pattern SKUs</h3>
+      <p class="small">Each chart shows the same April-2026 forecast value as it evolved across four planning cycles. The horizontal anchor is the realized April actual. The pattern in each is what marketing's planning process should be calibrated against.</p>
+
+      <div class="legend-row">
+        <span><span class="legend-swatch" style="background:var(--mm-orange);"></span>Marketing April forecast (per cycle)</span>
+        <span><span class="legend-swatch" style="background:var(--mm-light-blue);"></span>Stats April forecast (per cycle)</span>
+        <span><span class="legend-swatch" style="background:var(--mm-blue);"></span>April actual</span>
+      </div>
+
+      <div class="h2h-traj-row">
+        <div class="h2h-traj">
+          <h4>SKU 626 &mdash; over-chase a rising trend</h4>
+          <div class="chart-wrap"><canvas id="chH2HTraj626"></canvas></div>
+          <p class="small" id="h2hTraj626Note"></p>
+        </div>
+        <div class="h2h-traj">
+          <h4>SKU 225 &mdash; reverse direction on weak evidence</h4>
+          <div class="chart-wrap"><canvas id="chH2HTraj225"></canvas></div>
+          <p class="small" id="h2hTraj225Note"></p>
+        </div>
+        <div class="h2h-traj">
+          <h4>SKU 224 &mdash; hold flat through a real ramp</h4>
+          <div class="chart-wrap"><canvas id="chH2HTraj224"></canvas></div>
+          <p class="small" id="h2hTraj224Note"></p>
+        </div>
+      </div>
+
+      <h3>What could improve next cycle</h3>
+      <ol>
+        <li><strong>Flag cycle-to-cycle revisions of more than &plusmn;15% for documented rationale.</strong> SKU 626's Feb&rarr;Mar revision (+22% on the Apr forecast, 576&rarr;702) and 626_S_WD's Jan-cycle 417 on Mar-2026 are exactly the moves that consistently land on contrary actuals.</li>
+        <li><strong>At long lead times for April-2026 specifically, marketing's override did not earn its keep.</strong> Holding April fixed and walking the snapshot back, stats matches or beats marketing at every lead time, and the 2-months-ahead bar (Feb&rarr;Apr snapshot) is where stats wins most decisively. Marketing's value-add at long lead times on this target month is at minimum undefended &mdash; whether that generalizes to other target months is a question worth tracking but isn't proved by April alone.</li>
+        <li><strong>The 626 family is a structural over-bias zone.</strong> 626 + 626_S_WD + 626_S_WS together contribute ~31% of marketing's absolute error, all over. Worth a focused conversation on what's driving the assumptions on this product line.</li>
+        <li><strong>Track the per-SKU over/under split monthly.</strong> Marketing 11-over / 3-under vs stats 7-over / 7-under is the single most defensible bias signal because it's a SKU-level pattern, not a cell-level one. If the split keeps drifting away from the 50/50 stats baseline, that's evidence of anchor bias rather than information advantage.</li>
+        <li><strong>For magnitude-overshoot cases on rising trends (SKU 626 pattern), bound the cycle-over-cycle lift to the recent observed rate of change.</strong> 626's Jan-Mar actuals grew ~95%; marketing's Jan-Apr forecast grew ~71%. A bounded-growth rule would have landed near 600 instead of 702 &mdash; still over, but cutting the error in half.</li>
+      </ol>
+
+      <div class="warn">
+        <strong>What this section cannot conclude.</strong> 56 cells, 14 SKUs, 4 months. The aggregate 2pp WAPE gap is borderline on cell-count significance (binomial p = 0.23). The directional findings above are <em>patterns worth investigating</em>, not proof that marketing should be replaced by the stats model. A few SKUs (630, 646) are marketing wins where stats is structurally weak; the recommendations should not extend to those.
+      </div>
+    </div>
+  </section>
+
+  <section id="brief">
+    <div class="panel">
+      <h2>Marketing brief - read this if you only have 2 minutes</h2>
+      <div class="recommend">
+        <strong>This time, both estimators missed in opposite directions.</strong> Marketing finished +54% over (702 vs 455 actual). The published April stats forecast finished -33% under (305 vs 455). Neither side alone was close. This is a different pattern than SKU 225's April miss (where stats was inside its noise band).
+      </div>
+
+      <h3>What the stats model already does well</h3>
+      <ul>
+        <li>Trend, seasonality, and short-cycle dynamics from monthly history</li>
+        <li>Reacts to 24+ Salesforce pipeline features (open opps, staleness, mix, etc.)</li>
+        <li>Uses bookings as a 1-2 month leading indicator via SARIMAX lag features</li>
+      </ul>
+
+      <h3>What the stats model literally cannot see</h3>
+      <ul>
+        <li>Promotions and discount calendars</li>
+        <li>Capacity and supply constraints (manufacturing, component shortages)</li>
+        <li>Competitor activity and market share moves</li>
+        <li>Channel intelligence (rep feedback, large-deal timing, regional anomalies)</li>
+        <li>Product lifecycle events not yet reflected in Salesforce</li>
+      </ul>
+
+      <h3>What marketing did across Jan-Apr cycles that should change</h3>
+      <ol>
+        <li><strong>Magnitude over-shoot on a correctly-identified rising trend.</strong> Marketing raised April from 412 (January cycle) to 537 (February cycle) to 702 (March cycle) &mdash; a +290 unit / +71% lift. The trend was real (actuals 171 &rarr; 277 &rarr; 332 &rarr; 455), but the forecast climbed faster than the trend.</li>
+        <li><strong>The bookings signal was loud in February.</strong> February 2026 bookings spiked to $4.72M (+43% YoY). The model uses bookings as a SARIMAX lag-2 feature, so February bookings feed directly into the April forecast. Marketing has access to bookings too.</li>
+        <li><strong>626 is a structural over-bias zone, not a one-month event.</strong> Marketing has been over on 626 in every month of 2026 (+130, +47, +244, +247 in Jan/Feb/Mar/Apr); 54% WAPE; +668 units cumulative over.</li>
+      </ol>
+
+      <h3>The stats side also missed &mdash; in the other direction</h3>
+      <p>The published April stats forecast was 305, against an actual of 455 &mdash; a &minus;33% miss. The stats team is reviewing why the bookings-feature signal (which was loud in February 2026) did not flow through into the April publish more strongly: the bookings-feature candidate models had been down-weighted by the blend at publish time. Open architectural items to address this include a trailing-bias gate and the weight-derivation cadence.</p>
+
+      <h3>Specific suggestions going forward (process)</h3>
+      <ol>
+        <li><strong>Reason-code on overrides.</strong> When marketing's number deviates from stats by more than the model's typical WAPE, attach a one-line reason (promo, capacity hold, competitive event, large-deal timing). For SKU 626, the published April stats number was 305 and marketing's was 702 &mdash; a 397-unit divergence with no documented reason.</li>
+        <li><strong>Magnitude discipline on rising trends.</strong> Bound the cycle-to-cycle lift in the marketing snapshot by the rate of change observed in actuals, unless a specific event is documented.</li>
+      </ol>
+
+      <div class="warn">
+        <strong>What this investigation does NOT conclude.</strong> A single month does not prove marketing is systematically biased high on 626, but Jan-Apr 2026 is four consecutive months of substantial over-shoot. That is enough to call a pattern. Revisit at 60 and 90 days.
+      </div>
+    </div>
+  </section>
+
+  <section id="deepdive">
+    <div class="panel">
+      <h2>Deep dive - additional context</h2>
+
+      <details>
+        <summary>Bookings as exogenous regressor - note on units</summary>
+        <p>For SKU 626, the &quot;Bookings&quot; column in fact_actuals_monthly is denominated in <strong>dollars</strong>, not units (ASP roughly $5-6K). The SARIMAX_Bookings_l1 and l2 candidate models use the dollar-denominated lag-1 and lag-2 regressors. The forecast value remains in units. The lag-2 path means a Bookings spike in month t propagates into the forecast for month t+2 &mdash; which is why February 2026 bookings ($4.72M) was the most relevant signal for the April forecast.</p>
+      </details>
+
+      <details>
+        <summary>How the SF pipeline features performed for SKU 626 in this run</summary>
+        <p>Of 20 candidate models for SKU 626, 14 are SARIMAX variants on individual SF features. SARIMAX_Open_Opportunities_l2 ranks #2 by test_mae (97.4 vs the BLEND's 35.7). But all SF-feature variants have weak in-sample correlation with shipments for 626 (|r| from 0.04 to 0.30 across features). The blend correctly down-weights them; the bookings-lag models (rank 7 and 15 on test_mae but the cleanest April performers) carry the most pertinent signal for this regime.</p>
+      </details>
+
+      <details>
+        <summary>Why the model selection metric (12-month rolling MAE) does not flag short-term over/under streaks</summary>
+        <p>The bias-override gate compares <strong>full-12-mo</strong> abs_bias_pct to a 30% improvement threshold. A 4-month over/under streak gets averaged out in a 12-month window and never triggers the gate. This is a structural finding to route to forecast-architecture-review.</p>
+      </details>
+    </div>
+  </section>
+
+  <details id="trend-context">
+    <summary>Trend context (12-month view)</summary>
+    <div class="panel">
+      <h3>Q: How does April fit into the broader 12-month picture?</h3>
+      <p class="small">Same data shown above, broader window.</p>
+      <div class="legend-row">
+        <span><span class="legend-swatch" style="background:var(--mm-blue);"></span>Actuals</span>
+        <span><span class="legend-swatch" style="background:var(--mm-light-blue);"></span>Stats (published)</span>
+        <span><span class="legend-swatch" style="background:var(--mm-orange);"></span>Marketing (latest)</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chTraj"></canvas></div>
+
+      <h3>Q: What did bookings signal during Q1?</h3>
+      <p class="small">For SKU 626, bookings: January 2026 $2.10M (&minus;15% YoY), <strong>February $4.72M (+43% YoY &mdash; the biggest single-month positive signal in the window)</strong>, March $2.55M (&minus;8%), April $2.59M (&minus;31%). The model uses Bookings(t-2) as a SARIMAX regressor, so February's spike was the most relevant bookings signal for the April forecast. The published April BLEND did not act on it strongly enough.</p>
+      <div class="chart-wrap"><canvas id="chBookings"></canvas></div>
+    </div>
+  </details>
+</div>
+
+<script>
+const DATA = {
+  canonical: [{"month_start":"2024-01-01","actuals":322.0,"stats_qty":null,"marketing_qty":null,"bookings":1138058.0800000001},{"month_start":"2024-02-01","actuals":257.0,"stats_qty":null,"marketing_qty":null,"bookings":1832380.0800000001},{"month_start":"2024-03-01","actuals":234.0,"stats_qty":null,"marketing_qty":null,"bookings":1159491.54},{"month_start":"2024-04-01","actuals":198.0,"stats_qty":null,"marketing_qty":null,"bookings":1505583.96},{"month_start":"2024-05-01","actuals":222.0,"stats_qty":null,"marketing_qty":null,"bookings":1981484.3300000001},{"month_start":"2024-06-01","actuals":216.0,"stats_qty":null,"marketing_qty":null,"bookings":3027590.2999999998},{"month_start":"2024-07-01","actuals":383.0,"stats_qty":null,"marketing_qty":null,"bookings":2410919.0099999998},{"month_start":"2024-08-01","actuals":217.0,"stats_qty":null,"marketing_qty":null,"bookings":2702325.1800000002},{"month_start":"2024-09-01","actuals":434.0,"stats_qty":null,"marketing_qty":null,"bookings":2258986.3799999999},{"month_start":"2024-10-01","actuals":340.0,"stats_qty":null,"marketing_qty":null,"bookings":2876091.5},{"month_start":"2024-11-01","actuals":153.0,"stats_qty":null,"marketing_qty":null,"bookings":1221502.1000000001},{"month_start":"2024-12-01","actuals":670.0,"stats_qty":null,"marketing_qty":null,"bookings":2723231.0},{"month_start":"2025-01-01","actuals":183.0,"stats_qty":null,"marketing_qty":null,"bookings":2472499.9199999999},{"month_start":"2025-02-01","actuals":382.0,"stats_qty":null,"marketing_qty":null,"bookings":3289556.3199999998},{"month_start":"2025-03-01","actuals":491.0,"stats_qty":null,"marketing_qty":null,"bookings":2753092.1200000001},{"month_start":"2025-04-01","actuals":349.0,"stats_qty":null,"marketing_qty":null,"bookings":3771487.4399999999},{"month_start":"2025-05-01","actuals":590.0,"stats_qty":null,"marketing_qty":null,"bookings":3408861.96},{"month_start":"2025-06-01","actuals":306.0,"stats_qty":null,"marketing_qty":null,"bookings":2290080.3599999999},{"month_start":"2025-07-01","actuals":511.0,"stats_qty":null,"marketing_qty":null,"bookings":1898888.3999999999},{"month_start":"2025-08-01","actuals":402.0,"stats_qty":null,"marketing_qty":null,"bookings":3230341.3199999998},{"month_start":"2025-09-01","actuals":373.0,"stats_qty":null,"marketing_qty":null,"bookings":3124078.6400000001},{"month_start":"2025-10-01","actuals":554.0,"stats_qty":null,"marketing_qty":null,"bookings":2759980.48},{"month_start":"2025-11-01","actuals":289.0,"stats_qty":null,"marketing_qty":null,"bookings":2990222.96},{"month_start":"2025-12-01","actuals":416.0,"stats_qty":null,"marketing_qty":null,"bookings":1998161.98},{"month_start":"2026-01-01","actuals":171.0,"stats_qty":464.7968230794,"marketing_qty":301.07,"bookings":2100518.5},{"month_start":"2026-02-01","actuals":277.0,"stats_qty":345.1924892844,"marketing_qty":324.0,"bookings":4717453.0800000001},{"month_start":"2026-03-01","actuals":332.0,"stats_qty":365.6096170033,"marketing_qty":575.96,"bookings":2552688.48},{"month_start":"2026-04-01","actuals":455.0,"stats_qty":305.2071664087,"marketing_qty":702.03,"bookings":2585882.48}],
+  sf: [{"month_start":"2024-01-01","Open_Opportunities":199,"New_Opportunities":15,"Pct_Open_Not_Modified_90_Days":0.4572864322,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-02-01","Open_Opportunities":193,"New_Opportunities":19,"Pct_Open_Not_Modified_90_Days":0.3575129534,"Median_Months_Since_Last_Activity":1.0},{"month_start":"2024-03-01","Open_Opportunities":217,"New_Opportunities":36,"Pct_Open_Not_Modified_90_Days":0.2718894009,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-04-01","Open_Opportunities":216,"New_Opportunities":21,"Pct_Open_Not_Modified_90_Days":0.3518518519,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-05-01","Open_Opportunities":208,"New_Opportunities":23,"Pct_Open_Not_Modified_90_Days":0.2115384615,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-06-01","Open_Opportunities":200,"New_Opportunities":18,"Pct_Open_Not_Modified_90_Days":0.335,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-07-01","Open_Opportunities":201,"New_Opportunities":31,"Pct_Open_Not_Modified_90_Days":0.3532338308,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-08-01","Open_Opportunities":207,"New_Opportunities":30,"Pct_Open_Not_Modified_90_Days":0.270531401,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-09-01","Open_Opportunities":202,"New_Opportunities":24,"Pct_Open_Not_Modified_90_Days":0.3762376238,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-10-01","Open_Opportunities":186,"New_Opportunities":22,"Pct_Open_Not_Modified_90_Days":0.3655913978,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-11-01","Open_Opportunities":178,"New_Opportunities":29,"Pct_Open_Not_Modified_90_Days":0.3258426966,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2024-12-01","Open_Opportunities":196,"New_Opportunities":34,"Pct_Open_Not_Modified_90_Days":0.3418367347,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-01-01","Open_Opportunities":202,"New_Opportunities":27,"Pct_Open_Not_Modified_90_Days":0.3712871287,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-02-01","Open_Opportunities":212,"New_Opportunities":35,"Pct_Open_Not_Modified_90_Days":0.3113207547,"Median_Months_Since_Last_Activity":1.5},{"month_start":"2025-03-01","Open_Opportunities":227,"New_Opportunities":36,"Pct_Open_Not_Modified_90_Days":0.1982378855,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-04-01","Open_Opportunities":247,"New_Opportunities":52,"Pct_Open_Not_Modified_90_Days":0.1862348178,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-05-01","Open_Opportunities":266,"New_Opportunities":45,"Pct_Open_Not_Modified_90_Days":0.1954887218,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-06-01","Open_Opportunities":265,"New_Opportunities":33,"Pct_Open_Not_Modified_90_Days":0.3471698113,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-07-01","Open_Opportunities":254,"New_Opportunities":24,"Pct_Open_Not_Modified_90_Days":0.3503937008,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-08-01","Open_Opportunities":240,"New_Opportunities":15,"Pct_Open_Not_Modified_90_Days":0.3166666667,"Median_Months_Since_Last_Activity":1.0},{"month_start":"2025-09-01","Open_Opportunities":235,"New_Opportunities":39,"Pct_Open_Not_Modified_90_Days":0.3446808511,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-10-01","Open_Opportunities":237,"New_Opportunities":36,"Pct_Open_Not_Modified_90_Days":0.2953586498,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-11-01","Open_Opportunities":243,"New_Opportunities":35,"Pct_Open_Not_Modified_90_Days":0.29218107,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2025-12-01","Open_Opportunities":248,"New_Opportunities":35,"Pct_Open_Not_Modified_90_Days":0.3508064516,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2026-01-01","Open_Opportunities":266,"New_Opportunities":41,"Pct_Open_Not_Modified_90_Days":0.3646616541,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2026-02-01","Open_Opportunities":267,"New_Opportunities":35,"Pct_Open_Not_Modified_90_Days":0.393258427,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2026-03-01","Open_Opportunities":292,"New_Opportunities":52,"Pct_Open_Not_Modified_90_Days":0.2773972603,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2026-04-01","Open_Opportunities":326,"New_Opportunities":62,"Pct_Open_Not_Modified_90_Days":0.2300613497,"Median_Months_Since_Last_Activity":2.0},{"month_start":"2026-05-01","Open_Opportunities":339,"New_Opportunities":53,"Pct_Open_Not_Modified_90_Days":0.2271386431,"Median_Months_Since_Last_Activity":2.0}],
+  pipeline_fwd: [{"snapshot_month": "2026-01-01", "points": [{"close_month": "2026-02-01", "factored_qty": 239.0}, {"close_month": "2026-03-01", "factored_qty": 216.0}, {"close_month": "2026-04-01", "factored_qty": 147.0}, {"close_month": "2026-05-01", "factored_qty": 130.0}]}, {"snapshot_month": "2026-02-01", "points": [{"close_month": "2026-03-01", "factored_qty": 250.0}, {"close_month": "2026-04-01", "factored_qty": 244.0}, {"close_month": "2026-05-01", "factored_qty": 187.0}, {"close_month": "2026-06-01", "factored_qty": 122.0}]}, {"snapshot_month": "2026-03-01", "points": [{"close_month": "2026-04-01", "factored_qty": 386.0}, {"close_month": "2026-05-01", "factored_qty": 700.0}, {"close_month": "2026-06-01", "factored_qty": 167.0}, {"close_month": "2026-07-01", "factored_qty": 88.0}]}, {"snapshot_month": "2026-04-01", "points": [{"close_month": "2026-05-01", "factored_qty": 511.0}, {"close_month": "2026-06-01", "factored_qty": 343.0}, {"close_month": "2026-07-01", "factored_qty": 219.0}, {"close_month": "2026-08-01", "factored_qty": 165.0}]}],
+  actuals_fwd: [{"month_start":"2026-01-01","actuals":171.0},{"month_start":"2026-02-01","actuals":277.0},{"month_start":"2026-03-01","actuals":332.0},{"month_start":"2026-04-01","actuals":455.0}],
+  portfolio: [{"product_code":"204","apr_actual":1701.0,"apr_marketing":1863.0,"err":162.0,"err_pct":10.0},{"product_code":"224","apr_actual":1051.0,"apr_marketing":837.0,"err":-214.0,"err_pct":-20.0},{"product_code":"626","apr_actual":455.0,"apr_marketing":702.0,"err":247.0,"err_pct":54.0},{"product_code":"225","apr_actual":424.0,"apr_marketing":500.0,"err":76.0,"err_pct":18.0},{"product_code":"626_S_WD","apr_actual":236.0,"apr_marketing":230.0,"err":-6.0,"err_pct":-3.0},{"product_code":"230","apr_actual":78.0,"apr_marketing":119.0,"err":41.0,"err_pct":53.0},{"product_code":"631","apr_actual":75.0,"apr_marketing":127.0,"err":52.0,"err_pct":69.0},{"product_code":"630","apr_actual":71.0,"apr_marketing":65.0,"err":-6.0,"err_pct":-8.0},{"product_code":"626_S_WS","apr_actual":55.0,"apr_marketing":139.0,"err":84.0,"err_pct":153.0},{"product_code":"640","apr_actual":55.0,"apr_marketing":64.0,"err":9.0,"err_pct":16.0},{"product_code":"641","apr_actual":55.0,"apr_marketing":50.0,"err":-5.0,"err_pct":-9.0},{"product_code":"647","apr_actual":52.0,"apr_marketing":71.0,"err":19.0,"err_pct":37.0},{"product_code":"244","apr_actual":10.0,"apr_marketing":20.0,"err":10.0,"err_pct":99.0},{"product_code":"646","apr_actual":9.0,"apr_marketing":7.0,"err":-2.0,"err_pct":-23.0}],
+  kpi: {"actual": 455, "stats": 305, "stats_pct": -33.0, "marketing": 702, "marketing_pct": 54.3, "port_actual": 4502, "port_marketing": 4794, "port_signed_pct": 6.5, "port_wape_pct": 20.7, "n_over": 9, "n_under": 5},
+  hero: {"months": ["Jan", "Feb", "Mar", "Apr"], "stats": [{"month": "Jan", "value": 355}, {"month": "Feb", "value": 351}, {"month": "Mar", "value": 350}, {"month": "Apr", "value": 305}], "marketing": [{"month": "Jan", "value": 412}, {"month": "Feb", "value": 537}, {"month": "Mar", "value": 702}, {"month": "Apr", "value": 702}], "actual": 455},
+  events: [{"month": "2026-01", "kind": "actual", "label": "January actuals land at 171 units, January bookings $2.10M (~half typical) \u2014 signal: down"}, {"month": "2026-02", "kind": "mixed", "label": "Marketing February cycle sets April at 537; February actuals land at 277 units \u2014 signal: still down"}, {"month": "2026-03", "kind": "marketing", "inflection": true, "label": "March cycle (decision moment): stats holds April flat at 350 on the same Jan-Feb actuals; marketing raises April 537 \u2192 702 (+165 units, +31%)"}, {"month": "2026-04", "kind": "actual", "label": "stats April-cycle refines April to 305; April actuals land at 455 units"}],
+  portfolio_grid: [{"product_code":"204","forecast_month":"2026-01-01","marketing_qty":1715.0,"actual_units":1465.0,"err_pct":17.0,"direction":"over"},{"product_code":"224","forecast_month":"2026-01-01","marketing_qty":623.0,"actual_units":654.0,"err_pct":-4.7,"direction":"under"},{"product_code":"225","forecast_month":"2026-01-01","marketing_qty":401.0,"actual_units":323.0,"err_pct":24.0,"direction":"over"},{"product_code":"230","forecast_month":"2026-01-01","marketing_qty":83.0,"actual_units":92.0,"err_pct":-9.7,"direction":"under"},{"product_code":"244","forecast_month":"2026-01-01","marketing_qty":16.0,"actual_units":8.0,"err_pct":100.2,"direction":"over"},{"product_code":"626","forecast_month":"2026-01-01","marketing_qty":301.0,"actual_units":171.0,"err_pct":76.1,"direction":"over"},{"product_code":"626_S_WD","forecast_month":"2026-01-01","marketing_qty":125.0,"actual_units":162.0,"err_pct":-22.6,"direction":"under"},{"product_code":"626_S_WS","forecast_month":"2026-01-01","marketing_qty":52.0,"actual_units":55.0,"err_pct":-5.0,"direction":"under"},{"product_code":"630","forecast_month":"2026-01-01","marketing_qty":83.0,"actual_units":52.0,"err_pct":60.2,"direction":"over"},{"product_code":"631","forecast_month":"2026-01-01","marketing_qty":34.0,"actual_units":53.0,"err_pct":-36.5,"direction":"under"},{"product_code":"640","forecast_month":"2026-01-01","marketing_qty":38.0,"actual_units":68.0,"err_pct":-44.6,"direction":"under"},{"product_code":"641","forecast_month":"2026-01-01","marketing_qty":42.0,"actual_units":45.0,"err_pct":-6.3,"direction":"under"},{"product_code":"646","forecast_month":"2026-01-01","marketing_qty":4.0,"actual_units":13.0,"err_pct":-65.6,"direction":"under"},{"product_code":"647","forecast_month":"2026-01-01","marketing_qty":40.0,"actual_units":48.0,"err_pct":-16.5,"direction":"under"},{"product_code":"204","forecast_month":"2026-02-01","marketing_qty":1905.0,"actual_units":1723.0,"err_pct":10.5,"direction":"over"},{"product_code":"224","forecast_month":"2026-02-01","marketing_qty":763.0,"actual_units":707.0,"err_pct":7.9,"direction":"over"},{"product_code":"225","forecast_month":"2026-02-01","marketing_qty":472.0,"actual_units":251.0,"err_pct":88.2,"direction":"over"},{"product_code":"230","forecast_month":"2026-02-01","marketing_qty":114.0,"actual_units":139.0,"err_pct":-17.8,"direction":"under"},{"product_code":"244","forecast_month":"2026-02-01","marketing_qty":24.0,"actual_units":10.0,"err_pct":144.0,"direction":"over"},{"product_code":"626","forecast_month":"2026-02-01","marketing_qty":324.0,"actual_units":277.0,"err_pct":16.9,"direction":"over"},{"product_code":"626_S_WD","forecast_month":"2026-02-01","marketing_qty":189.0,"actual_units":110.0,"err_pct":71.6,"direction":"over"},{"product_code":"626_S_WS","forecast_month":"2026-02-01","marketing_qty":88.0,"actual_units":93.0,"err_pct":-5.8,"direction":"under"},{"product_code":"630","forecast_month":"2026-02-01","marketing_qty":87.0,"actual_units":63.0,"err_pct":38.4,"direction":"over"},{"product_code":"631","forecast_month":"2026-02-01","marketing_qty":35.0,"actual_units":45.0,"err_pct":-21.8,"direction":"under"},{"product_code":"640","forecast_month":"2026-02-01","marketing_qty":58.0,"actual_units":47.0,"err_pct":22.6,"direction":"over"},{"product_code":"641","forecast_month":"2026-02-01","marketing_qty":115.0,"actual_units":74.0,"err_pct":55.1,"direction":"over"},{"product_code":"646","forecast_month":"2026-02-01","marketing_qty":6.0,"actual_units":1.0,"err_pct":460.0,"direction":"over"},{"product_code":"647","forecast_month":"2026-02-01","marketing_qty":68.0,"actual_units":47.0,"err_pct":43.8,"direction":"over"},{"product_code":"204","forecast_month":"2026-03-01","marketing_qty":1946.0,"actual_units":2179.0,"err_pct":-10.7,"direction":"under"},{"product_code":"224","forecast_month":"2026-03-01","marketing_qty":765.0,"actual_units":1011.0,"err_pct":-24.3,"direction":"under"},{"product_code":"225","forecast_month":"2026-03-01","marketing_qty":375.0,"actual_units":328.0,"err_pct":14.2,"direction":"over"},{"product_code":"230","forecast_month":"2026-03-01","marketing_qty":128.0,"actual_units":114.0,"err_pct":12.3,"direction":"over"},{"product_code":"244","forecast_month":"2026-03-01","marketing_qty":11.0,"actual_units":13.0,"err_pct":-17.1,"direction":"under"},{"product_code":"626","forecast_month":"2026-03-01","marketing_qty":576.0,"actual_units":332.0,"err_pct":73.6,"direction":"over"},{"product_code":"626_S_WD","forecast_month":"2026-03-01","marketing_qty":317.0,"actual_units":140.0,"err_pct":126.4,"direction":"over"},{"product_code":"626_S_WS","forecast_month":"2026-03-01","marketing_qty":60.0,"actual_units":49.0,"err_pct":22.1,"direction":"over"},{"product_code":"630","forecast_month":"2026-03-01","marketing_qty":89.0,"actual_units":69.0,"err_pct":28.8,"direction":"over"},{"product_code":"631","forecast_month":"2026-03-01","marketing_qty":57.0,"actual_units":71.0,"err_pct":-19.1,"direction":"under"},{"product_code":"640","forecast_month":"2026-03-01","marketing_qty":61.0,"actual_units":44.0,"err_pct":38.5,"direction":"over"},{"product_code":"641","forecast_month":"2026-03-01","marketing_qty":71.0,"actual_units":96.0,"err_pct":-26.0,"direction":"under"},{"product_code":"646","forecast_month":"2026-03-01","marketing_qty":6.0,"actual_units":4.0,"err_pct":59.5,"direction":"over"},{"product_code":"647","forecast_month":"2026-03-01","marketing_qty":48.0,"actual_units":91.0,"err_pct":-47.1,"direction":"under"},{"product_code":"204","forecast_month":"2026-04-01","marketing_qty":1863.0,"actual_units":1701.0,"err_pct":9.5,"direction":"over"},{"product_code":"224","forecast_month":"2026-04-01","marketing_qty":837.0,"actual_units":1051.0,"err_pct":-20.4,"direction":"under"},{"product_code":"225","forecast_month":"2026-04-01","marketing_qty":500.0,"actual_units":424.0,"err_pct":17.9,"direction":"over"},{"product_code":"230","forecast_month":"2026-04-01","marketing_qty":119.0,"actual_units":78.0,"err_pct":52.7,"direction":"over"},{"product_code":"244","forecast_month":"2026-04-01","marketing_qty":20.0,"actual_units":10.0,"err_pct":99.5,"direction":"over"},{"product_code":"626","forecast_month":"2026-04-01","marketing_qty":702.0,"actual_units":455.0,"err_pct":54.3,"direction":"over"},{"product_code":"626_S_WD","forecast_month":"2026-04-01","marketing_qty":230.0,"actual_units":236.0,"err_pct":-2.6,"direction":"under"},{"product_code":"626_S_WS","forecast_month":"2026-04-01","marketing_qty":139.0,"actual_units":55.0,"err_pct":152.8,"direction":"over"},{"product_code":"630","forecast_month":"2026-04-01","marketing_qty":65.0,"actual_units":71.0,"err_pct":-8.3,"direction":"under"},{"product_code":"631","forecast_month":"2026-04-01","marketing_qty":127.0,"actual_units":75.0,"err_pct":69.4,"direction":"over"},{"product_code":"640","forecast_month":"2026-04-01","marketing_qty":64.0,"actual_units":55.0,"err_pct":16.5,"direction":"over"},{"product_code":"641","forecast_month":"2026-04-01","marketing_qty":50.0,"actual_units":55.0,"err_pct":-9.1,"direction":"under"},{"product_code":"646","forecast_month":"2026-04-01","marketing_qty":7.0,"actual_units":9.0,"err_pct":-23.0,"direction":"under"},{"product_code":"647","forecast_month":"2026-04-01","marketing_qty":71.0,"actual_units":52.0,"err_pct":36.5,"direction":"over"}],
+  portfolio_grid_kpis: {"n_cells_total": 56, "n_over_total": 33, "n_under_total": 23, "n_none_total": 0, "months_majority_over": 3, "n_months": 4, "portfolio_size": 14, "portfolio_midpoint": 7.0, "worst_month": "2026-02-01", "worst_month_over": 11, "by_month": [{"forecast_month": "2026-01-01", "over": 5, "under": 9, "flat": 0, "none": 0}, {"forecast_month": "2026-02-01", "over": 11, "under": 3, "flat": 0, "none": 0}, {"forecast_month": "2026-03-01", "over": 8, "under": 6, "flat": 0, "none": 0}, {"forecast_month": "2026-04-01", "over": 9, "under": 5, "flat": 0, "none": 0}]},
+  head_to_head: {"overall": {"n_cells": 56, "mkt_wape_pct": 21.8, "stats_wape_pct": 19.9, "mkt_bias_pct": 9.2, "stats_bias_pct": 2.8, "mkt_wins": 23, "stats_wins": 33, "ties": 0, "stats_winrate": 58.9, "binom_p": 0.229}, "by_month": [{"n_cells": 14, "mkt_wape_pct": 20.1, "stats_wape_pct": 24.3, "mkt_bias_pct": 10.9, "stats_bias_pct": 12.6, "mkt_wins": 6, "stats_wins": 8, "ties": 0, "stats_winrate": 57.1, "binom_p": 0.791, "label": "2026-01"}, {"n_cells": 14, "mkt_wape_pct": 20.6, "stats_wape_pct": 20.0, "mkt_bias_pct": 18.4, "stats_bias_pct": 16.0, "mkt_wins": 6, "stats_wins": 8, "ties": 0, "stats_winrate": 57.1, "binom_p": 0.791, "label": "2026-02"}, {"n_cells": 14, "mkt_wape_pct": 24.1, "stats_wape_pct": 20.4, "mkt_bias_pct": -0.7, "stats_bias_pct": -11.1, "mkt_wins": 8, "stats_wins": 6, "ties": 0, "stats_winrate": 42.9, "binom_p": 0.791, "label": "2026-03"}, {"n_cells": 14, "mkt_wape_pct": 21.6, "stats_wape_pct": 15.8, "mkt_bias_pct": 10.8, "stats_bias_pct": -0.9, "mkt_wins": 3, "stats_wins": 11, "ties": 0, "stats_winrate": 78.6, "binom_p": 0.057, "label": "2026-04"}], "by_horizon": [{"n_cells": 14, "mkt_wape_pct": 21.6, "stats_wape_pct": 15.8, "mkt_bias_pct": 10.8, "stats_bias_pct": -0.9, "mkt_wins": 3, "stats_wins": 11, "ties": 0, "stats_winrate": 78.6, "binom_p": 0.057, "horizon": 0}, {"n_cells": 14, "mkt_wape_pct": 21.6, "stats_wape_pct": 15.9, "mkt_bias_pct": 10.8, "stats_bias_pct": -6.9, "mkt_wins": 5, "stats_wins": 9, "ties": 0, "stats_winrate": 64.3, "binom_p": 0.424, "horizon": 1}, {"n_cells": 14, "mkt_wape_pct": 23.9, "stats_wape_pct": 16.7, "mkt_bias_pct": 10.6, "stats_bias_pct": -2.9, "mkt_wins": 5, "stats_wins": 9, "ties": 0, "stats_winrate": 64.3, "binom_p": 0.424, "horizon": 2}, {"n_cells": 14, "mkt_wape_pct": 24.2, "stats_wape_pct": 17.4, "mkt_bias_pct": 8.7, "stats_bias_pct": -0.7, "mkt_wins": 6, "stats_wins": 8, "ties": 0, "stats_winrate": 57.1, "binom_p": 0.791, "horizon": 3}], "investigation_fm_label": "April 2026", "investigation_fm_month": "April", "bias_direction": {"mkt_over": 11, "mkt_under": 3, "stats_over": 7, "stats_under": 7, "n_skus": 14, "rows": [{"product_code": "204", "mkt_bias": 360, "stats_bias": 133, "mkt_dir": "over", "stats_dir": "over"}, {"product_code": "224", "mkt_bias": -434, "stats_bias": -180, "mkt_dir": "under", "stats_dir": "under"}, {"product_code": "225", "mkt_bias": 422, "stats_bias": 199, "mkt_dir": "over", "stats_dir": "over"}, {"product_code": "230", "mkt_bias": 21, "stats_bias": -15, "mkt_dir": "over", "stats_dir": "under"}, {"product_code": "244", "mkt_bias": 30, "stats_bias": 25, "mkt_dir": "over", "stats_dir": "over"}, {"product_code": "626", "mkt_bias": 668, "stats_bias": 246, "mkt_dir": "over", "stats_dir": "over"}, {"product_code": "626_S_WD", "mkt_bias": 213, "stats_bias": -44, "mkt_dir": "over", "stats_dir": "under"}, {"product_code": "626_S_WS", "mkt_bias": 87, "stats_bias": -14, "mkt_dir": "over", "stats_dir": "under"}, {"product_code": "630", "mkt_bias": 69, "stats_bias": 139, "mkt_dir": "over", "stats_dir": "over"}, {"product_code": "631", "mkt_bias": 9, "stats_bias": -1, "mkt_dir": "over", "stats_dir": "under"}, {"product_code": "640", "mkt_bias": 6, "stats_bias": 26, "mkt_dir": "over", "stats_dir": "over"}, {"product_code": "641", "mkt_bias": 8, "stats_bias": -75, "mkt_dir": "over", "stats_dir": "under"}, {"product_code": "646", "mkt_bias": -4, "stats_bias": 2, "mkt_dir": "under", "stats_dir": "over"}, {"product_code": "647", "mkt_bias": -11, "stats_bias": -8, "mkt_dir": "under", "stats_dir": "under"}]}, "top_contributors": [{"product_code": "204", "abs_err_sum": 826, "actual_sum": 7068, "wape_pct": 11.7, "bias_units": 360, "share_pct": 24.2}, {"product_code": "626", "abs_err_sum": 668, "actual_sum": 1235, "wape_pct": 54.1, "bias_units": 668, "share_pct": 19.6}, {"product_code": "224", "abs_err_sum": 547, "actual_sum": 3423, "wape_pct": 16.0, "bias_units": -434, "share_pct": 16.0}, {"product_code": "225", "abs_err_sum": 422, "actual_sum": 1326, "wape_pct": 31.8, "bias_units": 422, "share_pct": 12.4}, {"product_code": "626_S_WD", "abs_err_sum": 299, "actual_sum": 648, "wape_pct": 46.1, "bias_units": 213, "share_pct": 8.7}, {"product_code": "626_S_WS", "abs_err_sum": 103, "actual_sum": 252, "wape_pct": 40.9, "bias_units": 87, "share_pct": 3.0}], "trajectories": {"626": {"forecast_month": "2026-04", "actual": 455, "snapshots": [{"snap": "Jan", "mkt": 412, "stats": 355}, {"snap": "Feb", "mkt": 537, "stats": 351}, {"snap": "Mar", "mkt": 702, "stats": 350}, {"snap": "Apr", "mkt": 702, "stats": 305}], "pattern_note": "Over-chase rising trend. Actuals climbed Jan-Mar (171 -> 277 -> 332). Marketing ramped April from 412 to 702 across cycles while stats held stable near 350 then trimmed to 305 on the April cycle. Actual: 455."}, "225": {"forecast_month": "2026-04", "actual": 424, "snapshots": [{"snap": "Jan", "mkt": 465, "stats": 461}, {"snap": "Feb", "mkt": 415, "stats": 454}, {"snap": "Mar", "mkt": 500, "stats": 454}, {"snap": "Apr", "mkt": 500, "stats": 413}], "pattern_note": "Reverse direction last-minute. Jan-cycle 465, Feb 415 (right call), Mar 500 (reversed up against contrary actuals). Actual: 424."}, "224": {"forecast_month": "2026-04", "actual": 1051, "snapshots": [{"snap": "Jan", "mkt": 862, "stats": 833}, {"snap": "Feb", "mkt": 837, "stats": 800}, {"snap": "Mar", "mkt": 837, "stats": 787}, {"snap": "Apr", "mkt": 837, "stats": 869}], "pattern_note": "Hold flat while trend rises. Actuals 654 -> 1,051 across Jan-Apr. Marketing locked April near 837 across all cycles. Actual: 1,051."}}, "panel_skus": ["204", "224", "225", "230", "244", "626", "626_S_WD", "626_S_WS", "630", "631", "640", "641", "646", "647"], "loser": "marketing", "wape_gap_pp": 1.9}
+};
+
+const COLOR = {
+  blue: '#0E2A47', blueDeep: '#0a1f36',
+  lightBlue: '#4FB6E0', lightBlue2: '#8FD0EC',
+  red: '#DF4661', plum: '#8A1B61',
+  orange: '#FF8200', teal: '#00A499', gold: '#F2A93B',
+  gray: '#898989', ink: '#1a2230', muted: '#5b6b80'
+};
+
+Chart.defaults.font.family = "'Century Gothic','Apple Gothic','URW Gothic','Segoe UI',Arial,sans-serif";
+Chart.defaults.font.size = 12;
+Chart.defaults.color = COLOR.muted;
+Chart.defaults.elements.point.borderWidth = 0;
+Chart.defaults.elements.point.hoverBorderWidth = 0;
+const tooltipBase = {
+  backgroundColor: COLOR.blue, padding: 10, cornerRadius: 8,
+  titleFont: { weight: 'bold', size: 13 }, bodyFont: { size: 12 }, displayColors: true
+};
+
+function monthLabel(d) {
+  // Parse YYYY-MM-DD as UTC and format in UTC to avoid local-timezone slippage
+  // that would shift Jan-26 to Dec-25, Apr-26 to Mar-26, etc. (jsonify() always
+  // emits ISO date strings, so the explicit UTC handling is safe for every
+  // chart that uses this helper.)
+  const dt = new Date(d);
+  return dt.toLocaleString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+}
+
+/* -------- KPI POPULATOR (run BEFORE count-up observer attaches) -------- */
+(function populateKpis() {
+  const kpi = DATA.kpi;
+  if (!kpi) return;
+  function setText(id, v) {
+    const el = document.getElementById(id);
+    if (el && v != null) el.textContent = v;
+  }
+  function fmtInt(v) { return Math.round(Number(v)).toLocaleString(); }
+  function fmtPctText(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return '';
+    const sign = n >= 0 ? '+' : '';
+    const dir = n >= 0 ? 'over' : 'under';
+    return sign + Math.round(n) + '% ' + dir;
+  }
+  function deltaClass(v) {
+    const a = Math.abs(Number(v));
+    if (!isFinite(a)) return '';
+    if (a < 5) return 'good';
+    if (a < 15) return 'warn';
+    return 'bad';
+  }
+  function applyDelta(id, text, cls) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (text != null) el.textContent = text;
+    if (cls) el.classList.add(cls);
+  }
+
+  // Headline
+  setText('kpiActual', fmtInt(kpi.actual));
+  setText('kpiStats', fmtInt(kpi.stats));
+  setText('kpiMkt', fmtInt(kpi.marketing));
+  applyDelta('kpiStatsDelta', fmtPctText(kpi.stats_pct), deltaClass(kpi.stats_pct));
+  applyDelta('kpiMktDelta', fmtPctText(kpi.marketing_pct), deltaClass(kpi.marketing_pct));
+
+  // Portfolio
+  setText('kpiPortActual', fmtInt(kpi.port_actual));
+  setText('kpiPortMkt', fmtInt(kpi.port_marketing));
+  const wape = Number(kpi.port_wape_pct);
+  setText('kpiPortWape', (isFinite(wape) ? wape.toFixed(1) : '0') + '%');
+  setText('kpiPortSplit', Number(kpi.n_over) + ' / ' + Number(kpi.n_under));
+  applyDelta('kpiPortActualDelta', (DATA.portfolio ? DATA.portfolio.length : 0) + ' SKUs', null);
+  applyDelta('kpiPortMktDelta', fmtPctText(kpi.port_signed_pct), deltaClass(kpi.port_signed_pct));
+  const splitText = Number(kpi.n_over) > Number(kpi.n_under) ? 'over-bias dominant'
+                    : Number(kpi.n_over) < Number(kpi.n_under) ? 'under-bias dominant'
+                    : 'balanced';
+  const splitCls = Number(kpi.n_over) === Number(kpi.n_under) ? 'warn'
+                   : (Number(kpi.n_over) > Number(kpi.n_under) ? 'bad' : 'good');
+  applyDelta('kpiPortSplitDelta', splitText, splitCls);
+})();
+
+/* -------- KEY-FINDING BANNER (populates from DATA.hero) -------- */
+(function populateKeyFinding() {
+  const el = document.getElementById('keyFinding');
+  if (!el || !DATA.hero) return;
+  const m = (DATA.hero.marketing || []).filter(d => d.value != null);
+  const s = (DATA.hero.stats || []).filter(d => d.value != null);
+  const actual = Number(DATA.hero.actual);
+  const mktFirst = m.length ? Number(m[0].value) : null;
+  const mktLast  = m.length ? Number(m[m.length - 1].value) : null;
+  const statsFirst = s.length ? Number(s[0].value) : null;
+  const statsLast  = s.length ? Number(s[s.length - 1].value) : null;
+  const mktDelta   = (mktLast != null && mktFirst != null) ? (mktLast - mktFirst) : null;
+  const statsDelta = (statsLast != null && statsFirst != null) ? (statsLast - statsFirst) : null;
+  const parts = [];
+  parts.push('<strong>Key finding.</strong> ');
+  if (mktDelta != null && mktDelta > 0) {
+    parts.push('In its March cycle &mdash; the last cycle that could set April &mdash; marketing raised April <strong>+' + mktDelta + ' units</strong>');
+    if (mktFirst != null && mktLast != null) {
+      parts.push(' (' + mktFirst + ' &rarr; ' + mktLast + ')');
+    }
+    parts.push(' against contrary actuals already on the books. ');
+  }
+  if (statsDelta != null) {
+    const dir = statsDelta < 0 ? 'opposite direction' : 'same direction';
+    parts.push('Stats moved the <strong>' + dir + '</strong> across cycles');
+    if (statsFirst != null && statsLast != null) {
+      parts.push(' (' + statsFirst + ' &rarr; ' + statsLast + ', ' + (statsDelta >= 0 ? '+' : '') + statsDelta + ' units)');
+    }
+    parts.push('. ');
+  }
+  if (isFinite(actual)) {
+    parts.push('April actuals landed at <strong>' + actual + '</strong>.');
+  }
+  el.innerHTML = parts.join('');
+})();
+
+/* -------- TIMELINE RENDERER -------- */
+(function renderTimeline() {
+  const list = document.getElementById('timelineList');
+  if (!list || !DATA.events || !DATA.events.length) return;
+  function fmtMonth(ym) {
+    // ym is "YYYY-MM"; parse as UTC to avoid timezone slippage to prior month
+    const parts = String(ym || '').split('-');
+    if (parts.length < 2) return ym;
+    const dt = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, 1));
+    if (isNaN(dt)) return ym;
+    return dt.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  }
+  list.innerHTML = DATA.events.map(ev => {
+    const cls = [ev.kind || 'actual'];
+    if (ev.inflection) cls.push('inflection');
+    return '<li class="' + cls.join(' ') + '">' +
+           '<span class="tl-date">' + fmtMonth(ev.month) + '</span>' +
+           (ev.label || '') + '</li>';
+  }).join('');
+})();
+
+const can = DATA.canonical;
+const trajLabels = can.map(r => monthLabel(r.month_start));
+const stats   = can.map(r => r.stats_qty == null ? null : Number(r.stats_qty));
+const actuals = can.map(r => r.actuals == null ? null : Number(r.actuals));
+const mkt     = can.map(r => r.marketing_qty == null ? null : Number(r.marketing_qty));
+const bookings= can.map(r => r.bookings == null ? null : Number(r.bookings));
+
+new Chart(document.getElementById('chTraj'), {
+  type: 'line',
+  data: { labels: trajLabels, datasets: [
+    { label: 'Actuals', data: actuals, borderColor: COLOR.blue, backgroundColor: 'rgba(35,97,146,.08)',
+       borderWidth: 3, pointRadius: 5, pointHoverRadius: 8, tension: 0.35, fill: false,
+       pointBackgroundColor: COLOR.blue, pointBorderColor: 'transparent', pointBorderWidth: 0 },
+    { label: 'Stats (published)', data: stats, borderColor: COLOR.lightBlue,
+       backgroundColor: 'rgba(89,203,232,.10)', borderWidth: 3, pointRadius: 5, pointHoverRadius: 8,
+       tension: 0.35, fill: false, spanGaps: false,
+       pointBackgroundColor: COLOR.lightBlue, pointBorderColor: 'transparent', pointBorderWidth: 0 },
+    { label: 'Marketing (latest)', data: mkt, borderColor: COLOR.orange,
+       backgroundColor: 'rgba(255,130,0,.10)', borderWidth: 3, pointRadius: 5, pointHoverRadius: 8,
+       tension: 0.35, fill: false, spanGaps: false,
+       pointBackgroundColor: COLOR.orange, pointBorderColor: 'transparent', pointBorderWidth: 0 }
+  ] },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' ' + c.dataset.label + ': ' + (c.parsed.y == null ? 'n/a' : Math.round(c.parsed.y)) }
+      })
+    },
+    scales: {
+      y: { grid: { color: 'rgba(91,107,128,.10)' }, title: { display: true, text: 'Units' },
+            ticks: { callback: v => Math.round(v) } },
+      x: { grid: { display: false }, ticks: { autoSkip: true, maxTicksLimit: 14 } }
+    },
+    animation: { duration: 1100, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  }
+});
+
+new Chart(document.getElementById('chBookings'), {
+  type: 'bar',
+  data: { labels: trajLabels, datasets: [
+    { type: 'bar', label: 'Bookings ($)', data: bookings, backgroundColor: 'rgba(89,203,232,.55)',
+       borderColor: COLOR.lightBlue, borderWidth: 0, borderRadius: 4, yAxisID: 'y2', order: 2,
+       barPercentage: .75, categoryPercentage: .8 },
+    { type: 'line', label: 'Actuals (units)', data: actuals, borderColor: COLOR.blue,
+       backgroundColor: 'rgba(35,97,146,.08)', borderWidth: 3, pointRadius: 5, pointHoverRadius: 8,
+       tension: 0.35, yAxisID: 'y', order: 1,
+       pointBackgroundColor: COLOR.blue, pointBorderColor: 'transparent', pointBorderWidth: 0, fill: false }
+  ] },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: true, position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => {
+          const v = c.parsed.y;
+          return ' ' + c.dataset.label + ': ' +
+            (c.dataset.label.indexOf('$') >= 0 ? '$' + Math.round(v/1000).toLocaleString() + 'K' : Math.round(v));
+        } }
+      })
+    },
+    scales: {
+      y:  { position: 'left', title: { display: true, text: 'Units shipped' },
+             grid: { color: 'rgba(91,107,128,.10)' }, ticks: { callback: v => Math.round(v) } },
+      y2: { position: 'right', title: { display: true, text: 'Bookings ($)' }, grid: { display: false },
+             ticks: { callback: v => '$' + (v/1e6).toFixed(1) + 'M' } },
+      x: { grid: { display: false }, ticks: { autoSkip: true, maxTicksLimit: 14 } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  }
+});
+
+/* -------- HERO CHART: April-2026 forecast value across the planning cycles -------- */
+(function renderHero() {
+  const canvas = document.getElementById('chHero');
+  if (!canvas || !DATA.hero) return;
+  const months = DATA.hero.months || [];
+  const stats  = DATA.hero.stats || [];
+  const mkt    = DATA.hero.marketing || [];
+  const actual = Number(DATA.hero.actual);
+
+  // Series are already aligned to the shared month axis (null for gaps).
+  const labels       = months.map(m => m + ' cycle');
+  const statsAligned = months.map((_, i) => { const v = stats[i] && stats[i].value; return v == null ? null : Number(v); });
+  const mktAligned   = months.map((_, i) => { const v = mkt[i] && mkt[i].value;   return v == null ? null : Number(v); });
+  const actualLine   = months.map(_ => isFinite(actual) ? actual : null);
+
+  // Compute y-axis bounds with breathing room.
+  const vals = [].concat(
+    statsAligned.filter(v => v != null),
+    mktAligned.filter(v => v != null),
+    isFinite(actual) ? [actual] : []
+  );
+  const yMin = vals.length ? Math.floor((Math.min.apply(null, vals) - 30) / 10) * 10 : 350;
+  const yMax = vals.length ? Math.ceil((Math.max.apply(null, vals) + 30) / 10) * 10 : 550;
+
+  new Chart(canvas, {
+    type: 'line',
+    data: { labels: labels, datasets: [
+      { label: 'Stats forecast for April-2026', data: statsAligned,
+         borderColor: COLOR.lightBlue, backgroundColor: 'rgba(89,203,232,.10)',
+         borderWidth: 3, pointRadius: 7, pointHoverRadius: 10,
+         pointBackgroundColor: COLOR.lightBlue, pointBorderColor: 'transparent', pointBorderWidth: 0,
+         tension: 0.3, fill: false, spanGaps: true },
+      { label: 'Marketing forecast for April-2026', data: mktAligned,
+         borderColor: COLOR.orange, backgroundColor: 'rgba(255,130,0,.10)',
+         borderWidth: 3, pointRadius: 8, pointHoverRadius: 11,
+         pointBackgroundColor: COLOR.orange, pointBorderColor: 'transparent', pointBorderWidth: 0,
+         tension: 0.3, fill: false, spanGaps: false },
+      { label: 'April actual (' + actual + ')', data: actualLine,
+         borderColor: COLOR.blue, borderDash: [6, 4], borderWidth: 2,
+         pointRadius: 0, pointHoverRadius: 0, fill: false }
+    ] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: true, position: 'bottom', labels: { usePointStyle: true, boxWidth: 10, font: { size: 11 } } },
+        tooltip: Object.assign({}, tooltipBase, {
+          callbacks: {
+            label: c => ' ' + c.dataset.label + ': ' + (c.parsed.y == null ? 'n/a' : Math.round(c.parsed.y))
+          }
+        })
+      },
+      scales: {
+        y: { title: { display: true, text: 'April 2026 forecast (units)' },
+              min: yMin, max: yMax,
+              grid: { color: 'rgba(91,107,128,.10)' }, ticks: { callback: v => Math.round(v) } },
+        x: { title: { display: true, text: 'Forecast cycle' },
+              grid: { display: false }, ticks: { font: { size: 11 } } }
+      },
+      interaction: { mode: 'index', intersect: false },
+      animation: { duration: 1100, easing: 'easeOutQuart' }
+    }
+  });
+})();
+
+const sf = DATA.sf;
+new Chart(document.getElementById('chSfOpen'), {
+  type: 'line',
+  data: { labels: sf.map(r => monthLabel(r.month_start)), datasets: [
+    { label: 'Open Opportunities', data: sf.map(r => Number(r.Open_Opportunities)),
+       borderColor: COLOR.blue, backgroundColor: 'rgba(35,97,146,.08)', borderWidth: 3,
+       tension: 0.35, pointRadius: 4, pointHoverRadius: 7,
+       pointBackgroundColor: COLOR.blue, pointBorderColor: 'transparent', pointBorderWidth: 0 },
+    { label: 'New Opportunities (per month)', data: sf.map(r => Number(r.New_Opportunities)),
+       borderColor: COLOR.orange, backgroundColor: 'rgba(255,130,0,.08)', borderWidth: 3,
+       tension: 0.35, pointRadius: 4, pointHoverRadius: 7,
+       pointBackgroundColor: COLOR.orange, pointBorderColor: 'transparent', pointBorderWidth: 0,
+       yAxisID: 'y2' }
+  ] },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: true, position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' ' + c.dataset.label + ': ' + Math.round(c.parsed.y) }
+      })
+    },
+    scales: {
+      y: { position: 'left', title: { display: true, text: 'Open Opportunities' },
+            grid: { color: 'rgba(91,107,128,.10)' }, ticks: { callback: v => Math.round(v) } },
+      y2: { position: 'right', title: { display: true, text: 'New Opportunities' },
+             grid: { display: false }, ticks: { callback: v => Math.round(v) } },
+      x: { grid: { display: false }, ticks: { autoSkip: true, maxTicksLimit: 14 } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  }
+});
+
+/* -------- PIPELINE PREDICTIONS vs ACTUALS: grouped bars + actual markers ----
+   X-axis = close month. Per close month, grouped bars colored by snapshot date
+   (faded to vivid, oldest -> newest). Actuals overlaid as a bold dark line+
+   marker dataset on the same chart. At any close month with an actual, the
+   eye compares the bar group height to the actual marker to see how well
+   pipeline predicted what eventually shipped. */
+(function renderSfPipelineFwd() {
+  const ctx = document.getElementById('chSfPipelineVol');
+  if (!ctx) return;
+  const snaps = DATA.pipeline_fwd || [];
+  const actuals = DATA.actuals_fwd || [];
+  if (!snaps.length) return;
+
+  const allMonths = new Set();
+  snaps.forEach(s => s.points.forEach(p => allMonths.add(p.close_month)));
+  actuals.forEach(a => allMonths.add(a.month_start));
+  const xMonths = Array.from(allMonths).sort();
+  const xLabels = xMonths.map(m => monthLabel(m));
+  const idxFor  = m => xMonths.indexOf(m);
+
+  function rampColor(i, n, alpha) {
+    if (n <= 1) return `hsla(180, 70%, 42%, ${alpha})`;
+    const t = i / (n - 1);
+    const sat   = 18 + 68 * t;
+    const light = 70 - 30 * t;
+    return `hsla(180, ${sat}%, ${light}%, ${alpha})`;
+  }
+
+  const snapDatasets = snaps.map((s, i) => {
+    const data = new Array(xMonths.length).fill(null);
+    s.points.forEach(p => {
+      const j = idxFor(p.close_month);
+      if (j >= 0) data[j] = p.factored_qty;
+    });
+    const fill   = rampColor(i, snaps.length, 0.85);
+    const border = rampColor(i, snaps.length, 1.0);
+    return {
+      type: 'bar',
+      label: monthLabel(s.snapshot_month) + ' snap',
+      data: data,
+      backgroundColor: fill,
+      borderColor: border,
+      borderWidth: 1,
+      borderRadius: 3,
+      categoryPercentage: 0.78,
+      barPercentage: 0.95,
+      order: 2
+    };
+  });
+
+  const actualsByMonth = new Map(actuals.map(a => [a.month_start, Number(a.actuals)]));
+  const actualsData = xMonths.map(m => actualsByMonth.has(m) ? actualsByMonth.get(m) : null);
+  const actualsDataset = {
+    type: 'line',
+    label: 'Actual shipments',
+    data: actualsData,
+    borderColor: COLOR.ink,
+    backgroundColor: COLOR.ink,
+    borderWidth: 2.5,
+    tension: 0.0,
+    pointRadius: 7,
+    pointHoverRadius: 9,
+    pointStyle: 'rectRot',
+    pointBackgroundColor: COLOR.ink,
+    pointBorderColor: '#fff',
+    pointBorderWidth: 2,
+    spanGaps: true,
+    fill: false,
+    order: 1
+  };
+
+  new Chart(ctx, {
+    type: 'bar',
+    data: { labels: xLabels, datasets: [...snapDatasets, actualsDataset] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: true, position: 'bottom',
+                  labels: { usePointStyle: true, boxWidth: 10, font: { size: 11 } } },
+        tooltip: Object.assign({}, tooltipBase, {
+          mode: 'index', intersect: false,
+          callbacks: { label: c => ' ' + c.dataset.label + ': ' +
+            (c.parsed.y == null ? '-' : Math.round(c.parsed.y).toLocaleString() + ' units') }
+        })
+      },
+      scales: {
+        y: { title: { display: true, text: 'Units (factored pipeline / actual shipped)' },
+              grid: { color: 'rgba(91,107,128,.10)' },
+              ticks: { callback: v => Math.round(v).toLocaleString() },
+              beginAtZero: true },
+        x: { title: { display: true, text: 'Close month' },
+              grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } }
+      },
+      animation: { duration: 1000, easing: 'easeOutQuart' },
+      interaction: { mode: 'index', intersect: false }
+    }
+  });
+})();
+
+const ratioVals = can.map(r => {
+  const a = Number(r.actuals), b = Number(r.bookings);
+  return (a > 0 ? Math.round(b / a) : null);
+});
+new Chart(document.getElementById('chRatio'), {
+  type: 'line',
+  data: { labels: trajLabels, datasets: [
+    { label: '$ Bookings / unit shipped', data: ratioVals, borderColor: COLOR.teal,
+       backgroundColor: 'rgba(0,164,153,.10)', borderWidth: 3,
+       tension: 0.35, pointRadius: 4, pointHoverRadius: 7,
+       pointBackgroundColor: COLOR.teal, pointBorderColor: 'transparent', pointBorderWidth: 0, fill: true }
+  ] },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display: false },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' $/unit: $' + Math.round(c.parsed.y).toLocaleString() }
+      }) },
+    scales: {
+      y: { title: { display: true, text: '$/unit' }, grid: { color: 'rgba(91,107,128,.10)' },
+            ticks: { callback: v => '$' + Math.round(v).toLocaleString() } },
+      x: { grid: { display: false }, ticks: { autoSkip: true, maxTicksLimit: 14 } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' }
+  }
+});
+
+const port = DATA.portfolio;
+new Chart(document.getElementById('chPortfolio'), {
+  type: 'bar',
+  data: { labels: port.map(r => r.product_code), datasets: [
+    { label: 'Actual (April)', data: port.map(r => Number(r.apr_actual)),
+       backgroundColor: COLOR.blue, borderRadius: 4, barPercentage: .85, categoryPercentage: .75 },
+    { label: 'Marketing (latest snap)', data: port.map(r => r.apr_marketing == null ? null : Number(r.apr_marketing)),
+       backgroundColor: COLOR.orange, borderRadius: 4, barPercentage: .85, categoryPercentage: .75 }
+  ] },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: {
+      legend: { display: true, position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+      tooltip: Object.assign({}, tooltipBase, {
+        callbacks: { label: c => ' ' + c.dataset.label + ': ' + Math.round(c.parsed.y) }
+      })
+    },
+    scales: {
+      y: { title: { display: true, text: 'Units' }, grid: { color: 'rgba(91,107,128,.10)' },
+            ticks: { callback: v => Math.round(v) } },
+      x: { grid: { display: false }, ticks: { maxRotation: 35, minRotation: 25, font: { size: 11 } } }
+    },
+    animation: { duration: 1000, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false }
+  }
+});
+
+/* -------- PORTFOLIO GRID: cross-section x time (14 SKUs x 4 months) -------- */
+(function renderPortfolioGrid() {
+  const ctx = document.getElementById('chPortfolioGrid');
+  if (!ctx || !DATA.portfolio_grid_kpis) return;
+  const counts = DATA.portfolio_grid_kpis.by_month || [];
+  if (!counts.length) return;
+  const labels = counts.map(r => monthLabel(r.forecast_month));
+  const over   = counts.map(r => Number(r.over));
+  const under  = counts.map(r => Number(r.under));
+  const none   = counts.map(r => Number(r.none));
+  const mid    = Number(DATA.portfolio_grid_kpis.portfolio_midpoint) || 7;
+  const midline = counts.map(_ => mid);
+  const portfolioMax = Number(DATA.portfolio_grid_kpis.portfolio_size) || 14;
+
+  new Chart(ctx, {
+    type: 'bar',
+    data: { labels: labels, datasets: [
+      { label: 'Over-shot', data: over, backgroundColor: COLOR.orange,
+         borderRadius: 4, stack: 'portfolio', barPercentage: .65, categoryPercentage: .8 },
+      { label: 'Under-shot', data: under, backgroundColor: COLOR.lightBlue,
+         borderRadius: 4, stack: 'portfolio', barPercentage: .65, categoryPercentage: .8 },
+      { label: 'No fcst on record', data: none, backgroundColor: COLOR.gray,
+         borderRadius: 4, stack: 'portfolio', barPercentage: .65, categoryPercentage: .8 },
+      { type: 'line', label: 'Portfolio midpoint (' + mid + ')', data: midline,
+         borderColor: COLOR.blue, borderDash: [6, 4], borderWidth: 2,
+         pointRadius: 0, fill: false }
+    ] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: true, position: 'bottom',
+                   labels: { usePointStyle: true, boxWidth: 10, font: { size: 11 } } },
+        tooltip: Object.assign({}, tooltipBase, {
+          callbacks: { label: c => ' ' + c.dataset.label + ': ' + Math.round(c.parsed.y) +
+            (c.dataset.type === 'line' ? '' : ' of ' + portfolioMax) }
+        })
+      },
+      scales: {
+        x: { stacked: true, grid: { display: false } },
+        y: { stacked: true, beginAtZero: true, max: portfolioMax,
+              title: { display: true, text: 'SKUs (of ' + portfolioMax + ')' },
+              grid: { color: 'rgba(91,107,128,.10)' },
+              ticks: { stepSize: 2 } }
+      },
+      animation: { duration: 1000, easing: 'easeOutQuart' },
+      interaction: { mode: 'index', intersect: false }
+    }
+  });
+})();
+
+(function hydratePortfolioGrid() {
+  const k = DATA.portfolio_grid_kpis;
+  if (!k) return;
+  const overEl   = document.getElementById('kpiGridOver');
+  const monthsEl = document.getElementById('kpiGridMonthsOver');
+  const worstEl  = document.getElementById('kpiGridWorstMonth');
+  const worstDelta = document.getElementById('kpiGridWorstMonthDelta');
+  if (overEl)   overEl.textContent   = k.n_over_total + ' / ' + k.n_cells_total;
+  if (monthsEl) monthsEl.textContent = k.months_majority_over + ' / ' + k.n_months;
+  if (worstEl && k.worst_month) {
+    // Year is irrelevant in this KPI — all four months belong to 2026.
+    const dt = new Date(k.worst_month);
+    worstEl.textContent = isNaN(dt)
+      ? k.worst_month
+      : dt.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+  }
+  if (worstDelta) worstDelta.textContent = k.worst_month_over + ' of ' + (k.portfolio_size || 14) + ' over';
+
+  const t = document.getElementById('portfolioGridTakeaway');
+  if (!t) return;
+  const overPct = k.n_cells_total ? Math.round(k.n_over_total / k.n_cells_total * 100) : 0;
+  if (k.n_over_total > k.n_under_total) {
+    t.innerHTML = '<strong>April-626 is one cell in a portfolio-wide pattern.</strong> Across the ' +
+      (k.portfolio_size || 14) + ' Med Tables SKUs &times; ' + k.n_months + ' months (Jan&ndash;Apr 2026), ' +
+      'marketing over-shot in <strong>' + k.n_over_total + ' of ' + k.n_cells_total + ' cells (' + overPct + '%)</strong>, ' +
+      'with <strong>' + k.months_majority_over + ' of ' + k.n_months + ' months</strong> showing majority over-shoot direction. ' +
+      'The narrow n=4 caveat does not apply when read across the full grid.';
+  } else {
+    t.innerHTML = '<strong>April-626 stands out against the broader portfolio.</strong> Across the ' +
+      (k.portfolio_size || 14) + ' Med Tables SKUs &times; ' + k.n_months + ' months, marketing over-shot in only <strong>' +
+      k.n_over_total + ' of ' + k.n_cells_total + ' cells (' + overPct + '%)</strong>. ' +
+      'April-626 may be a one-off rather than a portfolio-wide direction.';
+  }
+})();
+
+function renderTable(elId, rows, cols) {
+  const t = document.getElementById(elId);
+  if (!t || !rows || !rows.length) return;
+  const head = '<thead><tr>' + cols.map(c => '<th class="' + (c.numeric ? 'num' : '') + '">' + c.label + '</th>').join('') + '</tr></thead>';
+  const body = '<tbody>' + rows.map(r => '<tr>' + cols.map(c => {
+    let v = r[c.key];
+    if (v == null || v === '' || (typeof v === 'number' && isNaN(v))) return '<td></td>';
+    const fmt = c.fmt ? c.fmt(v, r) : v;
+    const cls = (c.colorize ? c.colorize(v, r) : '') + (c.numeric ? ' num' : '');
+    return '<td class="' + cls.trim() + '">' + fmt + '</td>';
+  }).join('') + '</tr>').join('') + '</tbody>';
+  t.innerHTML = head + body;
+}
+
+renderTable('tblPort', DATA.portfolio, [
+  { key: 'product_code', label: 'SKU' },
+  { key: 'apr_actual', label: 'Actual', numeric: true, fmt: v => Math.round(Number(v)) },
+  { key: 'apr_marketing', label: 'Marketing', numeric: true, fmt: v => Math.round(Number(v)) },
+  { key: 'err', label: 'Err (units)', numeric: true,
+     fmt: v => (Number(v) >= 0 ? '+' : '') + Math.round(Number(v)),
+     colorize: v => Math.abs(Number(v)) > 30 ? 'bad' : '' },
+  { key: 'err_pct', label: 'Err (%)', numeric: true,
+     fmt: v => (Number(v) >= 0 ? '+' : '') + Math.round(Number(v)) + '%',
+     colorize: v => Math.abs(Number(v)) > 25 ? 'bad' : '' }
+]);
+
+
+/* -------- HEAD-TO-HEAD: marketing vs stats on the Med Tables panel -------- */
+(function renderHeadToHead() {
+  const H = DATA.head_to_head;
+  if (!H) return;
+
+  function fmtPctNum(v, decimals) {
+    if (v == null || !isFinite(v)) return '—';
+    const d = decimals == null ? 1 : decimals;
+    return Number(v).toFixed(d) + '%';
+  }
+  function setText(id, v) {
+    const el = document.getElementById(id);
+    if (el && v != null) el.textContent = v;
+  }
+  function setDelta(id, text, cls) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (text != null) el.textContent = text;
+    if (cls) {
+      el.classList.remove('good', 'warn', 'bad');
+      el.classList.add(cls);
+    }
+  }
+
+  // ---- KPI cards ----
+  const O = H.overall || {};
+  setText('kpiH2HMktWape', fmtPctNum(O.mkt_wape_pct));
+  setText('kpiH2HStatsWape', fmtPctNum(O.stats_wape_pct));
+  const mktBiasTxt = O.mkt_bias_pct != null
+    ? (O.mkt_bias_pct >= 0 ? '+' : '') + Number(O.mkt_bias_pct).toFixed(1) + '% bias'
+    : '';
+  const statsBiasTxt = O.stats_bias_pct != null
+    ? (O.stats_bias_pct >= 0 ? '+' : '') + Number(O.stats_bias_pct).toFixed(1) + '% bias'
+    : '';
+  setDelta('kpiH2HMktWapeDelta', mktBiasTxt,
+           (O.mkt_bias_pct != null && Math.abs(O.mkt_bias_pct) > 5) ? 'warn' : '');
+  setDelta('kpiH2HStatsWapeDelta', statsBiasTxt,
+           (O.stats_bias_pct != null && Math.abs(O.stats_bias_pct) > 5) ? 'warn' : 'good');
+
+  const BD = H.bias_direction || {};
+  const biasEl = document.getElementById('kpiH2HBiasDir');
+  if (biasEl) {
+    biasEl.innerHTML =
+      '<span class="kpi-bias-row">mkt&nbsp;'
+        + (BD.mkt_over || 0) + ' / ' + (BD.mkt_under || 0) + '</span>'
+      + '<span class="kpi-bias-row kpi-bias-stats">stats&nbsp;'
+        + (BD.stats_over || 0) + ' / ' + (BD.stats_under || 0) + '</span>';
+    // Skip the count-up animation since we have two stacked rows of compound text.
+    biasEl.dataset.animated = 'true';
+  }
+  const mktSkew = Math.abs((BD.mkt_over || 0) - (BD.mkt_under || 0));
+  const statsSkew = Math.abs((BD.stats_over || 0) - (BD.stats_under || 0));
+  setDelta('kpiH2HBiasDirDelta',
+           'over / under per SKU (n=' + (BD.n_skus || 14) + ')',
+           mktSkew > statsSkew + 2 ? 'bad' : '');
+
+  // h=2 cell from the by-horizon table. The by_horizon payload is filtered
+  // to the investigation forecast_month, so this is the "snapshot 2 months
+  // before <investigation_month>" cohort, not a cross-month aggregate.
+  const horizonMonth = H.investigation_fm_month || 'the investigation month';
+  const horizonLabelEl = document.getElementById('kpiH2HHorizonWinLabel');
+  if (horizonLabelEl) {
+    horizonLabelEl.textContent = 'Stats win-rate, 2 months ahead of ' + horizonMonth;
+  }
+  const h2 = (H.by_horizon || []).find(r => Number(r.horizon) === 2);
+  if (h2) {
+    const total = (h2.mkt_wins || 0) + (h2.stats_wins || 0);
+    setText('kpiH2HHorizonWin', (h2.stats_wins || 0) + ' / ' + total);
+    const pTxt = (h2.binom_p != null) ? 'p = ' + Number(h2.binom_p).toFixed(3) : '';
+    setDelta('kpiH2HHorizonWinDelta', pTxt,
+             (h2.binom_p != null && h2.binom_p < 0.05) ? 'bad'
+               : (h2.binom_p != null && h2.binom_p < 0.10 ? 'warn' : ''));
+  }
+
+  // ---- Headline takeaway sentence ----
+  const t = document.getElementById('h2hHeadlineTakeaway');
+  if (t) {
+    const gap = (H.wape_gap_pp != null) ? Number(H.wape_gap_pp).toFixed(1) : '—';
+    const loserName = H.loser === 'marketing' ? 'marketing'
+                       : H.loser === 'stats' ? 'stats'
+                       : 'tied';
+    const winnerName = loserName === 'marketing' ? 'stats'
+                       : loserName === 'stats' ? 'marketing'
+                       : 'neither';
+    const mktOver = BD.mkt_over || 0;
+    const mktUnder = BD.mkt_under || 0;
+    const statsOver = BD.stats_over || 0;
+    const statsUnder = BD.stats_under || 0;
+    const horizonMonthName = H.investigation_fm_month || 'the investigation month';
+    t.innerHTML =
+      '<strong>Stats wins the aggregate panel by ' + gap + 'pp WAPE</strong>, but the gap is borderline on cell-count alone ' +
+      '(stats ' + (O.stats_wins || 0) + ' / marketing ' + (O.mkt_wins || 0) + ' of ' + (O.n_cells || 56) + ' cells, binom p &asymp; ' +
+      (O.binom_p != null ? Number(O.binom_p).toFixed(2) : '—') + '). ' +
+      'The directional signals are sharper: marketing is <strong>' + mktOver + '-over / ' + mktUnder + '-under</strong> on a per-SKU basis vs stats’ ' +
+      '<strong>' + statsOver + '-over / ' + statsUnder + '-under</strong> (stats is essentially unbiased SKU-by-SKU; marketing skews high). ' +
+      'Holding the target month at ' + horizonMonthName + ' and varying the snapshot lead time, stats matches or beats marketing at every lead time, with the cleanest gap at the 2-months-ahead bar.';
+  }
+
+  // ---- WAPE by forecast month (grouped bar chart) ----
+  (function() {
+    const ctx = document.getElementById('chH2HByMonth');
+    if (!ctx) return;
+    const rows = (H.by_month || []).slice();
+    const labels = rows.map(r => r.label);
+    new Chart(ctx, {
+      type: 'bar',
+      data: { labels: labels, datasets: [
+        { label: 'Marketing WAPE', data: rows.map(r => r.mkt_wape_pct),
+           backgroundColor: COLOR.orange, borderRadius: 4,
+           barPercentage: .75, categoryPercentage: .65 },
+        { label: 'Stats WAPE', data: rows.map(r => r.stats_wape_pct),
+           backgroundColor: COLOR.lightBlue, borderRadius: 4,
+           barPercentage: .75, categoryPercentage: .65 }
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: true, position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+          tooltip: Object.assign({}, tooltipBase, {
+            callbacks: {
+              label: c => ' ' + c.dataset.label + ': ' + Number(c.parsed.y).toFixed(1) + '%',
+              afterBody: items => {
+                const i = items[0].dataIndex;
+                const r = rows[i];
+                const ln = [];
+                if (r.mkt_wins != null && r.stats_wins != null)
+                  ln.push('Win-rate: mkt ' + r.mkt_wins + ' / stats ' + r.stats_wins);
+                if (r.binom_p != null) ln.push('binom p = ' + Number(r.binom_p).toFixed(3));
+                return ln;
+              }
+            }
+          })
+        },
+        scales: {
+          y: { title: { display: true, text: 'WAPE (%)' },
+                grid: { color: 'rgba(91,107,128,.10)' },
+                ticks: { callback: v => v.toFixed(0) + '%' } },
+          x: { grid: { display: false } }
+        },
+        animation: { duration: 1000, easing: 'easeOutQuart' },
+        interaction: { mode: 'index', intersect: false }
+      }
+    });
+  })();
+
+  // ---- WAPE by horizon (grouped bar) ----
+  (function() {
+    const ctx = document.getElementById('chH2HByHorizon');
+    if (!ctx) return;
+    const rows = (H.by_horizon || []).slice().sort((a, b) => Number(a.horizon) - Number(b.horizon));
+    const labels = rows.map(r => {
+      const h = Number(r.horizon);
+      if (h === 0) return 'Same month';
+      if (h === 1) return '1 month ahead';
+      return h + ' months ahead';
+    });
+    new Chart(ctx, {
+      type: 'bar',
+      data: { labels: labels, datasets: [
+        { label: 'Marketing WAPE', data: rows.map(r => r.mkt_wape_pct),
+           backgroundColor: COLOR.orange, borderRadius: 4,
+           barPercentage: .75, categoryPercentage: .65 },
+        { label: 'Stats WAPE', data: rows.map(r => r.stats_wape_pct),
+           backgroundColor: COLOR.lightBlue, borderRadius: 4,
+           barPercentage: .75, categoryPercentage: .65 }
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: true, position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } },
+          tooltip: Object.assign({}, tooltipBase, {
+            callbacks: {
+              label: c => ' ' + c.dataset.label + ': ' + Number(c.parsed.y).toFixed(1) + '%',
+              afterBody: items => {
+                const i = items[0].dataIndex;
+                const r = rows[i];
+                const ln = ['n cells: ' + r.n_cells];
+                if (r.mkt_wins != null && r.stats_wins != null)
+                  ln.push('Win-rate: mkt ' + r.mkt_wins + ' / stats ' + r.stats_wins);
+                if (r.binom_p != null) ln.push('binom p = ' + Number(r.binom_p).toFixed(3));
+                return ln;
+              }
+            }
+          })
+        },
+        scales: {
+          y: { title: { display: true, text: 'WAPE (%)' },
+                grid: { color: 'rgba(91,107,128,.10)' },
+                ticks: { callback: v => v.toFixed(0) + '%' } },
+          x: { title: { display: true, text: 'Lead time (snapshot vs forecast month)' }, grid: { display: false } }
+        },
+        animation: { duration: 1000, easing: 'easeOutQuart' },
+        interaction: { mode: 'index', intersect: false }
+      }
+    });
+  })();
+
+  // ---- Top contributors table ----
+  renderTable('tblH2HContrib', H.top_contributors, [
+    { key: 'product_code', label: 'SKU' },
+    { key: 'actual_sum', label: 'Actual (units, 4 mo)', numeric: true,
+       fmt: v => Math.round(Number(v)).toLocaleString() },
+    { key: 'abs_err_sum', label: 'Abs err sum', numeric: true,
+       fmt: v => Math.round(Number(v)).toLocaleString() },
+    { key: 'wape_pct', label: 'WAPE', numeric: true,
+       fmt: v => Math.round(Number(v)) + '%',
+       colorize: v => Number(v) > 40 ? 'bad' : (Number(v) > 20 ? 'warn' : '') },
+    { key: 'bias_units', label: 'Net bias (units)', numeric: true,
+       fmt: v => (Number(v) >= 0 ? '+' : '') + Math.round(Number(v)).toLocaleString(),
+       colorize: v => Math.abs(Number(v)) > 200 ? 'bad' : '' },
+    { key: 'share_pct', label: 'Share of mkt abs err', numeric: true,
+       fmt: v => Math.round(Number(v)) + '%' }
+  ]);
+
+  // ---- Trajectory charts for the three pattern SKUs ----
+  function renderTraj(sku, canvasId, noteId) {
+    const ctx = document.getElementById(canvasId);
+    if (!ctx) return;
+    const tj = (H.trajectories || {})[sku];
+    if (!tj) return;
+    const note = document.getElementById(noteId);
+    if (note) note.textContent = tj.pattern_note || '';
+    const snaps = tj.snapshots || [];
+    const labels = snaps.map(s => s.snap + ' cycle');
+    const mkt = snaps.map(s => s.mkt == null ? null : Number(s.mkt));
+    const stats = snaps.map(s => s.stats == null ? null : Number(s.stats));
+    const actual = (tj.actual != null && isFinite(Number(tj.actual))) ? Number(tj.actual) : null;
+    const actualLine = labels.map(_ => actual);
+
+    const vals = mkt.concat(stats).filter(v => v != null && isFinite(v));
+    if (actual != null) vals.push(actual);
+    const yMin = vals.length ? Math.floor((Math.min.apply(null, vals) - 50) / 25) * 25 : 0;
+    const yMax = vals.length ? Math.ceil((Math.max.apply(null, vals) + 50) / 25) * 25 : 1000;
+
+    new Chart(ctx, {
+      type: 'line',
+      data: { labels: labels, datasets: [
+        { label: 'Marketing April forecast', data: mkt,
+           borderColor: COLOR.orange, backgroundColor: 'rgba(255,130,0,.10)',
+           borderWidth: 3, pointRadius: 6, pointHoverRadius: 9,
+           pointBackgroundColor: COLOR.orange, pointBorderColor: 'transparent', pointBorderWidth: 0,
+           tension: 0.3, fill: false, spanGaps: false },
+        { label: 'Stats April forecast', data: stats,
+           borderColor: COLOR.lightBlue, backgroundColor: 'rgba(89,203,232,.10)',
+           borderWidth: 3, pointRadius: 6, pointHoverRadius: 9,
+           pointBackgroundColor: COLOR.lightBlue, pointBorderColor: 'transparent', pointBorderWidth: 0,
+           tension: 0.3, fill: false, spanGaps: false },
+        { label: actual != null ? 'April actual (' + actual + ')' : 'April actual',
+           data: actualLine, borderColor: COLOR.blue, borderDash: [6, 4], borderWidth: 2,
+           pointRadius: 0, pointHoverRadius: 0, fill: false }
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: Object.assign({}, tooltipBase, {
+            callbacks: {
+              label: c => ' ' + c.dataset.label + ': ' + (c.parsed.y == null ? 'n/a' : Math.round(c.parsed.y))
+            }
+          })
+        },
+        scales: {
+          y: { title: { display: true, text: 'Apr-2026 forecast (units)' },
+                min: yMin, max: yMax,
+                grid: { color: 'rgba(91,107,128,.10)' },
+                ticks: { callback: v => Math.round(v) } },
+          x: { grid: { display: false }, ticks: { font: { size: 10 } } }
+        },
+        interaction: { mode: 'index', intersect: false },
+        animation: { duration: 900, easing: 'easeOutQuart' }
+      }
+    });
+  }
+  renderTraj('626', 'chH2HTraj626', 'h2hTraj626Note');
+  renderTraj('225', 'chH2HTraj225', 'h2hTraj225Note');
+  renderTraj('224', 'chH2HTraj224', 'h2hTraj224Note');
+})();
+
+
+/* -------- EXECUTIVE DASHBOARD ENHANCEMENTS -------- */
+function parseNumberParts(text) {
+  const original = (text || '').trim();
+  if (original.includes('/')) return { animate: false, original };
+  const match = original.match(/^([^\d\-+]*)([\-+]?\d[\d,]*(?:\.\d+)?)(.*)$/);
+  if (!match) return { animate: false, original };
+  const target = parseFloat(match[2].replace(/,/g, ''));
+  if (!isFinite(target)) return { animate: false, original };
+  const decimals = (match[2].split('.')[1] || '').length;
+  return { animate: true, original, prefix: match[1], target, suffix: match[3], decimals };
+}
+function formatKpiValue(v, parts) {
+  const rounded = parts.decimals ? v.toFixed(parts.decimals) : Math.round(v).toLocaleString();
+  return (parts.prefix || '') + rounded + (parts.suffix || '');
+}
+function animateValue(el) {
+  if (el.dataset.animated === 'true') return;
+  const parts = parseNumberParts(el.dataset.finalValue || el.textContent);
+  el.dataset.animated = 'true';
+  if (!parts.animate) { el.textContent = parts.original; return; }
+  const duration = 1350;
+  const start = performance.now();
+  function tick(now) {
+    const p = Math.min((now - start) / duration, 1);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = formatKpiValue(parts.target * eased, parts);
+    if (p < 1) requestAnimationFrame(tick);
+    else el.textContent = parts.original;
+  }
+  el.textContent = formatKpiValue(0, parts);
+  requestAnimationFrame(tick);
+}
+
+const kpiObserver = new IntersectionObserver((entries) => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      animateValue(e.target);
+      kpiObserver.unobserve(e.target);
+    }
+  });
+}, { threshold: 0.35 });
+document.querySelectorAll('.kpi-value').forEach(el => {
+  el.dataset.finalValue = el.textContent.trim();
+  kpiObserver.observe(el);
+});
+
+const revealObserver = new IntersectionObserver((entries) => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      e.target.classList.add('is-visible');
+      revealObserver.unobserve(e.target);
+    }
+  });
+}, { threshold: 0.12 });
+document.querySelectorAll('.panel, .big-picture').forEach(el => {
+  el.classList.add('reveal');
+  revealObserver.observe(el);
+});
+
+// Active-nav scrollspy: walk sections in DOM order and activate the last one
+// whose top has crossed the viewport offset. More robust than IntersectionObserver
+// when sections have very different heights — guarantees the active link advances
+// past the first/tallest section and lands on the final section at page bottom.
+(function activeNavScrollspy() {
+  const navLinks = Array.from(document.querySelectorAll('nav a[href^="#"]'));
+  const sections = navLinks
+    .map(a => document.getElementById(a.getAttribute('href').slice(1)))
+    .filter(Boolean);
+  const offset = 100;  // px below viewport top — accounts for sticky nav height
+
+  function update() {
+    const scrollY = window.scrollY + offset;
+    let activeIdx = 0;
+    for (let i = 0; i < sections.length; i++) {
+      if (sections[i].offsetTop <= scrollY) activeIdx = i;
+    }
+    navLinks.forEach((a, i) => a.classList.toggle('active', i === activeIdx));
+  }
+
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  update();
+})();
+
+/* Resize trend-context charts on first open (charts inside a closed <details>
+   bind to 0x0 canvas; ResizeObserver mostly handles this but be explicit). */
+(function trendContextResize() {
+  const det = document.getElementById('trend-context');
+  if (!det) return;
+  det.addEventListener('toggle', () => {
+    if (!det.open) return;
+    ['chTraj', 'chBookings'].forEach(id => {
+      const c = Chart.getChart(document.getElementById(id));
+      if (c) c.resize();
+    });
+  }, { once: true });
+})();
+
+const footer = document.createElement('div');
+footer.className = 'footer';
+footer.innerHTML = '<div>Source: SKU 626 D100 April 2026 forecast-miss investigation. Cloned from the SKU 225 investigation template; narrative adapted for the both-estimators-missed pattern.</div><div class="footer-logo"><span class="footer-logo-mark">M</span> midmark</div>';
+document.querySelector('.container').appendChild(footer);
+
+</script>
+</body>
+</html>

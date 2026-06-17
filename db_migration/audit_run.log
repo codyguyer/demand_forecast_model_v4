@@ -1,0 +1,78 @@
+Auditing 51 tables + 15 views | schema sbfb_data
+
+  MATCH    app_business_day                               rows=248
+  MATCH    app_forecast_change_log                        rows=66
+  MATCH    app_forecast_draft_header                      rows=20
+  MATCH    app_forecast_draft_line                        rows=51
+  MATCH    app_forecast_submission_header                 rows=15
+  MATCH    app_forecast_submission_line                   rows=63
+  MATCH    app_metric_monthly_snapshot                    rows=0
+  MATCH    app_refresh_job_run                            rows=0
+  MATCH    app_user                                       rows=5
+  MATCH    app_user_scope                                 rows=7
+  MATCH    dim_business_unit                              rows=4
+  MATCH    dim_forecast_run                               rows=567
+  MATCH    dim_guardrail_policy                           rows=1
+  MATCH    dim_product                                    rows=245
+  MATCH    dim_product_bu_attributes                      rows=269
+  MATCH    etl_load_audit                                 rows=314
+  MATCH    etl_project_flow_bookings_runs                 rows=9
+  MATCH    etl_project_flow_runs                          rows=1
+  MATCH    fact_actuals_monthly                           rows=16320
+  MATCH    fact_bf_distributor_orders                     rows=840
+  MATCH    fact_budget_monthly                            rows=64735
+  MATCH    fact_forecast_accuracy_trend_tableau           rows=1508
+  MATCH    fact_forecast_input_monthly                    rows=64555
+  MATCH    fact_forecast_monthly                          rows=26395
+  MATCH    fact_forecast_monthly_24mo                     rows=12864
+  MATCH    fact_forecast_monthly_test                     rows=46365
+  MATCH    fact_guardrail_profile                         rows=10
+  MATCH    fact_guardrail_validation_result               rows=12
+  MATCH    fact_holdout_forecast_actuals                  rows=920554
+  MATCH    fact_holdout_forecast_actuals_detail           rows=1231113
+  MATCH    fact_marketing_forecast_raw                    rows=16188
+  MATCH    fact_model_rankings                            rows=88253
+  MATCH    fact_model_summary                             rows=6230
+  MATCH    fact_order_search_summary                      rows=6801
+  MATCH    fact_pipeline_stage_run                        rows=152
+  MATCH    fact_project_flow_bookings_monthly             rows=240
+  MATCH    fact_project_flow_monthly                      rows=1530
+  MATCH    fact_recommended_model_summary                 rows=6230
+  MATCH    fact_salesforce_closed_opportunities_raw       rows=89948
+  MATCH    fact_salesforce_monthly_summary_raw            rows=8807
+  MATCH    fact_salesforce_monthly_totals_stage_4_7       rows=8291
+  MATCH    fact_salesforce_pipeline_snapshot_raw          rows=600883
+  MATCH    fact_sarima_order_overrides_raw                rows=32
+  MATCH    fact_sf_product_reference_raw                  rows=450
+  MATCH    fact_shipments_scheduled_monthly               rows=17688
+  MATCH    fact_shipments_unscheduled_snapshot            rows=2219
+  MATCH    fact_skipped_products_raw                      rows=2752
+  MATCH    fact_sterilizer_distributor_orders             rows=288
+  MATCH    product_bu_map                                 rows=271
+  MATCH    product_transition_audit                       rows=1392
+  MATCH    product_transition_map                         rows=28
+  MATCH    vw_compiled_stats_model_forecasts_export       rows=26395
+  KNOWN~   vw_consolidated_monthly_reporting              ss_rows=13080 pg_rows=13787 (expected string-semantics delta)
+  KNOWN~   vw_forecast_upload_24mo                        ss_rows=6240 pg_rows=6240 (expected string-semantics delta)
+  KNOWN~   vw_forecast_upload_monthly                     ss_rows=8522 pg_rows=8532 (expected string-semantics delta)
+  MATCH    vw_forecast_workflow_latest_draft_lines        rows=0
+  MATCH    vw_forecast_workflow_latest_submission_lines   rows=2
+  MATCH    vw_forecast_workflow_metric_latest             rows=0
+  KNOWN~   vw_latest_recommended_model_summary            ss_rows=274 pg_rows=277 (expected string-semantics delta)
+  MATCH    vw_marketing_forecast_monthly_2026             rows=4092
+  MATCH    vw_marketing_forecast_monthly_2026_history     rows=16188
+  MATCH    vw_notes_overrides_raw                         rows=32
+  MATCH    vw_product_catalog_bu_reporting                rows=269
+  MATCH    vw_salesforce_monthly_totals_stage_4_7         rows=8291
+  MATCH    vw_sku_to_group_key                            rows=257
+  MATCH    vw_transition_labels                           rows=28
+
+======================================================================
+AUDIT SUMMARY
+  objects checked     : 66
+  exact matches       : 62
+  errors              : 0  []
+  known view deltas   : 4  ['vw_consolidated_monthly_reporting', 'vw_forecast_upload_24mo', 'vw_forecast_upload_monthly', 'vw_latest_recommended_model_summary']
+  UNEXPECTED mismatch : 0  []
+  report              : C:\Users\cguyer\OneDrive - Midmark Corporation\Documents\Sales Ops\Demand Planning Projects\Forecast Modeling\demand_forecast_model_v4\db_migration\last_audit_report.json
+======================================================================

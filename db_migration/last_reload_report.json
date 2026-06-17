@@ -1,0 +1,308 @@
+[
+  {
+    "table": "app_business_day",
+    "source_rows": 248,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_forecast_change_log",
+    "source_rows": 66,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_forecast_draft_header",
+    "source_rows": 20,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_forecast_draft_line",
+    "source_rows": 51,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_forecast_submission_header",
+    "source_rows": 15,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_forecast_submission_line",
+    "source_rows": 63,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_metric_monthly_snapshot",
+    "source_rows": 0,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_refresh_job_run",
+    "source_rows": 0,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_user",
+    "source_rows": 5,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "app_user_scope",
+    "source_rows": 7,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "dim_business_unit",
+    "source_rows": 4,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "dim_forecast_run",
+    "source_rows": 567,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "dim_guardrail_policy",
+    "source_rows": 1,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "dim_product",
+    "source_rows": 245,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "dim_product_bu_attributes",
+    "source_rows": 269,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "etl_load_audit",
+    "source_rows": 314,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "etl_project_flow_bookings_runs",
+    "source_rows": 9,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "etl_project_flow_runs",
+    "source_rows": 1,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_actuals_monthly",
+    "source_rows": 16320,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_bf_distributor_orders",
+    "source_rows": 840,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_budget_monthly",
+    "source_rows": 64735,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_forecast_accuracy_trend_tableau",
+    "source_rows": 1508,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_forecast_input_monthly",
+    "source_rows": 64555,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_forecast_monthly",
+    "source_rows": 26395,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_forecast_monthly_24mo",
+    "source_rows": 12864,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_forecast_monthly_test",
+    "source_rows": 46365,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_guardrail_profile",
+    "source_rows": 10,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_guardrail_validation_result",
+    "source_rows": 12,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_holdout_forecast_actuals",
+    "source_rows": 920554,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_holdout_forecast_actuals_detail",
+    "source_rows": 1231113,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_marketing_forecast_raw",
+    "source_rows": 16188,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_model_rankings",
+    "source_rows": 88253,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_model_summary",
+    "source_rows": 6230,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_order_search_summary",
+    "source_rows": 6801,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_pipeline_stage_run",
+    "source_rows": 152,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_project_flow_bookings_monthly",
+    "source_rows": 240,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_project_flow_monthly",
+    "source_rows": 1530,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_recommended_model_summary",
+    "source_rows": 6230,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_salesforce_closed_opportunities_raw",
+    "source_rows": 89948,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_salesforce_monthly_summary_raw",
+    "source_rows": 8807,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_salesforce_monthly_totals_stage_4_7",
+    "source_rows": 8291,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_salesforce_pipeline_snapshot_raw",
+    "source_rows": 600883,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_sarima_order_overrides_raw",
+    "source_rows": 32,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_sf_product_reference_raw",
+    "source_rows": 450,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_shipments_scheduled_monthly",
+    "source_rows": 17688,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_shipments_unscheduled_snapshot",
+    "source_rows": 2219,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_skipped_products_raw",
+    "source_rows": 2752,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "fact_sterilizer_distributor_orders",
+    "source_rows": 288,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "product_bu_map",
+    "source_rows": 271,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "product_transition_audit",
+    "source_rows": 1392,
+    "skipped": true,
+    "match": true
+  },
+  {
+    "table": "product_transition_map",
+    "source_rows": 28,
+    "skipped": true,
+    "match": true
+  }
+]

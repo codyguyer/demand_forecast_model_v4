@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>225 D100 -- Pipeline Race</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+         background: #f5f7fa; color: #1f2937; margin: 0; padding: 32px; }
+  .container { max-width: 1100px; margin: 0 auto; }
+  .card { background: #ffffff; padding: 24px 28px; border-radius: 12px;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 24px; }
+  h1 { font-size: 22px; margin: 0 0 8px; color: #003366; }
+  h3#raceCaption { font-size: 20px; margin: 0 0 14px; color: #1f2937;
+                  font-weight: 500; letter-spacing: 0.2px; }
+  .sub { color: #6b7280; font-size: 13px; margin: 0 0 18px; line-height: 1.5; }
+  .small { font-size: 13px; color: #4b5563; line-height: 1.6; margin: 18px 0 0; }
+  .chart-wrap { position: relative; height: 440px; }
+  canvas { display: block; }
+  .controls { display: flex; align-items: center; gap: 14px;
+              margin-top: 18px; flex-wrap: wrap; }
+  .controls button { font-size: 14px; padding: 9px 18px; border: none;
+                     background: #003366; color: #ffffff; border-radius: 6px;
+                     cursor: pointer; min-width: 120px; font-weight: 500; }
+  .controls button:hover { background: #0a4a82; }
+  .controls input[type="range"] { flex: 1; min-width: 220px;
+                                  accent-color: #003366; }
+  .controls select { font-size: 13px; padding: 7px 10px; border-radius: 6px;
+                    border: 1px solid #d1d5db; background: #ffffff;
+                    color: #1f2937; }
+  .label { font-size: 12px; color: #6b7280; text-transform: uppercase;
+           letter-spacing: 0.8px; }
+  code { background: #eef1f5; padding: 1px 5px; border-radius: 4px;
+         font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <h1>225 D100 -- Pipeline race (Jan-26 -> May-26 snapshots)</h1>
+    <p class="sub">Hit Play. Watch how factored (probability-weighted) pipeline units at each forward close month evolve as snapshots roll forward. Marketing's forecast (orange dashed line) and realized actuals (black diamonds) overlay each frame so you can see whether marketing's revisions tracked pipeline -- and whether either signal called the actual.</p>
+    <h3 id="raceCaption">Snapshot: --</h3>
+    <div class="chart-wrap"><canvas id="chRace"></canvas></div>
+    <div class="controls">
+      <button id="raceToggle">&#9654; Play</button>
+      <span class="label">Snapshot</span>
+      <input type="range" id="raceScrub" min="0" max="0" step="1" value="0">
+      <span class="label">Speed</span>
+      <select id="raceSpeed">
+        <option value="2">0.5x</option>
+        <option value="1" selected>1x</option>
+        <option value="0.5">2x</option>
+      </select>
+    </div>
+    <p class="small">
+      <strong>How to read it.</strong> Each bar is the factored pipeline units for that close month, as of the snapshot in the caption. Bars are absent for close months already in the past at the active snapshot (the underlying SQL applies <code>close_date &ge; snapshot_month</code>). The orange line is marketing's forecast at that snapshot for each close month. Black diamonds are realized bookings actuals -- fixed across all frames because they don't change once booked.
+    </p>
+  </div>
+</div>
+<script>
+const DATA = {"snapshots": ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01"], "close_months": ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01"], "pipeline": {"2026-01-01": {"2026-01-01": 61, "2026-02-01": 190, "2026-03-01": 109, "2026-04-01": 44, "2026-05-01": 94, "2026-06-01": 14, "2026-07-01": 68, "2026-08-01": 11, "2026-09-01": 24}, "2026-02-01": {"2026-02-01": 77, "2026-03-01": 161, "2026-04-01": 108, "2026-05-01": 146, "2026-06-01": 24, "2026-07-01": 45, "2026-08-01": 11, "2026-09-01": 26}, "2026-03-01": {"2026-03-01": 8, "2026-04-01": 316, "2026-05-01": 73, "2026-06-01": 42, "2026-07-01": 57, "2026-08-01": 31, "2026-09-01": 95}, "2026-04-01": {"2026-04-01": 111, "2026-05-01": 198, "2026-06-01": 35, "2026-07-01": 86, "2026-08-01": 46, "2026-09-01": 135}, "2026-05-01": {"2026-05-01": 93, "2026-06-01": 132, "2026-07-01": 88, "2026-08-01": 120, "2026-09-01": 160}}, "marketing": {"2026-01-01": {"2026-01-01": 401, "2026-02-01": 472, "2026-03-01": 475, "2026-04-01": 465, "2026-05-01": 493, "2026-06-01": 514, "2026-07-01": 491, "2026-08-01": 514, "2026-09-01": 498}, "2026-02-01": {"2026-01-01": 401, "2026-02-01": 472, "2026-03-01": 375, "2026-04-01": 415, "2026-05-01": 493, "2026-06-01": 513, "2026-07-01": 491, "2026-08-01": 514, "2026-09-01": 498}, "2026-03-01": {"2026-01-01": 401, "2026-02-01": 472, "2026-03-01": 375, "2026-04-01": 500, "2026-05-01": 458, "2026-06-01": 449, "2026-07-01": 451, "2026-08-01": 434, "2026-09-01": 458}, "2026-04-01": {"2026-01-01": 401, "2026-02-01": 472, "2026-03-01": 375, "2026-04-01": 500, "2026-05-01": 408, "2026-06-01": 449, "2026-07-01": 451, "2026-08-01": 434, "2026-09-01": 458}, "2026-05-01": {}}, "actuals": {"2026-01-01": 323, "2026-02-01": 251, "2026-03-01": 328, "2026-04-01": 424}, "today": "2026-05-27"};
+const DEFAULT_FRAME_MS = 1500;
+const ctx = document.getElementById('chRace').getContext('2d');
+
+const fmtSnap = (iso) => {
+  const d = new Date(iso + 'T00:00:00');
+  return d.toLocaleString('en-US', {month: 'short', year: 'numeric'});
+};
+const fmtClose = (iso) => {
+  const d = new Date(iso + 'T00:00:00');
+  return d.toLocaleString('en-US', {month: 'short'}) + '-' + String(d.getFullYear()).slice(2);
+};
+const labels = DATA.close_months.map(fmtClose);
+
+const actualsData = DATA.close_months.map((cm) =>
+  DATA.actuals[cm] === undefined ? null : DATA.actuals[cm]
+);
+
+function frameData(snapISO) {
+  const pipe = DATA.pipeline[snapISO] || {};
+  const mkt  = DATA.marketing[snapISO] || {};
+  return {
+    pipeline: DATA.close_months.map((cm) => pipe[cm] === undefined ? null : pipe[cm]),
+    marketing: DATA.close_months.map((cm) => mkt[cm] === undefined ? null : mkt[cm]),
+  };
+}
+
+const allPipelineVals = Object.values(DATA.pipeline).flatMap(o => Object.values(o));
+const allMarketingVals = Object.values(DATA.marketing).flatMap(o => Object.values(o));
+const allActualsVals = Object.values(DATA.actuals);
+const allVals = [...allPipelineVals, ...allMarketingVals, ...allActualsVals].filter(v => v != null);
+const yMax = allVals.length ? Math.max(...allVals) * 1.18 : 100;
+
+const initial = frameData(DATA.snapshots[0]);
+
+const chart = new Chart(ctx, {
+  type: 'bar',
+  data: {
+    labels: labels,
+    datasets: [
+      {
+        type: 'bar',
+        label: 'Factored pipeline (units)',
+        data: initial.pipeline,
+        backgroundColor: 'hsla(195, 75%, 50%, 0.85)',
+        borderColor: 'hsla(195, 75%, 35%, 1)',
+        borderWidth: 1,
+        order: 2,
+      },
+      {
+        type: 'line',
+        label: 'Marketing forecast',
+        data: initial.marketing,
+        borderColor: 'hsla(20, 80%, 50%, 0.95)',
+        backgroundColor: 'hsla(20, 80%, 50%, 0.2)',
+        borderWidth: 2.5,
+        borderDash: [7, 4],
+        pointRadius: 5,
+        pointHoverRadius: 7,
+        pointBackgroundColor: 'hsla(20, 80%, 50%, 1)',
+        tension: 0.25,
+        order: 1,
+      },
+      {
+        type: 'scatter',
+        label: 'Actual (booked)',
+        data: actualsData,
+        pointStyle: 'rectRot',
+        pointRadius: 10,
+        pointHoverRadius: 12,
+        backgroundColor: 'hsla(0, 0%, 12%, 1)',
+        borderColor: 'hsla(0, 0%, 12%, 1)',
+        showLine: false,
+        order: 0,
+      },
+    ],
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 1100, easing: 'easeInOutCubic' },
+    plugins: {
+      legend: { position: 'top', labels: { usePointStyle: true } },
+      tooltip: { mode: 'index', intersect: false },
+    },
+    scales: {
+      x: { title: { display: true, text: 'Close month' },
+           grid: { display: false } },
+      y: { beginAtZero: true,
+           title: { display: true, text: 'Units' },
+           suggestedMax: yMax,
+           ticks: { precision: 0 } },
+    },
+  },
+});
+
+const captionEl = document.getElementById('raceCaption');
+const scrubEl = document.getElementById('raceScrub');
+const toggleEl = document.getElementById('raceToggle');
+const speedEl = document.getElementById('raceSpeed');
+
+scrubEl.max = DATA.snapshots.length - 1;
+
+let frameIdx = 0;
+let playing = false;
+let timer = null;
+
+function applyFrame(idx) {
+  const snap = DATA.snapshots[idx];
+  const f = frameData(snap);
+  chart.data.datasets[0].data = f.pipeline;
+  chart.data.datasets[1].data = f.marketing;
+  chart.update();
+  captionEl.textContent = 'Snapshot: ' + fmtSnap(snap);
+  scrubEl.value = idx;
+}
+
+function step() {
+  frameIdx += 1;
+  if (frameIdx >= DATA.snapshots.length) {
+    frameIdx = DATA.snapshots.length - 1;
+    pause();
+    toggleEl.innerHTML = '&#8635; Replay';
+    return;
+  }
+  applyFrame(frameIdx);
+}
+
+function play() {
+  if (playing) return;
+  if (frameIdx >= DATA.snapshots.length - 1) {
+    frameIdx = 0;
+    applyFrame(frameIdx);
+  }
+  playing = true;
+  toggleEl.innerHTML = '&#10074;&#10074; Pause';
+  const mult = parseFloat(speedEl.value);
+  timer = setInterval(step, DEFAULT_FRAME_MS * mult);
+}
+
+function pause() {
+  playing = false;
+  if (timer) { clearInterval(timer); timer = null; }
+  toggleEl.innerHTML = '&#9654; Play';
+}
+
+toggleEl.addEventListener('click', () => { playing ? pause() : play(); });
+scrubEl.addEventListener('input', (e) => {
+  pause();
+  frameIdx = parseInt(e.target.value, 10);
+  applyFrame(frameIdx);
+  toggleEl.innerHTML = (frameIdx >= DATA.snapshots.length - 1)
+    ? '&#8635; Replay'
+    : '&#9654; Play';
+});
+speedEl.addEventListener('change', () => {
+  if (playing) { pause(); play(); }
+});
+
+applyFrame(0);
+</script>
+</body>
+</html>
