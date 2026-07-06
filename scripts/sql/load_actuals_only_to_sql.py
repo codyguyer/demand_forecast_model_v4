@@ -69,6 +69,51 @@ def normalize_code(value: object) -> Optional[str]:
     return raw.upper()
 
 
+def load_canonical_case_map(cur) -> dict:
+    """Return {lower(btrim(product_code)) -> catalog product_code} from dim_product.
+
+    dim_product is the naming authority for the whole system (planning sheets,
+    shipments split labels, the forecast-upload views all use its casing). The
+    actuals loader historically ``.upper()``-ed every code, which diverged from
+    the catalog and — when a second casing was ever written for the same SKU —
+    produced an orphaned duplicate series (the upsert key is the literal
+    product_code). Canonicalizing to this map makes the actuals casing
+    deterministic and catalog-aligned so no future load can create a case twin.
+
+    Raises if the catalog itself contains case-insensitive collisions, which
+    would make canonicalization ambiguous.
+    """
+    cur.execute("SELECT DISTINCT product_code FROM dbo.dim_product WHERE product_code IS NOT NULL")
+    canon: dict = {}
+    collisions: dict = {}
+    for row in cur.fetchall():
+        pc = row[0]
+        if pc is None:
+            continue
+        pc = str(pc).strip()
+        key = pc.lower()
+        if not key:
+            continue
+        if key in canon and canon[key] != pc:
+            collisions.setdefault(key, {canon[key]}).add(pc)
+        else:
+            canon.setdefault(key, pc)
+    if collisions:
+        raise ValueError(
+            "dim_product has case-insensitive product_code collisions; cannot "
+            f"canonicalize actuals casing: {collisions}"
+        )
+    return canon
+
+
+def apply_canonical_case(code: Optional[str], canon_map: dict) -> Optional[str]:
+    """Map a normalized code to its catalog casing when a case-insensitive
+    match exists; otherwise leave it as-is (numeric / non-catalog codes)."""
+    if code is None:
+        return None
+    return canon_map.get(str(code).strip().lower(), code)
+
+
 def load_actuals_df(path: Path, sheet_name: Optional[str]) -> pd.DataFrame:
     xls = pd.ExcelFile(path)
     chosen = sheet_name
@@ -85,9 +130,11 @@ def load_actuals_df(path: Path, sheet_name: Optional[str]) -> pd.DataFrame:
     return df
 
 
-def prep_rows(df: pd.DataFrame, source_file: str, load_batch_id: str):
+def prep_rows(df: pd.DataFrame, source_file: str, load_batch_id: str, canon_map: Optional[dict] = None):
     data = df.copy()
     data["Product"] = data["Product"].apply(normalize_code)
+    if canon_map:
+        data["Product"] = data["Product"].apply(lambda c: apply_canonical_case(c, canon_map))
     data["Division"] = data["Division"].apply(normalize_code)
     data["Month"] = pd.to_datetime(data["Month"], errors="coerce").dt.to_period("M").dt.to_timestamp()
     data["Actuals"] = pd.to_numeric(data["Actuals"], errors="coerce")
@@ -180,11 +227,12 @@ def main() -> int:
 
     df = load_actuals_df(actuals_file, args.sheet_name)
     batch_id = str(uuid.uuid4())
-    grouped, _ = prep_rows(df, actuals_file.name, batch_id)
 
     conn = connect(args.server, args.database, args.driver)
     try:
         cur = conn.cursor()
+        canon_map = load_canonical_case_map(cur)
+        grouped, _ = prep_rows(df, actuals_file.name, batch_id, canon_map=canon_map)
         cutoff_month = None
         max_loaded_month = None
         grouped_to_load = grouped

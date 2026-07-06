@@ -1,6 +1,6 @@
 {
-  "run_id": "PGTEST_RUN_20260610",
+  "run_id": "RUN_20260706_002154Z",
   "row_count": 270,
-  "load_batch_id": "9c279341-59da-41aa-975d-84d23fa2fff7",
+  "load_batch_id": "b57e5d13-86d6-45a1-bf19-1b47d627f02a",
   "order_file": "order_search_summary.parquet"
 }

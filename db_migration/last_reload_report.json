@@ -2,307 +2,379 @@
   {
     "table": "app_business_day",
     "source_rows": 248,
-    "skipped": true,
+    "loaded": 248,
+    "target_rows_after": 248,
     "match": true
   },
   {
     "table": "app_forecast_change_log",
     "source_rows": 66,
-    "skipped": true,
+    "loaded": 66,
+    "target_rows_after": 66,
     "match": true
   },
   {
     "table": "app_forecast_draft_header",
     "source_rows": 20,
-    "skipped": true,
+    "loaded": 20,
+    "target_rows_after": 20,
     "match": true
   },
   {
     "table": "app_forecast_draft_line",
     "source_rows": 51,
-    "skipped": true,
+    "loaded": 51,
+    "target_rows_after": 51,
     "match": true
   },
   {
     "table": "app_forecast_submission_header",
     "source_rows": 15,
-    "skipped": true,
+    "loaded": 15,
+    "target_rows_after": 15,
     "match": true
   },
   {
     "table": "app_forecast_submission_line",
     "source_rows": 63,
-    "skipped": true,
+    "loaded": 63,
+    "target_rows_after": 63,
     "match": true
   },
   {
     "table": "app_metric_monthly_snapshot",
     "source_rows": 0,
-    "skipped": true,
+    "loaded": 0,
+    "target_rows_after": 0,
     "match": true
   },
   {
     "table": "app_refresh_job_run",
     "source_rows": 0,
-    "skipped": true,
+    "loaded": 0,
+    "target_rows_after": 0,
     "match": true
   },
   {
     "table": "app_user",
     "source_rows": 5,
-    "skipped": true,
+    "loaded": 5,
+    "target_rows_after": 5,
     "match": true
   },
   {
     "table": "app_user_scope",
     "source_rows": 7,
-    "skipped": true,
+    "loaded": 7,
+    "target_rows_after": 7,
+    "match": true
+  },
+  {
+    "table": "app_workbench_scenario",
+    "source_rows": 0,
+    "loaded": 0,
+    "target_rows_after": 0,
     "match": true
   },
   {
     "table": "dim_business_unit",
     "source_rows": 4,
-    "skipped": true,
+    "loaded": 4,
+    "target_rows_after": 4,
     "match": true
   },
   {
     "table": "dim_forecast_run",
     "source_rows": 567,
-    "skipped": true,
+    "loaded": 567,
+    "target_rows_after": 567,
     "match": true
   },
   {
     "table": "dim_guardrail_policy",
     "source_rows": 1,
-    "skipped": true,
+    "loaded": 1,
+    "target_rows_after": 1,
     "match": true
   },
   {
     "table": "dim_product",
     "source_rows": 245,
-    "skipped": true,
+    "loaded": 245,
+    "target_rows_after": 245,
     "match": true
   },
   {
     "table": "dim_product_bu_attributes",
     "source_rows": 269,
-    "skipped": true,
+    "loaded": 269,
+    "target_rows_after": 269,
     "match": true
   },
   {
     "table": "etl_load_audit",
-    "source_rows": 314,
-    "skipped": true,
+    "source_rows": 315,
+    "loaded": 315,
+    "target_rows_after": 315,
     "match": true
   },
   {
     "table": "etl_project_flow_bookings_runs",
     "source_rows": 9,
-    "skipped": true,
+    "loaded": 9,
+    "target_rows_after": 9,
     "match": true
   },
   {
     "table": "etl_project_flow_runs",
     "source_rows": 1,
-    "skipped": true,
+    "loaded": 1,
+    "target_rows_after": 1,
     "match": true
   },
   {
     "table": "fact_actuals_monthly",
     "source_rows": 16320,
-    "skipped": true,
+    "loaded": 16320,
+    "target_rows_after": 16320,
+    "match": true
+  },
+  {
+    "table": "fact_bf_bookings_daily",
+    "source_rows": 2630,
+    "loaded": 2630,
+    "target_rows_after": 2630,
+    "match": true
+  },
+  {
+    "table": "fact_bf_budget_daily",
+    "source_rows": 9130,
+    "loaded": 9130,
+    "target_rows_after": 9130,
     "match": true
   },
   {
     "table": "fact_bf_distributor_orders",
     "source_rows": 840,
-    "skipped": true,
+    "loaded": 840,
+    "target_rows_after": 840,
     "match": true
   },
   {
     "table": "fact_budget_monthly",
     "source_rows": 64735,
-    "skipped": true,
+    "loaded": 64735,
+    "target_rows_after": 64735,
     "match": true
   },
   {
     "table": "fact_forecast_accuracy_trend_tableau",
     "source_rows": 1508,
-    "skipped": true,
+    "loaded": 1508,
+    "target_rows_after": 1508,
     "match": true
   },
   {
     "table": "fact_forecast_input_monthly",
     "source_rows": 64555,
-    "skipped": true,
+    "loaded": 64555,
+    "target_rows_after": 64555,
     "match": true
   },
   {
     "table": "fact_forecast_monthly",
     "source_rows": 26395,
-    "skipped": true,
+    "loaded": 26395,
+    "target_rows_after": 26395,
     "match": true
   },
   {
     "table": "fact_forecast_monthly_24mo",
     "source_rows": 12864,
-    "skipped": true,
+    "loaded": 12864,
+    "target_rows_after": 12864,
     "match": true
   },
   {
     "table": "fact_forecast_monthly_test",
     "source_rows": 46365,
-    "skipped": true,
+    "loaded": 46365,
+    "target_rows_after": 46365,
     "match": true
   },
   {
     "table": "fact_guardrail_profile",
     "source_rows": 10,
-    "skipped": true,
+    "loaded": 10,
+    "target_rows_after": 10,
     "match": true
   },
   {
     "table": "fact_guardrail_validation_result",
     "source_rows": 12,
-    "skipped": true,
+    "loaded": 12,
+    "target_rows_after": 12,
     "match": true
   },
   {
     "table": "fact_holdout_forecast_actuals",
     "source_rows": 920554,
-    "skipped": true,
+    "loaded": 920554,
+    "target_rows_after": 920554,
     "match": true
   },
   {
     "table": "fact_holdout_forecast_actuals_detail",
     "source_rows": 1231113,
-    "skipped": true,
+    "loaded": 1231113,
+    "target_rows_after": 1231113,
     "match": true
   },
   {
     "table": "fact_marketing_forecast_raw",
     "source_rows": 16188,
-    "skipped": true,
+    "loaded": 16188,
+    "target_rows_after": 16188,
     "match": true
   },
   {
     "table": "fact_model_rankings",
     "source_rows": 88253,
-    "skipped": true,
+    "loaded": 88253,
+    "target_rows_after": 88253,
     "match": true
   },
   {
     "table": "fact_model_summary",
     "source_rows": 6230,
-    "skipped": true,
+    "loaded": 6230,
+    "target_rows_after": 6230,
     "match": true
   },
   {
     "table": "fact_order_search_summary",
     "source_rows": 6801,
-    "skipped": true,
+    "loaded": 6801,
+    "target_rows_after": 6801,
     "match": true
   },
   {
     "table": "fact_pipeline_stage_run",
     "source_rows": 152,
-    "skipped": true,
+    "loaded": 152,
+    "target_rows_after": 152,
     "match": true
   },
   {
     "table": "fact_project_flow_bookings_monthly",
     "source_rows": 240,
-    "skipped": true,
+    "loaded": 240,
+    "target_rows_after": 240,
     "match": true
   },
   {
     "table": "fact_project_flow_monthly",
     "source_rows": 1530,
-    "skipped": true,
+    "loaded": 1530,
+    "target_rows_after": 1530,
     "match": true
   },
   {
     "table": "fact_recommended_model_summary",
     "source_rows": 6230,
-    "skipped": true,
+    "loaded": 6230,
+    "target_rows_after": 6230,
     "match": true
   },
   {
     "table": "fact_salesforce_closed_opportunities_raw",
     "source_rows": 89948,
-    "skipped": true,
+    "loaded": 89948,
+    "target_rows_after": 89948,
     "match": true
   },
   {
     "table": "fact_salesforce_monthly_summary_raw",
     "source_rows": 8807,
-    "skipped": true,
+    "loaded": 8807,
+    "target_rows_after": 8807,
     "match": true
   },
   {
     "table": "fact_salesforce_monthly_totals_stage_4_7",
     "source_rows": 8291,
-    "skipped": true,
+    "loaded": 8291,
+    "target_rows_after": 8291,
     "match": true
   },
   {
     "table": "fact_salesforce_pipeline_snapshot_raw",
     "source_rows": 600883,
-    "skipped": true,
+    "loaded": 600883,
+    "target_rows_after": 600883,
     "match": true
   },
   {
     "table": "fact_sarima_order_overrides_raw",
     "source_rows": 32,
-    "skipped": true,
+    "loaded": 32,
+    "target_rows_after": 32,
     "match": true
   },
   {
     "table": "fact_sf_product_reference_raw",
     "source_rows": 450,
-    "skipped": true,
+    "loaded": 450,
+    "target_rows_after": 450,
     "match": true
   },
   {
     "table": "fact_shipments_scheduled_monthly",
     "source_rows": 17688,
-    "skipped": true,
+    "loaded": 17688,
+    "target_rows_after": 17688,
     "match": true
   },
   {
     "table": "fact_shipments_unscheduled_snapshot",
     "source_rows": 2219,
-    "skipped": true,
+    "loaded": 2219,
+    "target_rows_after": 2219,
     "match": true
   },
   {
     "table": "fact_skipped_products_raw",
     "source_rows": 2752,
-    "skipped": true,
+    "loaded": 2752,
+    "target_rows_after": 2752,
     "match": true
   },
   {
     "table": "fact_sterilizer_distributor_orders",
     "source_rows": 288,
-    "skipped": true,
+    "loaded": 288,
+    "target_rows_after": 288,
     "match": true
   },
   {
     "table": "product_bu_map",
     "source_rows": 271,
-    "skipped": true,
+    "loaded": 271,
+    "target_rows_after": 271,
     "match": true
   },
   {
     "table": "product_transition_audit",
     "source_rows": 1392,
-    "skipped": true,
+    "loaded": 1392,
+    "target_rows_after": 1392,
     "match": true
   },
   {
     "table": "product_transition_map",
     "source_rows": 28,
-    "skipped": true,
+    "loaded": 28,
+    "target_rows_after": 28,
     "match": true
   }
 ]

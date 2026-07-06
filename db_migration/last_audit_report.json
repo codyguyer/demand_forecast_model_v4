@@ -160,6 +160,22 @@
     "content_match": true
   },
   {
+    "object": "app_workbench_scenario",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "postgres": {
+      "rows": 0,
+      "xor": 0,
+      "sum": 0
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
     "object": "dim_business_unit",
     "is_view": false,
     "sqlserver": {
@@ -243,14 +259,14 @@
     "object": "etl_load_audit",
     "is_view": false,
     "sqlserver": {
-      "rows": 314,
-      "xor": 117595148820451734,
-      "sum": 10460233652501489204
+      "rows": 315,
+      "xor": 12581323290674015191,
+      "sum": 4639365175905476725
     },
     "postgres": {
-      "rows": 314,
-      "xor": 117595148820451734,
-      "sum": 10460233652501489204
+      "rows": 315,
+      "xor": 12581323290674015191,
+      "sum": 4639365175905476725
     },
     "rows_match": true,
     "content_match": true
@@ -292,13 +308,45 @@
     "is_view": false,
     "sqlserver": {
       "rows": 16320,
-      "xor": 7371373861207234883,
-      "sum": 12227580194570394009
+      "xor": 8531014270202675916,
+      "sum": 16847924501029547814
     },
     "postgres": {
       "rows": 16320,
-      "xor": 7371373861207234883,
-      "sum": 12227580194570394009
+      "xor": 8531014270202675916,
+      "sum": 16847924501029547814
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_bf_bookings_daily",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 2630,
+      "xor": 15727907313443513434,
+      "sum": 4245918548570966082
+    },
+    "postgres": {
+      "rows": 2630,
+      "xor": 15727907313443513434,
+      "sum": 4245918548570966082
+    },
+    "rows_match": true,
+    "content_match": true
+  },
+  {
+    "object": "fact_bf_budget_daily",
+    "is_view": false,
+    "sqlserver": {
+      "rows": 9130,
+      "xor": 12058886986307126402,
+      "sum": 14564692850385935494
+    },
+    "postgres": {
+      "rows": 9130,
+      "xor": 12058886986307126402,
+      "sum": 14564692850385935494
     },
     "rows_match": true,
     "content_match": true
@@ -308,13 +356,13 @@
     "is_view": false,
     "sqlserver": {
       "rows": 840,
-      "xor": 13303901256193316935,
-      "sum": 14775269954809135461
+      "xor": 13403548092492661429,
+      "sum": 17589522409862081061
     },
     "postgres": {
       "rows": 840,
-      "xor": 13303901256193316935,
-      "sum": 14775269954809135461
+      "xor": 13403548092492661429,
+      "sum": 17589522409862081061
     },
     "rows_match": true,
     "content_match": true
@@ -324,13 +372,13 @@
     "is_view": false,
     "sqlserver": {
       "rows": 64735,
-      "xor": 12490989845242311767,
-      "sum": 3446770353902875365
+      "xor": 6604613182861385406,
+      "sum": 13371901685566996462
     },
     "postgres": {
       "rows": 64735,
-      "xor": 12490989845242311767,
-      "sum": 3446770353902875365
+      "xor": 6604613182861385406,
+      "sum": 13371901685566996462
     },
     "rows_match": true,
     "content_match": true
@@ -564,13 +612,13 @@
     "is_view": false,
     "sqlserver": {
       "rows": 240,
-      "xor": 3308593582748920465,
-      "sum": 268113059156241319
+      "xor": 1316253869595363667,
+      "sum": 15491523728361473659
     },
     "postgres": {
       "rows": 240,
-      "xor": 3308593582748920465,
-      "sum": 268113059156241319
+      "xor": 1316253869595363667,
+      "sum": 15491523728361473659
     },
     "rows_match": true,
     "content_match": true
@@ -836,13 +884,13 @@
     "is_view": true,
     "sqlserver": {
       "rows": 13080,
-      "xor": 9480775684830143317,
-      "sum": 2829058021698438041
+      "xor": 4131910867027705501,
+      "sum": 2949170055948404465
     },
     "postgres": {
       "rows": 13080,
-      "xor": 5258969842257072593,
-      "sum": 7433677768992526369
+      "xor": 8945268795130371249,
+      "sum": 4192486465950695067
     },
     "rows_match": true,
     "content_match": false,
@@ -853,13 +901,13 @@
     "is_view": true,
     "sqlserver": {
       "rows": 6240,
-      "xor": 1255990295554259487,
-      "sum": 1451025663656914357
+      "xor": 2158121445419572762,
+      "sum": 18162854349523932510
     },
     "postgres": {
       "rows": 6240,
-      "xor": 1255990295554259487,
-      "sum": 1451025663656914357
+      "xor": 2158121445419572762,
+      "sum": 18162854349523932510
     },
     "rows_match": true,
     "content_match": true
@@ -869,13 +917,13 @@
     "is_view": true,
     "sqlserver": {
       "rows": 8522,
-      "xor": 8467934467483477033,
-      "sum": 15158931532186216059
+      "xor": 3979887175218704900,
+      "sum": 12170256856670853642
     },
     "postgres": {
       "rows": 8522,
-      "xor": 8467934467483477033,
-      "sum": 15158931532186216059
+      "xor": 3979887175218704900,
+      "sum": 12170256856670853642
     },
     "rows_match": true,
     "content_match": true

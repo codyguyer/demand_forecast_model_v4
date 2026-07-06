@@ -1,26 +1,46 @@
 [
   {
-    "change": "DEFAULT app_user.is_active = true",
+    "change": "PK app_workbench_scenario(scenario_id)",
     "status": "applied"
   },
   {
-    "change": "DEFAULT dim_business_unit.is_active = true",
+    "change": "PK fact_bf_bookings_daily(id)",
     "status": "applied"
   },
   {
-    "change": "DEFAULT dim_guardrail_policy.is_active = true",
+    "change": "PK fact_bf_budget_daily(id)",
     "status": "applied"
   },
   {
-    "change": "DEFAULT dim_product.is_active = true",
+    "change": "IDENTITY app_workbench_scenario.scenario_id",
     "status": "applied"
   },
   {
-    "change": "DEFAULT fact_pipeline_stage_run.is_subset_run = false",
+    "change": "SETVAL app_workbench_scenario.scenario_id",
     "status": "applied"
   },
   {
-    "change": "DEFAULT product_bu_map.is_primary = false",
+    "change": "IDENTITY fact_bf_bookings_daily.id",
+    "status": "applied"
+  },
+  {
+    "change": "SETVAL fact_bf_bookings_daily.id",
+    "status": "applied"
+  },
+  {
+    "change": "IDENTITY fact_bf_budget_daily.id",
+    "status": "applied"
+  },
+  {
+    "change": "SETVAL fact_bf_budget_daily.id",
+    "status": "applied"
+  },
+  {
+    "change": "DEFAULT fact_bf_bookings_daily.loaded_at_utc = ((now() at time zone 'utc'))",
+    "status": "applied"
+  },
+  {
+    "change": "DEFAULT fact_bf_budget_daily.loaded_at_utc = ((now() at time zone 'utc'))",
     "status": "applied"
   }
 ]
