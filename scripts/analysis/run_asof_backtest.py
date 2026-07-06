@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -96,14 +97,26 @@ def _create_worktree(repo: Path, ref: str, label: str) -> Path:
 
 
 def _remove_worktree(repo: Path, worktree: Path) -> None:
+    # GIT_ASK_YESNO=false stops git's interactive "Deletion of directory
+    # failed. Should I try again? (y/n)" retry loop on Windows file locks
+    # (antivirus scanning the temp dir); the failure then falls through to
+    # our own retried force-delete instead of hanging the run.
+    env = dict(os.environ, GIT_ASK_YESNO="false")
     try:
         subprocess.run(
             ["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],
             check=True,
+            env=env,
         )
     except subprocess.CalledProcessError:
-        shutil.rmtree(worktree, ignore_errors=True)
+        for attempt in range(3):
+            shutil.rmtree(worktree, ignore_errors=True)
+            if not worktree.exists():
+                break
+            time.sleep(2 * (attempt + 1))
         subprocess.run(["git", "-C", str(repo), "worktree", "prune"], check=False)
+        if worktree.exists():
+            print(f"[WARN] Could not fully delete {worktree}; left for manual cleanup (harmless).")
 
 
 def _stage_snapshot_inputs(snapshot_dir: Path, worktree: Path) -> None:

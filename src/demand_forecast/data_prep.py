@@ -164,3 +164,35 @@ def mark_prelaunch_actuals_as_missing(
 
     return df
 
+
+BOOKINGS_VALID_START = "2023-01-01"
+
+
+def mask_stale_bookings(
+    df: pd.DataFrame,
+    date_col: str = "Month",
+    bookings_col: str = "Bookings",
+    valid_start: str = BOOKINGS_VALID_START,
+) -> pd.DataFrame:
+    """Set Bookings before `valid_start` to NaN (missing, not zero).
+
+    The 2026-07 staleness scan (scripts/analysis/bookings_2022_staleness_scan.py)
+    showed bookings coverage in fact_actuals_monthly effectively begins 2023-01:
+    97-99% of active 2022 SKU-months carry a zero booking against positive
+    actuals. Leaving those false zeros in place teaches the SARIMAX_Bookings
+    exog and ML bookings-lag features a spurious bookings->demand relationship;
+    marking them missing lets exog cleaning train those families on real data.
+    """
+    if df.empty or bookings_col not in df.columns or date_col not in df.columns:
+        return df
+    df = df.copy()
+    months = pd.to_datetime(df[date_col], errors="coerce")
+    cutoff = pd.Timestamp(valid_start)
+    stale_mask = months.notna() & (months < cutoff)
+    if stale_mask.any():
+        df.loc[stale_mask, bookings_col] = np.nan
+        print(
+            f"Masked {int(stale_mask.sum())} pre-{valid_start} {bookings_col} value(s) as missing."
+        )
+    return df
+

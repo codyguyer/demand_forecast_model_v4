@@ -54,6 +54,7 @@ from src.demand_forecast.data_prep import (
     find_first_active_date,
     load_summary_report,
     mark_prelaunch_actuals_as_missing,
+    mask_stale_bookings,
     merge_summary_regressors,
     normalize_code,
 )
@@ -252,6 +253,23 @@ def _parse_args():
         choices=["full", "trailing4"],
         default="full",
         help="Bias-override window: full = legacy 12-month holdout bias; trailing4 = last 4 holdout months only.",
+    )
+    parser.add_argument(
+        "--mask-stale-bookings",
+        action="store_true",
+        help=(
+            "Mask pre-2023 Bookings as missing before modeling (the 2026-07 scan showed "
+            "2022 bookings are absent-not-zero in fact_actuals_monthly)."
+        ),
+    )
+    parser.add_argument(
+        "--bias-streak-relax",
+        action="store_true",
+        help=(
+            "Relax the bias-override gate (improvement ratio 0.70->0.85, MAE tolerance "
+            "0.10->0.20) for SKUs whose baseline shows a >=4-month same-sign holdout error "
+            "streak at >=20%% trailing bias. Pair with --bias-window trailing4."
+        ),
     )
     return parser.parse_args()
 
@@ -2098,6 +2116,55 @@ def compute_trailing_bias_metrics(
     return pd.DataFrame(rows, columns=empty_cols)
 
 
+BIAS_STREAK_MIN_ABS_PCT = 0.20
+BIAS_RELAX_IMPROVEMENT_RATIO = 0.85
+BIAS_RELAX_MAE_CLOSE_TOL = 0.20
+
+
+def compute_bias_streak_flags(
+    ts_df: pd.DataFrame,
+    window: int = TRAILING_BIAS_WINDOW,
+    min_abs_bias_pct: float = BIAS_STREAK_MIN_ABS_PCT,
+) -> pd.DataFrame:
+    """Flag models whose last `window` holdout errors share a sign at >= min bias.
+
+    The trailing-4 bias METRIC alone never fired the override because the gate's
+    dual challenger constraint binds (30% improvement AND MAE within +10%). The
+    streak flag instead identifies when to RELAX those constraints: a sustained
+    one-directional miss is exactly when trading a little MAE for a bias fix pays.
+    """
+    empty_cols = [COL_PRODUCT, COL_DIVISION, "Model", "bias_streak"]
+    if ts_df.empty:
+        return pd.DataFrame(columns=empty_cols)
+
+    df = ts_df.copy()
+    df["Date"] = pd.to_datetime(df["Date"], errors="coerce").dt.to_period("M").dt.to_timestamp()
+    df["Actual"] = pd.to_numeric(df["Actual"], errors="coerce")
+    df["Forecast"] = pd.to_numeric(df["Forecast"], errors="coerce")
+    df = df.dropna(subset=["Date", "Actual", "Forecast"])
+    if df.empty:
+        return pd.DataFrame(columns=empty_cols)
+
+    monthly = (
+        df.groupby([COL_PRODUCT, COL_DIVISION, "Model", "Date"], dropna=False)
+        .agg({"Actual": "mean", "Forecast": "mean"})
+        .reset_index()
+        .sort_values("Date")
+    )
+    rows = []
+    for (prod, div, model), group in monthly.groupby([COL_PRODUCT, COL_DIVISION, "Model"], dropna=False):
+        tail = group.tail(window)
+        streak = False
+        if len(tail) >= window:
+            errs = tail["Forecast"].astype(float).to_numpy() - tail["Actual"].astype(float).to_numpy()
+            same_sign = bool(np.all(errs > 0) or np.all(errs < 0))
+            denom = float(tail["Actual"].astype(float).sum())
+            if same_sign and denom > 0:
+                streak = abs(float(errs.sum())) / denom >= min_abs_bias_pct
+        rows.append({COL_PRODUCT: prod, COL_DIVISION: div, "Model": model, "bias_streak": streak})
+    return pd.DataFrame(rows, columns=empty_cols)
+
+
 def compute_weighted_holdout_metrics(ts_df: pd.DataFrame, eps: float = 1e-9) -> pd.DataFrame:
     """
     Compute weighted MAE/RMSE and bias on the holdout, emphasizing recent months.
@@ -2211,6 +2278,7 @@ def select_recommended_model(
     rmse_close_tol: Optional[float] = None,
     return_rankings: bool = False,
     bias_window: str = "full",
+    bias_streak_relax: bool = False,
 ) -> Union[pd.DataFrame, Tuple[pd.DataFrame, pd.DataFrame]]:
     if metrics_df.empty:
         summary = pd.DataFrame(columns=[
@@ -2244,6 +2312,13 @@ def select_recommended_model(
         metrics = metrics.merge(
             trailing_df, on=[COL_PRODUCT, COL_DIVISION, "Model"], how="left"
         )
+    streak_lookup: Dict[Tuple[object, object, str], bool] = {}
+    if bias_streak_relax:
+        streak_df = compute_bias_streak_flags(ts_df, window=TRAILING_BIAS_WINDOW)
+        streak_lookup = {
+            (row[COL_PRODUCT], row[COL_DIVISION], row["Model"]): bool(row["bias_streak"])
+            for _, row in streak_df.iterrows()
+        }
     metrics["Raw_Test_MAE"] = metrics["Test_MAE"]
     metrics["Raw_Test_RMSE"] = metrics["Test_RMSE"]
     metrics["Test_MAE"] = metrics["Weighted_MAE"]
@@ -2355,6 +2430,18 @@ def select_recommended_model(
             bias_metric = "abs_bias_pct" if bias_use_pct else "abs_bias"
         baseline_bias_metric = baseline.get(bias_metric, np.nan)
 
+        # Streak-relaxed gate: when the baseline itself is on a sustained
+        # one-directional miss, loosen BOTH binding constraints so a
+        # bias-fixing challenger can actually win (the strict gate fired
+        # zero times across the 2026-06 campaign cutoffs).
+        gate_relaxed = bool(streak_lookup.get((prod, div, baseline_model), False))
+        effective_bias_ratio = (
+            BIAS_RELAX_IMPROVEMENT_RATIO
+            if gate_relaxed and bias_improvement_ratio is not None
+            else bias_improvement_ratio
+        )
+        effective_mae_close_tol = BIAS_RELAX_MAE_CLOSE_TOL if gate_relaxed else mae_close_tol
+
         group["qualifies_mae_close"] = False
         group["qualifies_bias"] = False
         group["qualifies_rmse_close"] = False
@@ -2366,7 +2453,7 @@ def select_recommended_model(
             if challengers.empty:
                 bias_challengers = pd.DataFrame()
             else:
-                challengers["qualifies_mae_close"] = challengers["Test_MAE"] <= baseline_mae * (1.0 + mae_close_tol)
+                challengers["qualifies_mae_close"] = challengers["Test_MAE"] <= baseline_mae * (1.0 + effective_mae_close_tol)
                 if rmse_close_tol is not None and np.isfinite(baseline_rmse):
                     challengers["qualifies_rmse_close"] = (
                         challengers["Test_RMSE"] <= baseline_rmse * (1.0 + rmse_close_tol)
@@ -2378,7 +2465,7 @@ def select_recommended_model(
                     challengers["qualifies_bias"] = False
                 else:
                     challengers["qualifies_bias"] = challengers[bias_metric] <= (
-                        baseline_bias_metric * bias_improvement_ratio
+                        baseline_bias_metric * effective_bias_ratio
                     )
                     if bias_improvement_abs_pp is not None:
                         challengers["qualifies_bias"] &= (
@@ -2405,10 +2492,12 @@ def select_recommended_model(
             used_bias_override = True
             reduction = 1.0 - (bias_selected[bias_metric] / baseline_bias_metric)
             window_label = "trailing-4-month " if bias_window == "trailing4" else ""
+            mae_tol_label = f"{effective_mae_close_tol * 100:.0f}%"
+            relax_label = " (streak-relaxed gate)" if gate_relaxed else ""
             reason = (
                 f"Bias override: {window_label}|bias| improved by "
-                f"{reduction * 100:.1f}% vs baseline while MAE within +10% "
-                "and passing accuracy+ROCV sanity."
+                f"{reduction * 100:.1f}% vs baseline while MAE within +{mae_tol_label} "
+                f"and passing accuracy+ROCV sanity{relax_label}."
             )
             if bias_improvement_abs_pp is not None and bias_use_pct:
                 reason = (
@@ -2423,11 +2512,11 @@ def select_recommended_model(
                 if had_challengers.empty:
                     pass
                 else:
-                    any_mae_close = bool(had_challengers["Test_MAE"].le(baseline_mae * (1.0 + mae_close_tol)).any())
+                    any_mae_close = bool(had_challengers["Test_MAE"].le(baseline_mae * (1.0 + effective_mae_close_tol)).any())
                     any_bias_ok = (
                         bool(
                             had_challengers[bias_metric]
-                            .le(baseline_bias_metric * bias_improvement_ratio)
+                            .le(baseline_bias_metric * effective_bias_ratio)
                             .any()
                         )
                         if np.isfinite(baseline_bias_metric) and baseline_bias_metric > 0
@@ -2451,6 +2540,7 @@ def select_recommended_model(
         group["recommended_model"] = recommended["Model"]
         group["recommended_by_override"] = recommended["Model"] != baseline_model and reason.startswith("Override:")
         group["used_bias_override"] = used_bias_override
+        group["bias_gate_relaxed"] = gate_relaxed
 
         ranking_rows.append(group)
 
@@ -2478,6 +2568,7 @@ def select_recommended_model(
             "recommended_bias_pct": recommended.get("bias_pct", np.nan),
             "recommended_abs_bias_pct": recommended.get("abs_bias_pct", np.nan),
             "used_bias_override": used_bias_override,
+            "bias_gate_relaxed": gate_relaxed,
         })
 
     summary_df = pd.DataFrame(summary_rows)
@@ -3269,6 +3360,7 @@ def _evaluate_sku_pair(task: dict) -> dict:
     inner_max_workers = task["inner_max_workers"]
     min_exog_corr = task.get("min_exog_corr", 0.0)
     bias_window = task.get("bias_window", "full")
+    bias_streak_relax = bool(task.get("bias_streak_relax", False))
 
     results_rows = []
     recommended_rows = []
@@ -3817,6 +3909,7 @@ def _evaluate_sku_pair(task: dict) -> dict:
         da_close_mae_tol=DA_CLOSE_MAE_TOL,
         return_rankings=True,
         bias_window=bias_window,
+        bias_streak_relax=bias_streak_relax,
     )
     summary_row = selection_summary.iloc[0] if not selection_summary.empty else {}
     selection_reason = summary_row.get("Reason", "No valid model metrics available.")
@@ -4327,6 +4420,8 @@ def main():
         MULTI_SKU_INPUT_CONTRACT,
         source_name=f"{source_used}_actuals",
     )
+    if getattr(args, "mask_stale_bookings", False):
+        df_all = mask_stale_bookings(df_all)
     transition_metrics = {}
     if source_used == "sql":
         trans_conn = None
@@ -4494,6 +4589,7 @@ def main():
             "inner_max_workers": None,
             "min_exog_corr": args.min_exog_corr,
             "bias_window": args.bias_window,
+            "bias_streak_relax": bool(getattr(args, "bias_streak_relax", False)),
         })
 
     outer_workers = _resolve_sku_worker_count(args.max_workers, len(sku_tasks))

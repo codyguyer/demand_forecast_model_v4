@@ -16,6 +16,7 @@ from statsmodels.tsa.stattools import kpss
 from src.demand_forecast.data_prep import (
     aggregate_monthly_duplicates,
     load_summary_report,
+    mask_stale_bookings,
     merge_summary_regressors,
     normalize_code,
 )
@@ -26,6 +27,11 @@ from src.demand_forecast.metrics import (
     weighted_mae as _weighted_mae,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.forward_plausibility import (
+    constant_future_exog,
+    evaluate_forward_path,
+    forward_path_from_fit,
+)
 from src.demand_forecast.sql import connect as _connect_sql
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
 from src.demand_forecast.transition import apply_product_transitions
@@ -108,6 +114,8 @@ HOLDOUT_VETO_THRESHOLD_PCT = 0.08
 HOLDOUT_VETO_MIN_ABS_MAE = 0.50
 KPSS_ALPHA = 0.05
 SEASONAL_STRENGTH_THRESHOLD = 0.64  # Hyndman seasonal-strength heuristic for D
+DEFAULT_FORWARD_VETO = "off"
+FORWARD_VETO_FALLBACK_CANDIDATES = 3  # fixed-grid rows retried when every ranked candidate fails
 
 DEFAULT_SELECTOR_CONFIG = {
     "selection_policy": DEFAULT_SELECTION_POLICY,
@@ -117,6 +125,7 @@ DEFAULT_SELECTOR_CONFIG = {
     "ic_filter_quantile": IC_FILTER_QUANTILE,
     "holdout_veto_threshold_pct": HOLDOUT_VETO_THRESHOLD_PCT,
     "holdout_veto_min_abs_mae": HOLDOUT_VETO_MIN_ABS_MAE,
+    "forward_veto": DEFAULT_FORWARD_VETO,
 }
 
 
@@ -172,6 +181,33 @@ def _parse_args() -> argparse.Namespace:
         default=DEFAULT_DIFF_POLICY,
         help="fixed = d=1,D=1 grid only; adaptive = per-SKU KPSS/seasonal-strength d,D plus the legacy (1,1) grid.",
     )
+    parser.add_argument(
+        "--no-fixed-diff-pins",
+        action="store_true",
+        help=(
+            "Ignore FIXED_DIFF_POLICY_SKUS (the 4 persistent-regressor pins) so the global "
+            "diff policy applies everywhere. For Run-B style backtests proving the forward "
+            "veto can replace the pins; not for production runs."
+        ),
+    )
+    parser.add_argument(
+        "--mask-stale-bookings",
+        action="store_true",
+        help=(
+            "Mask pre-2023 Bookings as missing before modeling (the 2026-07 scan showed "
+            "2022 bookings are absent-not-zero in fact_actuals_monthly)."
+        ),
+    )
+    parser.add_argument(
+        "--forward-veto",
+        choices=["off", "on"],
+        default=DEFAULT_FORWARD_VETO,
+        help=(
+            "on = refit the winning order on full history, simulate 12 months forward, and "
+            "reject explosive paths (falls through ranked candidates, then the fixed d=1,D=1 "
+            "grid; fails open if everything is vetoed). off = legacy behavior."
+        ),
+    )
     parser.add_argument("--candidate-top-n", type=int, default=TOP_N_CANDIDATES)
     parser.add_argument("--ic-filter-quantile", type=float, default=IC_FILTER_QUANTILE)
     parser.add_argument("--holdout-veto-threshold-pct", type=float, default=HOLDOUT_VETO_THRESHOLD_PCT)
@@ -194,6 +230,8 @@ def _selector_config_from_args(args: argparse.Namespace) -> Dict[str, object]:
             "holdout_veto_min_abs_mae": float(
                 getattr(args, "holdout_veto_min_abs_mae", HOLDOUT_VETO_MIN_ABS_MAE)
             ),
+            "forward_veto": getattr(args, "forward_veto", DEFAULT_FORWARD_VETO),
+            "disable_fixed_diff_pins": bool(getattr(args, "no_fixed_diff_pins", False)),
         }
     )
     return cfg
@@ -644,6 +682,122 @@ def _diff_configs_for_series(
     return configs, diagnostics
 
 
+def _forward_path_for_candidate(
+    y: pd.Series,
+    exog: Optional[pd.DataFrame],
+    order: Tuple[int, int, int],
+    seasonal_order: Tuple[int, int, int, int],
+    maxiter: int,
+) -> Optional[np.ndarray]:
+    """Refit a candidate on FULL history and simulate the 12-month forward path."""
+    y_clean, exog_clean = _clean_series_and_exog(y, exog)
+    if len(y_clean) < 3:
+        return None
+    try:
+        model = SARIMAX(
+            y_clean,
+            exog=exog_clean,
+            order=order,
+            seasonal_order=seasonal_order,
+            enforce_stationarity=False,
+            enforce_invertibility=False,
+        )
+        fit_res = model.fit(disp=False, maxiter=maxiter)
+    except Exception:
+        return None
+    exog_future = constant_future_exog(exog_clean, HOLDOUT_HORIZON)
+    return forward_path_from_fit(fit_res, HOLDOUT_HORIZON, exog_future)
+
+
+def _apply_forward_veto(
+    y: pd.Series,
+    exog: Optional[pd.DataFrame],
+    best_row: dict,
+    candidates: pd.DataFrame,
+    all_results: pd.DataFrame,
+    cfg: Dict[str, object],
+    audit: Dict[str, object],
+) -> dict:
+    """Reject winners whose full-history forward path is explosive.
+
+    Falls through the remaining ranked candidates, then up to
+    FORWARD_VETO_FALLBACK_CANDIDATES fixed d=1,D=1 grid rows (the same remedy the
+    manual override workbook applies by hand). Fails open to the original winner
+    when every candidate is vetoed, so a SKU never loses its forecast entirely.
+    A refit that itself errors is treated as pass (cannot demonstrate implausibility).
+    """
+    if str(cfg.get("forward_veto", DEFAULT_FORWARD_VETO)) != "on":
+        return best_row
+    maxiter = int(cfg["fit_maxiter"])
+    y_hist, _ = _clean_series_and_exog(y, None)
+
+    def _veto(row: dict) -> Tuple[bool, str]:
+        path = _forward_path_for_candidate(
+            y, exog, tuple(row["order"]), tuple(row["seasonal_order"]), maxiter
+        )
+        if path is None:
+            return False, "refit_failed_fail_open"
+        return evaluate_forward_path(path, y_hist)
+
+    audit["forward_veto_checked"] = True
+    vetoed, reason = _veto(best_row)
+    if not vetoed:
+        return best_row
+
+    audit["forward_veto_reason"] = reason
+    rejected = 1
+    tried = {(tuple(best_row["order"]), tuple(best_row["seasonal_order"]))}
+
+    ranked = candidates.copy()
+    if "holdout_MAE" in ranked.columns:
+        ranked["_h"] = ranked["holdout_MAE"].where(np.isfinite(ranked["holdout_MAE"]), np.inf)
+        ranked = ranked.sort_values(["_h", "rocv_MAE", "in_sample_MAE"], na_position="last")
+    for _, row in ranked.iterrows():
+        key = (tuple(row["order"]), tuple(row["seasonal_order"]))
+        if key in tried:
+            continue
+        tried.add(key)
+        row_dict = row.drop(labels=["_h"], errors="ignore").to_dict()
+        cand_vetoed, _ = _veto(row_dict)
+        if not cand_vetoed:
+            audit["forward_veto_applied"] = True
+            audit["forward_veto_rejected"] = rejected
+            return row_dict
+        rejected += 1
+
+    # Every ranked candidate is explosive: retry the legacy fixed d=1,D=1 grid,
+    # exactly what the manual order overrides and FIXED_DIFF_POLICY_SKUS pin to.
+    fixed = all_results[all_results["converged"]].copy() if not all_results.empty else pd.DataFrame()
+    if not fixed.empty:
+        fixed = fixed[
+            fixed.apply(
+                lambda r: tuple(r["order"])[1] == DEFAULT_D
+                and tuple(r["seasonal_order"])[1] == DEFAULT_D_SEASONAL,
+                axis=1,
+            )
+        ]
+        fixed = fixed.sort_values(
+            ["rocv_MAE", "in_sample_MAE", "AIC"], na_position="last"
+        ).head(FORWARD_VETO_FALLBACK_CANDIDATES)
+        for _, row in fixed.iterrows():
+            key = (tuple(row["order"]), tuple(row["seasonal_order"]))
+            if key in tried:
+                continue
+            tried.add(key)
+            row_dict = row.to_dict()
+            cand_vetoed, _ = _veto(row_dict)
+            if not cand_vetoed:
+                audit["forward_veto_applied"] = True
+                audit["forward_veto_rejected"] = rejected
+                audit["forward_veto_fallback_fixed_grid"] = True
+                return row_dict
+            rejected += 1
+
+    audit["forward_veto_rejected"] = rejected
+    audit["forward_veto_exhausted"] = True
+    return best_row
+
+
 def select_best_model_for_sku(
     y: pd.Series,
     exog: Optional[pd.DataFrame] = None,
@@ -681,6 +835,12 @@ def select_best_model_for_sku(
         "holdout_veto_reason": "",
         "provisional_order": None,
         "provisional_seasonal_order": None,
+        "forward_veto_checked": False,
+        "forward_veto_applied": False,
+        "forward_veto_reason": "",
+        "forward_veto_rejected": 0,
+        "forward_veto_exhausted": False,
+        "forward_veto_fallback_fixed_grid": False,
     }
 
     if cfg["selection_policy"] == "hybrid_cv_primary":
@@ -752,6 +912,7 @@ def select_best_model_for_sku(
             audit["holdout_veto_reason"] = veto_reason
         else:
             best_row = provisional
+        best_row = _apply_forward_veto(y, exog, best_row, finalists, df_results, cfg, audit)
         best_row["_audit"] = audit
         return df_results, best_row
 
@@ -799,6 +960,7 @@ def select_best_model_for_sku(
     else:
         best_row = top_candidates.iloc[0].to_dict()
 
+    best_row = _apply_forward_veto(y, exog, best_row, top_candidates, df_results, cfg, audit)
     best_row["_audit"] = audit
     return df_results, best_row
 
@@ -920,7 +1082,10 @@ def _evaluate_sku_group(
 
         effective_config = dict(config) if config else {}
         configured_policy = effective_config.get("diff_policy", DEFAULT_DIFF_POLICY)
-        effective_config["diff_policy"] = _effective_diff_policy(prod, div, configured_policy)
+        if effective_config.get("disable_fixed_diff_pins"):
+            effective_config["diff_policy"] = configured_policy
+        else:
+            effective_config["diff_policy"] = _effective_diff_policy(prod, div, configured_policy)
         all_results, best = select_best_model_for_sku(y, exog, config=effective_config)
         if best is None:
             return _error_result_row(prod, div, "No converged models")
@@ -946,6 +1111,11 @@ def _evaluate_sku_group(
             "Provisional_Seasonal_Order": str(audit.get("provisional_seasonal_order", "")),
             "Holdout_Veto_Applied": bool(audit.get("holdout_veto_applied", False)),
             "Holdout_Veto_Reason": audit.get("holdout_veto_reason", ""),
+            "Forward_Veto_Checked": bool(audit.get("forward_veto_checked", False)),
+            "Forward_Veto_Applied": bool(audit.get("forward_veto_applied", False)),
+            "Forward_Veto_Reason": audit.get("forward_veto_reason", ""),
+            "Forward_Veto_Rejected": int(audit.get("forward_veto_rejected", 0)),
+            "Forward_Veto_Exhausted": bool(audit.get("forward_veto_exhausted", False)),
         }
     except Exception as exc:
         return _error_result_row(prod, div, f"Worker error: {exc}")
@@ -1089,6 +1259,8 @@ def main() -> int:
         ORDER_SELECTOR_INPUT_CONTRACT,
         source_name=f"{source_used}_actuals",
     )
+    if getattr(args, "mask_stale_bookings", False):
+        df_all = mask_stale_bookings(df_all)
     transition_metrics = {}
     if source_used == "sql":
         order_run_id = f"RUN_{run_dir.name.split('_run_')[0].replace('T', '_')}"

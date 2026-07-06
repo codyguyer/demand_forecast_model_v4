@@ -36,6 +36,7 @@ from src.demand_forecast.data_prep import (
     find_first_active_date,
     load_summary_report as _load_summary_report_shared,
     mark_prelaunch_actuals_as_missing,
+    mask_stale_bookings,
     merge_summary_regressors as _merge_summary_regressors_shared,
     normalize_code,
 )
@@ -52,6 +53,7 @@ from src.demand_forecast.exog import (
     parse_snapshot_month,
 )
 from src.demand_forecast.metrics import compute_wape, month_diff, safe_nanmean
+from src.demand_forecast.forward_plausibility import evaluate_forward_path
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.sql import connect as _connect_sql
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
@@ -163,6 +165,22 @@ BLEND_PARAM_CAP = 1e3
 BLEND_MAX_SCALE_MULTIPLIER = 10.0
 BLEND_MIN_SCALE_MULTIPLIER = 0.10
 BLEND_STABLE_ZERO_SHARE_MAX = 0.10
+
+# Blend-weight robustness (all inert at defaults; enabled via CLI flags).
+BLEND_WEIGHT_SHRINKAGE_DEFAULT = 0.0  # lambda toward full-window weights in bucket mode
+BLEND_WEIGHT_FLOOR_DEFAULT = 0.0
+BLEND_WEIGHT_CAP_DEFAULT = 1.0
+
+# Bias-streak post-blend corrector (inert unless --bias-corrector on).
+BIAS_STREAK_MIN_MONTHS = 4
+BIAS_STREAK_MIN_ABS_PCT = 0.20
+BIAS_CORRECTOR_SHRINK = 0.5
+BIAS_CORRECTOR_CAP = 0.15
+BIAS_DISENGAGE_BAND = 0.10
+
+# Long-horizon (h7-12) damping toward a seasonal anchor (inert at 0.0).
+BLEND_LONGH_DAMPING_DEFAULT = 0.0
+BLEND_LONGH_START = 7
 SQL_DEFAULTS = load_sql_defaults()
 
 # Labels for outward-facing model descriptions
@@ -270,6 +288,73 @@ def _parse_args() -> argparse.Namespace:
         choices=["legacy", "seasonal"],
         default="legacy",
         help="legacy = scale-multiple bounds; seasonal = additionally cap each horizon by same-calendar-month history.",
+    )
+    parser.add_argument(
+        "--mask-stale-bookings",
+        action="store_true",
+        help=(
+            "Mask pre-2023 Bookings as missing before modeling (the 2026-07 scan showed "
+            "2022 bookings are absent-not-zero in fact_actuals_monthly)."
+        ),
+    )
+    parser.add_argument(
+        "--ignore-manual-overrides",
+        action="store_true",
+        help=(
+            "Skip the manual SARIMA order override workbook/table entirely. For Run-B style "
+            "backtests proving the forward veto can replace the overrides; not for production."
+        ),
+    )
+    parser.add_argument(
+        "--forward-veto",
+        choices=["off", "on"],
+        default="off",
+        help=(
+            "on = screen each family's full 12-month forward PATH against recent history and "
+            "exclude explosive families from the blend (weights renormalized; fails open if "
+            "every family is vetoed). off = legacy per-point bounds only."
+        ),
+    )
+    parser.add_argument(
+        "--blend-weight-shrinkage",
+        type=float,
+        default=BLEND_WEIGHT_SHRINKAGE_DEFAULT,
+        help=(
+            "Bucket mode only: shrink each bucket's softmax weights toward the full-window "
+            "weights by this lambda (0 = off). Pools information so one bad recent holdout "
+            "point cannot zero out a correct family."
+        ),
+    )
+    parser.add_argument(
+        "--blend-weight-floor",
+        type=float,
+        default=BLEND_WEIGHT_FLOOR_DEFAULT,
+        help="Minimum blend weight per surviving family after shrinkage (0 = off).",
+    )
+    parser.add_argument(
+        "--blend-weight-cap",
+        type=float,
+        default=BLEND_WEIGHT_CAP_DEFAULT,
+        help="Maximum blend weight per family after shrinkage (1 = off).",
+    )
+    parser.add_argument(
+        "--bias-corrector",
+        choices=["off", "on"],
+        default="off",
+        help=(
+            "on = damped post-blend level correction when the blend's reconstructed holdout "
+            "forecasts show a >=4-month same-sign error streak with trailing-4 |bias| >= 20%% "
+            "(factor capped at +/-15%%, audited in the blend weight rows). off = no correction."
+        ),
+    )
+    parser.add_argument(
+        "--blend-longh-damping",
+        type=float,
+        default=BLEND_LONGH_DAMPING_DEFAULT,
+        help=(
+            "Lambda in [0,1) shrinking h7-12 blend values toward a seasonal anchor "
+            "(same-calendar-month trailing actuals, else trailing-12 mean). 0 = off."
+        ),
     )
     return parser.parse_args()
 
@@ -664,12 +749,66 @@ def _blend_bucket_for_horizon(horizon: int) -> Tuple[int, int]:
     return (BLEND_HORIZON_BUCKETS[-1][0], BLEND_HORIZON_BUCKETS[-1][1])
 
 
+def _apply_weight_floor_cap(
+    weights: Dict[str, float],
+    floor: float,
+    cap: float,
+) -> Dict[str, float]:
+    """Clip normalized weights to [floor, cap] and renormalize (iteratively).
+
+    The floor keeps a correct-but-recently-unlucky family alive in the blend;
+    the cap stops any single family from dominating a bucket. Degenerate
+    configurations (floor*n >= 1, cap*n <= 1) fall back to equal weights or an
+    uncapped pass so the result always sums to 1.
+    """
+    if not weights or (floor <= 0.0 and cap >= 1.0):
+        return weights
+    n = len(weights)
+    if floor * n >= 1.0:
+        return {fam: 1.0 / n for fam in weights}
+    effective_cap = cap if cap * n > 1.0 else 1.0
+    adjusted = dict(weights)
+    for _ in range(50):
+        adjusted = {fam: min(max(w, floor), effective_cap) for fam, w in adjusted.items()}
+        total = sum(adjusted.values())
+        if total <= BLEND_EPS:
+            return {fam: 1.0 / n for fam in adjusted}
+        adjusted = {fam: w / total for fam, w in adjusted.items()}
+        if all(floor - 1e-9 <= w <= effective_cap + 1e-9 for w in adjusted.values()):
+            break
+    return adjusted
+
+
+def _shrink_bucket_weights(
+    bucket_weights: Dict[str, float],
+    overall_weights: Dict[str, float],
+    shrinkage: float,
+) -> Dict[str, float]:
+    """Convex-combine bucket weights with full-window weights (lambda=shrinkage)."""
+    if shrinkage <= 0.0 or not overall_weights:
+        return bucket_weights
+    families = set(bucket_weights) | set(overall_weights)
+    combined = {
+        fam: (1.0 - shrinkage) * bucket_weights.get(fam, 0.0)
+        + shrinkage * overall_weights.get(fam, 0.0)
+        for fam in families
+    }
+    combined = {fam: w for fam, w in combined.items() if w > BLEND_EPS}
+    total = sum(combined.values())
+    if total <= BLEND_EPS:
+        return bucket_weights
+    return {fam: w / total for fam, w in combined.items()}
+
+
 def _compute_holdout_weights(
     holdout_df: pd.DataFrame,
     product_id: str,
     bu_id: str,
     tau: float = BLEND_SOFTMAX_TAU,
     weight_mode: str = "horizon",
+    weight_shrinkage: float = BLEND_WEIGHT_SHRINKAGE_DEFAULT,
+    weight_floor: float = BLEND_WEIGHT_FLOOR_DEFAULT,
+    weight_cap: float = BLEND_WEIGHT_CAP_DEFAULT,
 ) -> Tuple[Dict[int, Dict[str, float]], Dict[str, float], List[dict]]:
     if holdout_df.empty:
         return {}, {}, []
@@ -720,6 +859,7 @@ def _compute_holdout_weights(
         # single-horizon weights, then expand back to per-horizon entries.
         sku_selected = sku_selected.copy()
         sku_selected["_bucket"] = sku_selected["Horizon"].astype(int).apply(_blend_bucket_for_horizon)
+        robust_weights = weight_shrinkage > 0.0 or weight_floor > 0.0 or weight_cap < 1.0
         for bucket, b_df in sku_selected.groupby("_bucket"):
             wape_by_family = {}
             for family, g_family in b_df.groupby("Family"):
@@ -729,7 +869,10 @@ def _compute_holdout_weights(
             weights = _softmax_weights_from_wape(wape_by_family, tau)
             if not weights:
                 continue
+            weights = _shrink_bucket_weights(weights, overall_weights, weight_shrinkage)
+            weights = _apply_weight_floor_cap(weights, weight_floor, weight_cap)
             lo, hi = bucket
+            source_label = f"holdout_bucket_h{lo}-{hi}" + ("_robust" if robust_weights else "")
             for horizon in range(lo, hi + 1):
                 weights_by_horizon[int(horizon)] = weights
                 for family, weight in weights.items():
@@ -742,7 +885,7 @@ def _compute_holdout_weights(
                         "WAPE": wape_by_family.get(family, np.nan),
                         "Weight": weight,
                         "Tau": tau,
-                        "Weight_Source": f"holdout_bucket_h{lo}-{hi}",
+                        "Weight_Source": source_label,
                     })
         return weights_by_horizon, overall_weights, weight_rows
 
@@ -770,6 +913,119 @@ def _compute_holdout_weights(
             })
 
     return weights_by_horizon, overall_weights, weight_rows
+
+
+def _blend_holdout_history(
+    holdout_df: pd.DataFrame,
+    product_id: str,
+    bu_id: str,
+    weights_by_horizon: Dict[int, Dict[str, float]],
+    overall_weights: Dict[str, float],
+    excluded_families: Optional[Dict[str, str]] = None,
+) -> pd.DataFrame:
+    """Reconstruct what the blend would have forecast on each holdout month.
+
+    Weights each family's best holdout model with the same per-horizon weights
+    the forward blend uses, giving a point-in-time-safe published-vs-actual
+    proxy for streak/bias detection (works inside as-of backtests where no
+    prior published runs exist).
+    """
+    if holdout_df is None or holdout_df.empty:
+        return pd.DataFrame()
+
+    prod_norm, div_norm = normalize_key(product_id, bu_id)
+    sku_df = holdout_df.copy()
+    sku_df["_prod_norm"] = sku_df[COL_PRODUCT].apply(normalize_code)
+    sku_df["_div_norm"] = sku_df[COL_DIVISION].apply(normalize_code)
+    sku_df = sku_df[(sku_df["_prod_norm"] == prod_norm) & (sku_df["_div_norm"] == div_norm)].copy()
+    if sku_df.empty:
+        return pd.DataFrame()
+
+    sku_df = _add_holdout_horizon(sku_df)
+    sku_df["Family"] = sku_df["Model"].apply(_blend_family_from_holdout)
+    sku_df = sku_df[sku_df["Family"].notna()]
+    if sku_df.empty:
+        return pd.DataFrame()
+
+    overall_wape = (
+        sku_df.groupby(["Family", "Model"], dropna=False)
+        .apply(lambda g: compute_wape(g["Actual"], g["Forecast"]))
+        .reset_index(name="WAPE")
+    )
+    overall_wape = overall_wape[np.isfinite(overall_wape["WAPE"])]
+    if overall_wape.empty:
+        return pd.DataFrame()
+    best_by_family = overall_wape.sort_values("WAPE").groupby("Family", as_index=False).first()
+    sku_selected = sku_df[sku_df["Model"].isin(set(best_by_family["Model"]))]
+
+    rows = []
+    for date_val, d_df in sku_selected.groupby("Date"):
+        horizon = int(d_df["Horizon"].iloc[0])
+        weights = weights_by_horizon.get(horizon) or overall_weights
+        if not weights:
+            continue
+        actual = pd.to_numeric(d_df["Actual"], errors="coerce").iloc[0]
+        num = 0.0
+        den = 0.0
+        for family, g_family in d_df.groupby("Family"):
+            if excluded_families and family in excluded_families:
+                continue
+            weight = weights.get(family)
+            if weight is None or not np.isfinite(weight) or weight <= 0:
+                continue
+            fc_val = pd.to_numeric(g_family["Forecast"], errors="coerce").iloc[0]
+            if not np.isfinite(fc_val):
+                continue
+            num += weight * float(fc_val)
+            den += weight
+        if den <= 0 or not np.isfinite(actual):
+            continue
+        rows.append({"Date": date_val, "Actual": float(actual), "Blend": num / den})
+    return pd.DataFrame(rows).sort_values("Date").reset_index(drop=True)
+
+
+def _bias_corrector_factor(
+    blend_holdout: pd.DataFrame,
+    streak_months: int = BIAS_STREAK_MIN_MONTHS,
+    min_abs_bias: float = BIAS_STREAK_MIN_ABS_PCT,
+    shrink: float = BIAS_CORRECTOR_SHRINK,
+    cap: float = BIAS_CORRECTOR_CAP,
+    disengage_band: float = BIAS_DISENGAGE_BAND,
+) -> Tuple[float, str]:
+    """Damped level-correction factor from a same-sign holdout error streak.
+
+    Engages only when the trailing `streak_months` blend errors share a sign
+    AND their aggregate |bias| >= min_abs_bias. Hysteresis: stands down when
+    the two most recent months are each back inside +/-disengage_band, so a
+    streak that is already resolving does not get double-corrected. The
+    correction recovers ~half the measured bias (shrink) and is capped.
+    """
+    if blend_holdout is None or blend_holdout.empty or len(blend_holdout) < streak_months:
+        return 1.0, "insufficient_holdout"
+    tail = blend_holdout.tail(streak_months)
+    errs = tail["Blend"].astype(float).to_numpy() - tail["Actual"].astype(float).to_numpy()
+    if not (np.all(errs > 0) or np.all(errs < 0)):
+        return 1.0, "no_streak"
+    actual_sum = float(tail["Actual"].sum())
+    if actual_sum <= 0:
+        return 1.0, "no_actuals"
+    bias_frac = float((float(tail["Blend"].sum()) - actual_sum) / actual_sum)
+    if abs(bias_frac) < min_abs_bias:
+        return 1.0, "below_threshold"
+    recent = blend_holdout.tail(2)
+    if len(recent) == 2:
+        in_band = []
+        for _, row in recent.iterrows():
+            actual = float(row["Actual"])
+            if actual <= 0:
+                in_band.append(False)
+                continue
+            in_band.append(abs(float(row["Blend"]) - actual) / actual <= disengage_band)
+        if all(in_band):
+            return 1.0, "hysteresis_disengaged"
+    factor = 1.0 / (1.0 + shrink * bias_frac)
+    factor = float(min(max(factor, 1.0 - cap), 1.0 + cap))
+    return factor, f"streak{streak_months}_bias{bias_frac:+.2f}"
 
 
 def load_feature_mode(product_id: str, division: str, catalog: pd.DataFrame) -> str:
@@ -893,21 +1149,52 @@ def _model_group_from_choice(choice: dict) -> Optional[str]:
     return None
 
 
+def _forward_vetoed_model_groups(fc_df: pd.DataFrame, y_history: pd.Series) -> Dict[str, str]:
+    """Screen every candidate model_group's full forward PATH against history.
+
+    The blend-level veto alone is insufficient: the published series follows the
+    RECOMMENDED model, which can be a single family whose regenerated forward
+    path explodes (626_S_WS/D100 at the 2025-11 cutoff hit 2.5e11 via a
+    recommended SARIMAX that the blend screen never saw). BLENDED_SOFTMAX is
+    excluded here — it has its own screen at build time.
+    """
+    vetoed: Dict[str, str] = {}
+    ok_rows = fc_df[(fc_df["model_status"] == "ok") & (fc_df["model_group"] != BLEND_MODEL_NAME)]
+    for model_group, g_df in ok_rows.groupby("model_group"):
+        path = (
+            g_df.sort_values("horizon_months_ahead")["forecast_value"]
+            .pipe(pd.to_numeric, errors="coerce")
+            .tolist()
+        )
+        is_vetoed, reason = evaluate_forward_path(path, y_history)
+        if is_vetoed:
+            vetoed[str(model_group)] = reason
+    return vetoed
+
+
 def _apply_recommended_model_flags(
     fc_df: pd.DataFrame,
     preferred_group: Optional[str],
+    vetoed_groups: Optional[Dict[str, str]] = None,
 ) -> pd.DataFrame:
     """
     Mark recommended_model only when the model_status is ok and forecast outputs are finite.
     If the preferred group failed validation, fall back to the best available validated group.
+    Forward-vetoed groups are skipped; when the preferred group is vetoed, the blend (which
+    carries its own path screen) is the first fallback. Fails open to legacy behavior when
+    every group is vetoed.
     """
     fc_df = fc_df.copy()
     fc_df["recommended_model"] = False
     selectable_mask = _selectable_ok_mask(fc_df)
+    vetoed_groups = vetoed_groups or {}
 
     priority = []
     if preferred_group:
         priority.append(preferred_group)
+    if vetoed_groups and BLEND_MODEL_NAME not in priority:
+        # Path-screened blend is the safest fallback when a family is vetoed.
+        priority.append(BLEND_MODEL_NAME)
     priority.extend(
         g
         for g in [
@@ -922,12 +1209,18 @@ def _apply_recommended_model_flags(
         if g not in priority
     )
 
-    chosen_group = None
-    for model_group in priority:
-        ok_rows = fc_df[(fc_df["model_group"] == model_group) & selectable_mask]
-        if not ok_rows.empty:
-            chosen_group = model_group
-            break
+    def _pick(groups: List[str], skip_vetoed: bool) -> Optional[str]:
+        for model_group in groups:
+            if skip_vetoed and model_group in vetoed_groups:
+                continue
+            ok_rows = fc_df[(fc_df["model_group"] == model_group) & selectable_mask]
+            if not ok_rows.empty:
+                return model_group
+        return None
+
+    chosen_group = _pick(priority, skip_vetoed=True)
+    if chosen_group is None:
+        chosen_group = _pick(priority, skip_vetoed=False)
 
     if chosen_group is None:
         ok_any = fc_df[selectable_mask]
@@ -944,13 +1237,26 @@ def _apply_recommended_model_flags(
 def _apply_recommended_flags_all(
     all_forecasts: pd.DataFrame,
     model_choices: Dict[Tuple[str, str], dict],
+    vetoed_groups_by_sku: Optional[Dict[Tuple[str, str], Dict[str, str]]] = None,
 ) -> pd.DataFrame:
+    """Re-derive recommended flags across the collected library.
+
+    Must honor each SKU's forward-vetoed groups: this re-derivation runs AFTER
+    the per-SKU tasks, and without the veto map it silently re-promotes an
+    explosive family the task-level fallback had demoted (626_S_WS/D100 at the
+    2025-11 backtest cutoff republished a 2.5e11 SARIMAX path this way).
+    """
     all_forecasts = all_forecasts.copy()
     all_forecasts["recommended_model"] = False
+    vetoed_groups_by_sku = vetoed_groups_by_sku or {}
     for (prod, div), idx in all_forecasts.groupby(["product_id", "bu_id"]).groups.items():
         choice = model_choices.get(normalize_key(prod, div))
         preferred_group = _model_group_from_choice(choice)
-        flagged = _apply_recommended_model_flags(all_forecasts.loc[idx], preferred_group)
+        flagged = _apply_recommended_model_flags(
+            all_forecasts.loc[idx],
+            preferred_group,
+            vetoed_groups=vetoed_groups_by_sku.get(normalize_key(prod, div)),
+        )
         all_forecasts.loc[idx, "recommended_model"] = flagged["recommended_model"].values
     return all_forecasts
 
@@ -1051,7 +1357,11 @@ def _load_manual_order_overrides_sql(conn) -> Dict[Tuple[str, str], Tuple[Tuple[
     return overrides
 
 
-def load_orders_map(path: str, overrides_path: Optional[str] = None) -> Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]]:
+def load_orders_map(
+    path: str,
+    overrides_path: Optional[str] = None,
+    apply_overrides: bool = True,
+) -> Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]]:
     """Load per-SKU SARIMA orders from Excel."""
     df_orders = pd.read_excel(path)
     df_orders = validate_dataframe_contract(
@@ -1070,6 +1380,9 @@ def load_orders_map(path: str, overrides_path: Optional[str] = None) -> Dict[Tup
             continue
         orders_map[normalize_key(prod, div)] = (order, seas_order)
 
+    if not apply_overrides:
+        print("Manual order overrides IGNORED (--ignore-manual-overrides).")
+        return orders_map
     overrides = _load_manual_order_overrides(overrides_path or NOTES_FILE)
     if overrides:
         orders_map.update(overrides)
@@ -1077,7 +1390,12 @@ def load_orders_map(path: str, overrides_path: Optional[str] = None) -> Dict[Tup
     return orders_map
 
 
-def load_orders_map_sql(conn, run_id: str, overrides_path: Optional[str] = None) -> Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]]:
+def load_orders_map_sql(
+    conn,
+    run_id: str,
+    overrides_path: Optional[str] = None,
+    apply_overrides: bool = True,
+) -> Dict[Tuple[str, str], Tuple[Tuple[int, ...], Tuple[int, ...]]]:
     df_orders = pd.read_sql_query(
         """
         SELECT product_code AS "Product", bu_code AS "Division", chosen_order AS "Chosen_Order",
@@ -1106,6 +1424,9 @@ def load_orders_map_sql(conn, run_id: str, overrides_path: Optional[str] = None)
             continue
         orders_map[normalize_key(prod, div)] = (order, seas_order)
 
+    if not apply_overrides:
+        print("Manual order overrides IGNORED (--ignore-manual-overrides).")
+        return orders_map
     overrides = _load_manual_order_overrides_sql(conn)
     overrides_source = "sql"
     if not overrides and overrides_path:
@@ -3004,6 +3325,48 @@ def _seasonal_blend_bounds(
     return lower, upper
 
 
+def _seasonal_anchor(y_history: pd.Series, forecast_month, fallback_window: int = 12) -> Optional[float]:
+    """Anchor level for long-horizon damping: mean of same-calendar-month actuals
+    (up to last 3 occurrences), else the trailing-12 mean."""
+    y_clean = pd.Series(y_history).dropna().astype(float)
+    if y_clean.empty:
+        return None
+    try:
+        month_num = pd.Timestamp(forecast_month).month
+        idx = pd.to_datetime(y_clean.index, errors="coerce")
+        same_month = y_clean[idx.month == month_num].tail(3)
+        if not same_month.empty:
+            return float(same_month.mean())
+    except Exception:
+        pass
+    tail = y_clean.tail(fallback_window)
+    if tail.empty:
+        return None
+    return float(tail.mean())
+
+
+def _forward_vetoed_families(
+    fc_ok: pd.DataFrame,
+    y_history: pd.Series,
+) -> Dict[str, str]:
+    """Screen each family's full forward PATH (not per-point) against history.
+
+    Returns {family: reason} for vetoed families. If EVERY family would be
+    vetoed, returns {} (fail open) so the SKU never loses its blend entirely.
+    """
+    vetoed: Dict[str, str] = {}
+    families = sorted(fc_ok["family"].unique())
+    for family in families:
+        fam_df = fc_ok[fc_ok["family"] == family].sort_values("horizon")
+        path = pd.to_numeric(fam_df["forecast_value"], errors="coerce").tolist()
+        is_vetoed, reason = evaluate_forward_path(path, y_history)
+        if is_vetoed:
+            vetoed[family] = reason
+    if vetoed and len(vetoed) >= len(families):
+        return {}
+    return vetoed
+
+
 def _build_blended_softmax_forecast(
     fc_df: pd.DataFrame,
     product_id: str,
@@ -3015,9 +3378,11 @@ def _build_blended_softmax_forecast(
     sarimax_penalty: float = 1.0,
     bounds_mode: str = "legacy",
     tau_label: float = BLEND_SOFTMAX_TAU,
-) -> Tuple[pd.DataFrame, List[dict]]:
+    forward_veto: bool = False,
+    longh_damping: float = BLEND_LONGH_DAMPING_DEFAULT,
+) -> Tuple[pd.DataFrame, List[dict], Dict[str, str]]:
     if fc_df.empty:
-        return pd.DataFrame(), []
+        return pd.DataFrame(), [], {}
 
     family_by_group = {
         "baseline_sarima": "SARIMA",
@@ -3031,7 +3396,7 @@ def _build_blended_softmax_forecast(
     fc_ok = fc_df[fc_df["model_status"] == "ok"].copy()
     fc_ok = fc_ok[fc_ok["model_group"].isin(family_by_group)]
     if fc_ok.empty:
-        return pd.DataFrame(), []
+        return pd.DataFrame(), [], {}
 
     fc_ok["family"] = fc_ok["model_group"].map(family_by_group)
     fc_ok["horizon"] = fc_ok["horizon_months_ahead"].astype(int)
@@ -3048,9 +3413,27 @@ def _build_blended_softmax_forecast(
     }
     existing_keys = set(wape_lookup.keys())
 
+    vetoed_families: Dict[str, str] = {}
+    if forward_veto:
+        vetoed_families = _forward_vetoed_families(fc_ok, y_history)
+        for family, reason in vetoed_families.items():
+            weight_rows.append({
+                COL_PRODUCT: product_id,
+                COL_DIVISION: bu_id,
+                "Horizon": 0,
+                "Model_Family": family,
+                "WAPE": np.nan,
+                "Weight": 0.0,
+                "Tau": tau_label,
+                "Weight_Source": f"forward_veto:{reason}",
+            })
+
     blended_rows = []
     horizons = sorted(fc_ok["horizon"].unique())
-    families = sorted(fc_ok["family"].unique())
+    families = sorted(f for f in fc_ok["family"].unique() if f not in vetoed_families)
+    if not families:
+        families = sorted(fc_ok["family"].unique())
+        vetoed_families = {}
     legacy_bounds = _blend_forecast_bounds(y_history)
     for horizon in horizons:
         weights = weights_by_horizon.get(horizon)
@@ -3074,6 +3457,8 @@ def _build_blended_softmax_forecast(
 
         available: List[Tuple[str, float, float]] = []
         for family, weight in weights.items():
+            if family in vetoed_families:
+                continue
             fc_val = forecast_map.get((family, horizon))
             if fc_val is None or not np.isfinite(fc_val):
                 continue
@@ -3082,6 +3467,33 @@ def _build_blended_softmax_forecast(
             if fc_val < lower_bound or fc_val > upper_bound:
                 continue
             available.append((family, float(weight), float(fc_val)))
+
+        if not available and vetoed_families:
+            # Veto + bounds emptied this horizon. Relax the veto here rather
+            # than dropping the month (a skipped month silently renumbers the
+            # remaining horizons via cumcount downstream).
+            for family, weight in weights.items():
+                if family not in vetoed_families:
+                    continue
+                fc_val = forecast_map.get((family, horizon))
+                if fc_val is None or not np.isfinite(fc_val):
+                    continue
+                if not np.isfinite(weight) or weight < 0:
+                    continue
+                if fc_val < lower_bound or fc_val > upper_bound:
+                    continue
+                available.append((family, float(weight), float(fc_val)))
+            if available:
+                weight_rows.append({
+                    COL_PRODUCT: product_id,
+                    COL_DIVISION: bu_id,
+                    "Horizon": horizon,
+                    "Model_Family": "ALL",
+                    "WAPE": np.nan,
+                    "Weight": 1.0,
+                    "Tau": tau_label,
+                    "Weight_Source": "forward_veto_horizon_fallback",
+                })
 
         if not available:
             continue
@@ -3110,6 +3522,11 @@ def _build_blended_softmax_forecast(
                     "Tau": tau_label,
                     "Weight_Source": source,
                 })
+        if longh_damping > 0.0 and horizon >= BLEND_LONGH_START:
+            horizon_month = fc_ok.loc[fc_ok["horizon"] == horizon, "forecast_month"].iloc[0]
+            anchor = _seasonal_anchor(y_history, horizon_month)
+            if anchor is not None and np.isfinite(anchor):
+                total = (1.0 - longh_damping) * total + longh_damping * anchor
         blended_rows.append({
             "forecast_month": fc_ok.loc[fc_ok["horizon"] == horizon, "forecast_month"].iloc[0],
             "forecast_value": total,
@@ -3171,7 +3588,7 @@ def _build_blended_softmax_forecast(
 
     blended_df = pd.DataFrame(blended_rows)
     if blended_df.empty:
-        return pd.DataFrame(), weight_rows
+        return pd.DataFrame(), weight_rows, vetoed_families
 
     blended_df["product_id"] = product_id
     blended_df["bu_id"] = bu_id
@@ -3182,7 +3599,7 @@ def _build_blended_softmax_forecast(
         blended_df.groupby(["product_id", "model_group"]).cumcount() + 1
     )
     blended_df = _attach_status(_apply_forecast_floor(blended_df), "ok")
-    return blended_df, weight_rows
+    return blended_df, weight_rows, vetoed_families
 
 
 # ===========================
@@ -3259,6 +3676,12 @@ def _run_sku_forecast_task(task: dict) -> dict:
     blend_tau = float(blend_config.get("tau", BLEND_SOFTMAX_TAU))
     blend_weight_mode = str(blend_config.get("weight_mode", "horizon"))
     blend_bounds_mode = str(blend_config.get("bounds_mode", "legacy"))
+    blend_forward_veto = str(blend_config.get("forward_veto", "off")) == "on"
+    blend_weight_shrinkage = float(blend_config.get("weight_shrinkage", BLEND_WEIGHT_SHRINKAGE_DEFAULT))
+    blend_weight_floor = float(blend_config.get("weight_floor", BLEND_WEIGHT_FLOOR_DEFAULT))
+    blend_weight_cap = float(blend_config.get("weight_cap", BLEND_WEIGHT_CAP_DEFAULT))
+    bias_corrector_on = str(blend_config.get("bias_corrector", "off")) == "on"
+    blend_longh_damping = float(blend_config.get("longh_damping", BLEND_LONGH_DAMPING_DEFAULT))
 
     df_features = engineer_regressors(df_sku)
     y = df_features[COL_ACTUALS].astype(float)
@@ -3364,6 +3787,9 @@ def _run_sku_forecast_task(task: dict) -> dict:
         div,
         tau=blend_tau,
         weight_mode=blend_weight_mode,
+        weight_shrinkage=blend_weight_shrinkage,
+        weight_floor=blend_weight_floor,
+        weight_cap=blend_weight_cap,
     )
     weight_rows_used = []
     if weights_by_horizon or overall_weights:
@@ -3378,7 +3804,7 @@ def _run_sku_forecast_task(task: dict) -> dict:
             sarimax_penalty = min(1.0, BLEND_PARAM_CAP / sarimax_max_abs)
         else:
             sarimax_penalty = 1.0
-        blended_df, weight_rows_used = _build_blended_softmax_forecast(
+        blended_df, weight_rows_used, blend_vetoed_families = _build_blended_softmax_forecast(
             fc_df,
             prod,
             div,
@@ -3389,12 +3815,43 @@ def _run_sku_forecast_task(task: dict) -> dict:
             sarimax_penalty=sarimax_penalty,
             bounds_mode=blend_bounds_mode,
             tau_label=blend_tau,
+            forward_veto=blend_forward_veto,
+            longh_damping=blend_longh_damping,
         )
+        if not blended_df.empty and bias_corrector_on:
+            # Reconstruct the holdout blend WITHOUT vetoed families so the
+            # corrector measures the same blend that gets published.
+            blend_holdout = _blend_holdout_history(
+                holdout_ts_all, prod, div, weights_by_horizon, overall_weights,
+                excluded_families=blend_vetoed_families,
+            )
+            corrector_factor, corrector_reason = _bias_corrector_factor(blend_holdout)
+            if corrector_factor != 1.0:
+                blended_df["forecast_value"] = (
+                    pd.to_numeric(blended_df["forecast_value"], errors="coerce") * corrector_factor
+                )
+                blended_df["bias_corrector_factor"] = corrector_factor
+                weight_rows_used.append({
+                    COL_PRODUCT: prod,
+                    COL_DIVISION: div,
+                    "Horizon": 0,
+                    "Model_Family": "BIAS_CORRECTOR",
+                    "WAPE": np.nan,
+                    "Weight": corrector_factor,
+                    "Tau": blend_tau,
+                    "Weight_Source": f"bias_corrector:{corrector_reason}",
+                })
         if not blended_df.empty:
             fc_df = pd.concat([fc_df, blended_df], ignore_index=True)
 
     recommended_group = _model_group_from_choice(choice)
-    fc_df = _apply_recommended_model_flags(fc_df, recommended_group)
+    recommended_vetoed = _forward_vetoed_model_groups(fc_df, y) if blend_forward_veto else {}
+    if recommended_group and recommended_group in recommended_vetoed:
+        print(
+            f"[forward-veto] {prod}/{div}: recommended group '{recommended_group}' "
+            f"path vetoed ({recommended_vetoed[recommended_group]}); falling back."
+        )
+    fc_df = _apply_recommended_model_flags(fc_df, recommended_group, vetoed_groups=recommended_vetoed)
     fallback_used = None
     if recommended_group:
         preferred_selected = (
@@ -3433,6 +3890,7 @@ def _run_sku_forecast_task(task: dict) -> dict:
         "message": status_msg,
         "fc_df": fc_df,
         "weight_rows": weight_rows_used,
+        "vetoed_groups": recommended_vetoed,
         "total_skus": total_skus,
     }
 
@@ -3447,16 +3905,31 @@ def main():
         "tau": float(getattr(args, "blend_tau", BLEND_SOFTMAX_TAU) or BLEND_SOFTMAX_TAU),
         "weight_mode": str(getattr(args, "blend_weight_mode", "horizon") or "horizon"),
         "bounds_mode": str(getattr(args, "blend_bounds", "legacy") or "legacy"),
+        "forward_veto": str(getattr(args, "forward_veto", "off") or "off"),
+        "weight_shrinkage": float(getattr(args, "blend_weight_shrinkage", BLEND_WEIGHT_SHRINKAGE_DEFAULT) or 0.0),
+        "weight_floor": float(getattr(args, "blend_weight_floor", BLEND_WEIGHT_FLOOR_DEFAULT) or 0.0),
+        "weight_cap": float(getattr(args, "blend_weight_cap", BLEND_WEIGHT_CAP_DEFAULT) or 1.0),
+        "bias_corrector": str(getattr(args, "bias_corrector", "off") or "off"),
+        "longh_damping": float(getattr(args, "blend_longh_damping", BLEND_LONGH_DAMPING_DEFAULT) or 0.0),
     }
     if (
         blend_config["tau"] != BLEND_SOFTMAX_TAU
         or blend_config["weight_mode"] != "horizon"
         or blend_config["bounds_mode"] != "legacy"
+        or blend_config["forward_veto"] != "off"
+        or blend_config["weight_shrinkage"] != 0.0
+        or blend_config["weight_floor"] != 0.0
+        or blend_config["weight_cap"] != 1.0
+        or blend_config["bias_corrector"] != "off"
+        or blend_config["longh_damping"] != 0.0
     ):
         print(
             "Blend config override: "
             f"tau={blend_config['tau']}, weight_mode={blend_config['weight_mode']}, "
-            f"bounds={blend_config['bounds_mode']}"
+            f"bounds={blend_config['bounds_mode']}, forward_veto={blend_config['forward_veto']}, "
+            f"shrinkage={blend_config['weight_shrinkage']}, floor={blend_config['weight_floor']}, "
+            f"cap={blend_config['weight_cap']}, bias_corrector={blend_config['bias_corrector']}, "
+            f"longh_damping={blend_config['longh_damping']}"
         )
     if args.model_summary_file and not Path(args.model_summary_file).exists():
         raise FileNotFoundError(f"--model-summary-file not found: {args.model_summary_file}")
@@ -3652,7 +4125,12 @@ def main():
                 model_choices = load_model_choices(args.model_summary_file)
             else:
                 model_choices = load_model_choices_sql(sql_conn, sql_run_id)
-            orders_map = load_orders_map_sql(sql_conn, sql_run_id, overrides_path=notes_file)
+            orders_map = load_orders_map_sql(
+                sql_conn,
+                sql_run_id,
+                overrides_path=notes_file,
+                apply_overrides=not getattr(args, "ignore_manual_overrides", False),
+            )
             if not args.disable_salesforce:
                 catalog = _load_product_catalog_sql(sql_conn)
                 pipeline_all = _load_pipeline_snapshots_sql(sql_conn, as_of_month=args.as_of_month)
@@ -3688,7 +4166,11 @@ def main():
             model_choices = load_model_choices(args.model_summary_file)
         else:
             model_choices = load_model_choices(summary_file)
-        orders_map = load_orders_map(order_file, overrides_path=notes_file)
+        orders_map = load_orders_map(
+            order_file,
+            overrides_path=notes_file,
+            apply_overrides=not getattr(args, "ignore_manual_overrides", False),
+        )
         if not args.disable_salesforce:
             catalog = pd.read_excel(product_catalog_file)
             if PIPELINE_FILES:
@@ -3713,6 +4195,8 @@ def main():
         FORECAST_INPUT_CONTRACT,
         source_name=f"{source_used}_actuals",
     )
+    if getattr(args, "mask_stale_bookings", False):
+        df_all = mask_stale_bookings(df_all)
     transition_metrics = {}
     transition_blended_pairs: set[tuple[str, str]] = set()
     if source_used == "sql":
@@ -3742,6 +4226,7 @@ def main():
         target_name="all_products_actuals_and_bookings_revised.xlsx",
     ) if args.write_mode in {"excel", "both"} else None
     blend_weight_rows_all = []
+    vetoed_groups_by_sku: Dict[Tuple[str, str], Dict[str, str]] = {}
     df_all[COL_DATE] = pd.to_datetime(df_all[COL_DATE])
     df_all = df_all.sort_values([COL_PRODUCT, COL_DIVISION, COL_DATE])
 
@@ -3951,6 +4436,8 @@ def main():
         fc_df = result["fc_df"]
         if result.get("weight_rows"):
             blend_weight_rows_all.extend(result["weight_rows"])
+        if result.get("vetoed_groups"):
+            vetoed_groups_by_sku[normalize_key(result["prod"], result["div"])] = result["vetoed_groups"]
         results_rows.append(fc_df)
         print(f"  {result['message']}")
 
@@ -3981,7 +4468,7 @@ def main():
         return 0
 
     all_forecasts = pd.concat(results_rows, axis=0, ignore_index=True)
-    all_forecasts = _apply_recommended_flags_all(all_forecasts, model_choices)
+    all_forecasts = _apply_recommended_flags_all(all_forecasts, model_choices, vetoed_groups_by_sku)
     selectable_mask = _selectable_ok_mask(all_forecasts)
     if OUTPUT_ONLY_WINNING_AND_BLEND and "recommended_model" in all_forecasts.columns:
         all_forecasts = all_forecasts[

@@ -44,13 +44,17 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--max-workers", type=int, default=None, help="Max worker processes for parallel SKU/candidate stages.")
     ap.add_argument(
         "--model-config",
-        choices=["legacy", "adaptive_bucket"],
-        default="adaptive_bucket",
+        choices=["legacy", "adaptive_bucket", "adaptive_bucket_guarded"],
+        default="adaptive_bucket_guarded",
         help=(
-            "Forecast model configuration. 'adaptive_bucket' (new production default, validated "
-            "by the 2026-06 campaign: pooled WAPE -11.1%) injects --diff-policy adaptive into "
-            "stage 1 and --blend-weight-mode bucket into stage 3. 'legacy' reproduces pre-2026-06 "
-            "behavior (fixed d=1,D=1 grid + per-horizon blend) and is the one-command rollback."
+            "Forecast model configuration. 'adaptive_bucket_guarded' (production default, "
+            "promoted 2026-07; validated at cutoffs 2025-05/08/11 vs adaptive_bucket: WAPE "
+            "45.03/55.89/78.12 vs 46.80/55.00/79.78, spike metric better everywhere) = "
+            "adaptive diff + bucket blend + forward-plausibility veto (stage-1 orders, stage-3 "
+            "blend constituents AND the recommended-model path) + blend-weight shrinkage 0.3 / "
+            "floor 0.05 / cap 0.60; it makes the manual SARIMA order overrides redundant. "
+            "'adaptive_bucket' (2026-06 config) is the first rollback; 'legacy' reproduces "
+            "pre-2026-06 behavior (fixed d=1,D=1 grid + per-horizon blend)."
         ),
     )
     ap.add_argument("--run-id", default=None, help="Optional explicit run_id. Default generates RUN_YYYYMMDD_HHMMSSZ.")
@@ -188,15 +192,37 @@ def _campaign_stage_flags(model_config: str, stage: str) -> list[str]:
     The smooth-transition contract: 'legacy' returns [] for every stage, so the
     pipeline reproduces pre-2026-06 behavior exactly. 'adaptive_bucket' injects
     --diff-policy adaptive into stage 1 and --blend-weight-mode bucket into stage 3
-    (the validated cand_adapt_bucket config). Stage-2 parallelism is the engine's
+    (the validated cand_adapt_bucket config). 'adaptive_bucket_guarded' layers the
+    2026-07 guard set on top; it must pass the Run A / Run B as-of backtest
+    protocol before becoming the default. Stage-2 parallelism is the engine's
     own default and is intentionally NOT flag-gated here.
     """
-    if model_config != "adaptive_bucket":
-        return []
-    return {
-        "order_selector": ["--diff-policy", "adaptive"],
-        "run_forecasts": ["--blend-weight-mode", "bucket"],
-    }.get(stage, [])
+    if model_config == "adaptive_bucket":
+        return {
+            "order_selector": ["--diff-policy", "adaptive"],
+            "run_forecasts": ["--blend-weight-mode", "bucket"],
+        }.get(stage, [])
+    if model_config == "adaptive_bucket_guarded":
+        # The validated guardV set (2026-07 campaign): forward veto + blend-weight
+        # robustness only. The bias corrector, streak-relaxed gate, and pre-2023
+        # bookings mask were tested and EXCLUDED: the mask drops whole pre-2023
+        # rows from exog fits (+0.9pp WAPE, D200 +11pp at the 2025-08 cutoff) and
+        # the corrector amplifies turning-point misses; both remain available as
+        # stage flags for future redesigned arms.
+        return {
+            "order_selector": [
+                "--diff-policy", "adaptive",
+                "--forward-veto", "on",
+            ],
+            "run_forecasts": [
+                "--blend-weight-mode", "bucket",
+                "--forward-veto", "on",
+                "--blend-weight-shrinkage", "0.3",
+                "--blend-weight-floor", "0.05",
+                "--blend-weight-cap", "0.60",
+            ],
+        }.get(stage, [])
+    return []
 
 
 def _sql_args(args: argparse.Namespace) -> list[str]:
@@ -541,6 +567,7 @@ def main() -> int:
             cmd_multi += ["--sku-pairs", args.sku_pairs]
         if args.max_workers is not None:
             cmd_multi += ["--max-workers", str(args.max_workers)]
+        cmd_multi += _campaign_stage_flags(args.model_config, "multi_sku_engine")
         _run(cmd_multi)
         multi_run_dir = _latest_stage_run_dir("run_multi_sku_engine")
         stage_run_dirs["multi_sku_engine"] = multi_run_dir

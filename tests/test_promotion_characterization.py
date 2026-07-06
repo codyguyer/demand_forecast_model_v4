@@ -28,11 +28,13 @@ from scripts.run_full_pipeline_sql import _campaign_stage_flags, parse_args
 
 
 class TestModelConfigActivation(unittest.TestCase):
-    def test_default_is_adaptive_bucket(self) -> None:
+    def test_default_is_adaptive_bucket_guarded(self) -> None:
+        # Promoted 2026-07 (forward-guards campaign); adaptive_bucket remains
+        # the first rollback and legacy the full rollback.
         argv = sys.argv
         try:
             sys.argv = ["run_full_pipeline_sql.py"]
-            self.assertEqual(parse_args().model_config, "adaptive_bucket")
+            self.assertEqual(parse_args().model_config, "adaptive_bucket_guarded")
         finally:
             sys.argv = argv
 
