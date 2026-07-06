@@ -67,3 +67,10 @@ Promote **guardV** as the guarded config (`adaptive_bucket_guarded` = adaptive +
 2. Update `adaptive_bucket_guarded` injection to the guardV flag set (drop corrector/relax/mask from it).
 3. Tune `--blend-longh-damping` (0.2/0.3/0.4) on 2025-05/08, holdout 2025-11 — separate arm, not blocking.
 4. Promotion to prod mirrors the cand_adapt_bucket playbook (feature branch on prod, golden verification, phase-6 signoff) and requires Cody's go.
+
+## Prod promotion record (2026-07-05)
+
+- Branch `feature/promote-forward-guards-202607` (47333a3) on top of the operating branch; default `--model-config` = `adaptive_bucket_guarded` in prod AND dev; characterization tests updated.
+- Override table backed up (32 rows, `data/processed/analysis/sarima_overrides_backup_2026-07-05.csv`). Deletion deferred until the first guarded LIVE cycle run passes; overrides are inert under the veto (guardW).
+- Shadow verification run `RUN_20260706_002154Z` (existing SQL inputs, forecast load to fact_forecast_monthly_test): 3,288 rows / 261 SKUs; watch-list paths all sane (225 ≈ 383-463, 255 ≈ 92-129, QC1 ≈ 11-16, 626_S_WS ≈ 54-123, SS Kennels ≈ $355-488K vs the old $1.31M artifact). Stage-1 veto checked 268/270 SKUs and replaced 9 explosive winners (incl. 9A698001/D200 at 3e27x and G7/D200 at 1.2e18x history — SKUs with NO manual overrides), 1 fail-open. VERIFICATION PASS.
+- Remaining: first live cycle run under the guarded default, then delete the 29 workbook overrides + archive the workbook; GitHub push per repo convention; fresh-cutoff holdout check (2026-01) when actuals close.
