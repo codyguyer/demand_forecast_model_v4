@@ -8,16 +8,22 @@ Think of this repo like an intersection for forecast-pipeline work.
 
 ## Start Here
 
-Read [Forecast Model Workflow.md](c:/Users/cguyer/OneDrive - Midmark Corporation/Documents/Sales Ops/Demand Planning Projects/Python Modeling/demand_forecast_prototype_v4/Forecast Model Workflow.md) before deeper work in this repo.
+Read `Forecast Model Workflow.md` (in this repo root) before deeper work in this repo.
 
 ## Which Road To Take
 
+- **Run the pipeline (full run, inputs-only, or a forecast phase 1/2/3):**
+  - Use ONE orchestrator: `python -u scripts/run_v4.py --mode {full|inputs|phase1|phase2|phase3}`
+    (streams live + prints `OPS_STATUS_JSON`; no Monitor tool needed). See
+    `.agents/skills/v4-pipeline/SKILL.md` at the Sales Ops root for the runbook + guardrails.
+  - Fast smoke (no Excel, no prod write): `run_v4.py --mode full -- --sku-pairs 204:D100,224:D100 --skip-essbase-refresh --forecast-target-table test`.
+  - Guardrails: no outer retry; `--actuals-mode replace_all` needs `--yes`; test writes use `--forecast-target-table test`; Excel is asserted-absent only for Essbase stages.
 - Forecast accuracy, model selection, validation, or architecture review:
   - Read `Forecast Model Workflow.md`
   - Then use `skills/forecast-architecture-review/SKILL.md`
 - Production pipeline behavior, stage contracts, loaders, run commands, or SQL-backed workflow questions:
   - Read `Forecast Model Workflow.md`
-  - Then inspect `scripts/`, `src/demand_forecast/`, and `docs/projects/active/`
+  - Then inspect `scripts/run_v4.py`, `scripts/`, `src/demand_forecast/`, and `docs/projects/active/`
 - Automated planning sheet (Excel generate/refresh) work:
   - Move to `Demand Planning Projects/Automated Planning Sheets/` and read its `README.md`
   - Run `/planning-sheet-generate` (fresh build) or `/planning-sheet-refresh` (in-place patch)
