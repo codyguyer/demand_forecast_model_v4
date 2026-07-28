@@ -223,6 +223,12 @@ def main() -> int:
     parser.add_argument("--workbook", help="Path to workbook. Defaults to first .xlsx in script folder.")
     parser.add_argument("--username", default="cguyer", help="Essbase username.")
     parser.add_argument("--password", default=os.getenv("ESSBASE_PASSWORD"), help="Essbase password.")
+    parser.add_argument(
+        "--workbook-password",
+        default=None,
+        help="Password for opening a password-protected workbook (also passed as the "
+        "write-reservation password). Optional; harmless if the workbook is unprotected.",
+    )
     parser.add_argument("--dialog-seconds", type=int, default=120, help="Seconds to listen for login dialog.")
     parser.add_argument("--refresh-timeout", type=int, default=300, help="Max seconds per sheet refresh.")
     parser.add_argument(
@@ -235,6 +241,13 @@ def main() -> int:
         "--sheet-prefix",
         default="Essbase_raw_data",
         help="Refresh sheets whose names start with this prefix.",
+    )
+    parser.add_argument(
+        "--exclude-sheets",
+        default="",
+        help="Comma-separated sheet names to NEVER Smart View-refresh (e.g. "
+        "formula-only sheets that carry stale ad-hoc grid metadata — refreshing "
+        "those re-renders the stored grid and destroys typed rows/formulas).",
     )
     args = parser.parse_args()
 
@@ -261,7 +274,25 @@ def main() -> int:
         excel.Interactive = False
         excel.WindowState = -4140  # minimized
 
-        wb = excel.Workbooks.Open(str(workbook_path), 0, False)
+        if args.workbook_password:
+            # Password unlocks open-protection; WriteResPassword unlocks a
+            # "password to modify" reservation. Both are ignored by Excel when
+            # the workbook has no protection, so passing them is always safe.
+            # POSITIONAL args on purpose: with pywin32 late-bound dispatch the
+            # named Password/WriteResPassword kwargs get mangled and Excel
+            # prompts (hanging the refresh) — positional passes reliably under
+            # both bindings. Open(FileName, UpdateLinks, ReadOnly, Format,
+            # Password, WriteResPassword).
+            wb = excel.Workbooks.Open(
+                str(workbook_path),
+                0,
+                False,
+                None,
+                args.workbook_password,
+                args.workbook_password,
+            )
+        else:
+            wb = excel.Workbooks.Open(str(workbook_path), 0, False)
         time.sleep(3)
 
         target_sheets = [s for s in wb.Worksheets if s.Name.startswith(args.sheet_prefix)]
@@ -270,6 +301,16 @@ def main() -> int:
             # canonical Essbase_raw_data* naming. In that case refresh every worksheet
             # instead of silently falling back to only the first tab.
             target_sheets = list(wb.Worksheets)
+        excluded = {
+            name.strip().lower()
+            for name in args.exclude_sheets.split(",")
+            if name.strip()
+        }
+        if excluded:
+            skipped = [s.Name for s in target_sheets if s.Name.strip().lower() in excluded]
+            target_sheets = [s for s in target_sheets if s.Name.strip().lower() not in excluded]
+            for name in skipped:
+                print(f"Skipping excluded sheet: {name}")
 
         excel_hwnd = int(excel.Hwnd)
         try:
