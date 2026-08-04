@@ -14,6 +14,14 @@ DEFAULT_INPUT_DIR = REPO_ROOT / "data" / "raw" / "salesforce" / "Closed Opportun
 DEFAULT_OUTPUT_FILE = REPO_ROOT / "data" / "raw" / "salesforce" / "closed_opportunities_allBUs.xlsx"
 EXPECTED_BUSINESS_UNITS = ("dental", "medical", "vet")
 
+REQUIRED_COLUMNS = ("Stage", "Created Date", "Close Date")
+PRODUCT_KEY_COLUMNS = ("Product Code", "Product Family", "Product Sub Family", "Product Category")
+TRUNCATION_MARKERS = ("exported the first", "you've reached the limit")
+EXPORT_FORMAT_HINT = (
+    "Re-export the report from Salesforce with Export -> Details Only (format .xlsx), "
+    "overwrite this file, and rerun."
+)
+
 
 class _FirstHtmlTableParser(HTMLParser):
     """Extract first HTML table from Salesforce-exported .xls files."""
@@ -87,6 +95,45 @@ def read_closed_file(path: Path) -> pd.DataFrame:
     raise ValueError(f"Unsupported file extension: {path.name}")
 
 
+def _find_truncation_marker(df: pd.DataFrame) -> str | None:
+    probe = pd.concat([df.head(25), df.tail(10)])
+    for value in probe.to_numpy().ravel():
+        if isinstance(value, str):
+            lowered = value.lower()
+            for marker in TRUNCATION_MARKERS:
+                if marker in lowered:
+                    return value.strip()
+    return None
+
+
+def validate_closed_frame(df: pd.DataFrame, path: Path) -> None:
+    """Fail loudly on unusable Salesforce exports instead of passing junk downstream.
+
+    A Lightning 'Formatted Report' export buries the header under a title block
+    (all columns parse as 'Unnamed: N') and truncates at 15,000 rows.
+    """
+    marker = _find_truncation_marker(df)
+    if marker is not None:
+        raise RuntimeError(
+            f"{path.name}: row-limit warning found in the export ({marker!r}). This is a "
+            f"Lightning 'Formatted Report' export, which truncates at 15,000 rows and buries "
+            f"the header under a title block -- the data is incomplete and unusable. "
+            f"{EXPORT_FORMAT_HINT}"
+        )
+    missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
+    if missing:
+        raise RuntimeError(
+            f"{path.name}: missing required column(s) {missing}. Columns parsed: "
+            f"{list(df.columns)[:12]}. An all-'Unnamed' header means the export's header row "
+            f"is not row 0 (Lightning 'Formatted Report' layout). {EXPORT_FORMAT_HINT}"
+        )
+    if not any(col in df.columns for col in PRODUCT_KEY_COLUMNS):
+        raise RuntimeError(
+            f"{path.name}: none of the product key columns {PRODUCT_KEY_COLUMNS} are present, "
+            f"so downstream BU matching would drop every row. {EXPORT_FORMAT_HINT}"
+        )
+
+
 def infer_bu_from_name(path: Path) -> str | None:
     name = path.stem.lower()
     for bu in EXPECTED_BUSINESS_UNITS:
@@ -122,6 +169,7 @@ def combine_files(files: List[Path]) -> tuple[pd.DataFrame, Dict[str, int]]:
     for file_path in files:
         df = read_closed_file(file_path)
         df = df.rename(columns=lambda col: col.strip() if isinstance(col, str) else col)
+        validate_closed_frame(df, file_path)
         rowcounts[file_path.name] = len(df)
         frames.append(df)
     if not frames:

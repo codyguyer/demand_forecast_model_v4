@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -81,7 +82,13 @@ def f(v):
     if isinstance(is_na, bool) and is_na:
         return None
     try:
-        return float(v)
+        out = float(v)
+        if not math.isfinite(out):
+            return None
+        # SQL DECIMAL(28,10) supports up to 18 integer digits.
+        if abs(out) >= 1e18:
+            return None
+        return out
     except Exception:
         return None
 
@@ -209,6 +216,21 @@ def _missing_examples(missing: set[tuple[str, str]], limit: int = 10) -> str:
     return preview
 
 
+def _out_of_range(v) -> bool:
+    """True when a present numeric value cannot be stored in DECIMAL(28,10)."""
+    try:
+        is_na = pd.isna(v)
+    except Exception:
+        is_na = False
+    if isinstance(is_na, bool) and is_na:
+        return False
+    try:
+        out = float(v)
+    except Exception:
+        return False
+    return not math.isfinite(out) or abs(out) >= 1e18
+
+
 def _build_forecast_row(ix: int, r: pd.Series, *, run_id: str, source_name: str) -> Optional[tuple]:
     p = s(r.get("product_id"))
     u = s(r.get("bu_id"))
@@ -272,10 +294,29 @@ def main() -> int:
         raise ValueError(f"No rows in forecast payload: {source_label}")
 
     rows = []
+    sanitized_ci_count = 0
+    bad_forecast_values = []
     for ix, r in df.iterrows():
         row = _build_forecast_row(ix, r, run_id=args.run_id, source_name=source_name)
-        if row is not None:
-            rows.append(row)
+        if row is None:
+            continue
+        if _out_of_range(r.get("forecast_value")):
+            bad_forecast_values.append(
+                f"{row[0]}:{row[1]} {r.get('forecast_month')} {row[3]} = {r.get('forecast_value')}"
+            )
+        sanitized_ci_count += sum(1 for c in ("lower_ci", "upper_ci") if _out_of_range(r.get(c)))
+        rows.append(row)
+    if bad_forecast_values:
+        sample = "; ".join(bad_forecast_values[:10])
+        if len(bad_forecast_values) > 10:
+            sample += f"; ... (+{len(bad_forecast_values) - 10} more)"
+        raise ValueError(
+            f"{len(bad_forecast_values)} forecast_value(s) exceed DECIMAL(28,10) range "
+            f"(non-finite or abs >= 1e18) and would load as NULL. Refusing to load. "
+            f"Offenders: {sample}"
+        )
+    if sanitized_ci_count:
+        print(f"WARNING: {sanitized_ci_count} lower_ci/upper_ci value(s) exceed DECIMAL(28,10) range; loading as NULL.")
     forecast_pairs = {(row[0], row[1]) for row in rows}
 
     target_table = _resolve_target_table(args.run_id, args.target_table)

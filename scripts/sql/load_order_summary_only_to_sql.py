@@ -1,6 +1,7 @@
 import argparse
 import ast
 import json
+import math
 import re
 import uuid
 from pathlib import Path
@@ -79,7 +80,13 @@ def f(v):
     if isinstance(is_na, bool) and is_na:
         return None
     try:
-        return float(v)
+        out = float(v)
+        if not math.isfinite(out):
+            return None
+        # SQL DECIMAL(28,10) supports up to 18 integer digits.
+        if abs(out) >= 1e18:
+            return None
+        return out
     except Exception:
         return None
 

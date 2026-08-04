@@ -183,6 +183,14 @@ def parse_args() -> argparse.Namespace:
             "or 'test' (fact_forecast_monthly_test) for shadow/validation runs."
         ),
     )
+    ap.add_argument(
+        "--skip-upload-csv-export",
+        action="store_true",
+        help=(
+            "Skip the final export of dbo.vw_forecast_upload_monthly to "
+            "data/processed/forecast_upload_monthly.csv (runs only for prod-target runs)."
+        ),
+    )
     return ap.parse_args()
 
 
@@ -503,6 +511,16 @@ def main() -> int:
 
     def _refresh_salesforce() -> None:
         _run(_build_salesforce_refresh_cmd(args, sql_args))
+
+    def _export_upload_csv() -> None:
+        _run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.sql.export_forecast_upload_csv",
+                *sql_args,
+            ]
+        )
 
     # Stage 1: order selector (reads SQL/excel based on --data-source, outputs workbook).
     def _stage1() -> None:
@@ -855,6 +873,20 @@ def main() -> int:
         _run_stage(args, run_id, "order_selector", _stage1, subset_key_count=subset_count)
         _run_stage(args, run_id, "multi_sku_engine", _stage2, subset_key_count=subset_count)
         _run_stage(args, run_id, "run_forecasts", _stage3, subset_key_count=subset_count)
+        if args.forecast_target_table == "prod" and not args.skip_upload_csv_export:
+            _run_stage(
+                args,
+                run_id,
+                "export_forecast_upload_csv",
+                _export_upload_csv,
+                subset_key_count=subset_count,
+            )
+        elif args.forecast_target_table != "prod":
+            logging.warning(
+                "SKIPPING export_forecast_upload_csv -- forecast target table is "
+                "'%s', so the upload view has no new rows for this run",
+                args.forecast_target_table,
+            )
     except Exception as exc:
         stage_error = exc
     stage_rows = []

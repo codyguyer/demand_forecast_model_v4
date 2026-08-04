@@ -260,8 +260,15 @@ def load_closed_opportunities_sql(conn, reference: Dict[str, Dict[str, str]], ma
 
 def _prepare_closed_features(df: pd.DataFrame, reference: Dict[str, Dict[str, str]], max_month: pd.Timestamp) -> pd.DataFrame:
     df = df.rename(columns=lambda col: col.strip() if isinstance(col, str) else col)
-    if "Stage" in df.columns:
-        df = df[df["Stage"].isin([CLOSED_WON_STAGE, CLOSED_LOST_STAGE])].copy()
+    missing = [col for col in ("Stage", "Created Date", "Close Date") if col not in df.columns]
+    if missing:
+        raise ValueError(
+            f"Closed-opportunities input is missing required column(s) {missing}; columns "
+            f"present: {list(df.columns)[:12]}. This usually means the Salesforce export is a "
+            "Lightning 'Formatted Report' (header not on row 0, truncated at 15,000 rows) "
+            "instead of 'Details Only' -- re-export and rerun."
+        )
+    df = df[df["Stage"].isin([CLOSED_WON_STAGE, CLOSED_LOST_STAGE])].copy()
     reverse_reference = build_reverse_reference(reference)
     df = attach_group_keys_closed(df, reverse_reference)
     df = df.dropna(subset=["group_key", "BU"])

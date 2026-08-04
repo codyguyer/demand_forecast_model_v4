@@ -20,3 +20,4 @@ data/processed/parity_tests/
 data/processed/*_result.json
 data/processed/*_dry_run.json
 data/raw/salesforce/Open Pipeline History.zip
+logs/
