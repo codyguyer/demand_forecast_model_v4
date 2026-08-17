@@ -21,3 +21,6 @@ data/processed/*_result.json
 data/processed/*_dry_run.json
 data/raw/salesforce/Open Pipeline History.zip
 logs/
+
+# diagnostics data extracts stay local (repo policy: data files untracked)
+diagnostics/*/data/*.parquet
