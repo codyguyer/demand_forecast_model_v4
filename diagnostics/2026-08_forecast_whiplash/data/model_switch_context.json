@@ -1,0 +1,7 @@
+{
+  "sku_snapshot_pairs": 1287,
+  "switches": 100,
+  "switch_rate": 0.0777000777000777,
+  "median_abs_revision_when_switched": 0.29824562563157886,
+  "median_abs_revision_when_stayed": 0.15226033112081497
+}

@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Forecast Whiplash Review - Mar-Aug 2026 - story briefing</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --navy: #0E2A47;
+    --navy-deep: #0a1f36;
+    --mm-blue: #236192;
+    --sky: #4FB6E0;
+    --sky-light: #8FD0EC;
+    --coral: #DF4661;
+    --plum: #8A1B61;
+    --orange: #FF8200;
+    --teal: #00A499;
+    --teal-dark: #1F9D8E;
+    --gold: #F2A93B;
+    --ink: #1a2230;
+    --muted: #5b6b80;
+    --line: #e3e8ef;
+    --bg: #f5f8fb;
+    --card: #ffffff;
+    --good: #00A499;
+    --bad: #DF4661;
+    --mm-light-blue: var(--sky);
+    --mm-orange: var(--orange);
+    --shadow-sm: 0 1px 2px rgba(14,42,71,.06), 0 1px 3px rgba(14,42,71,.04);
+    --shadow-md: 0 4px 12px rgba(14,42,71,.08), 0 2px 4px rgba(14,42,71,.05);
+    --shadow-lg: 0 14px 40px rgba(14,42,71,.12), 0 4px 12px rgba(14,42,71,.06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: 'Century Gothic', 'Apple Gothic', 'AppleGothic', 'URW Gothic', 'Avant Garde', 'Segoe UI', Arial, sans-serif;
+    background:
+      radial-gradient(1200px 600px at 90% -10%, rgba(79,182,224,.18), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(0,164,153,.12), transparent 60%),
+      var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.48;
+    min-height: 100vh;
+  }
+  .container { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  .header {
+    background: linear-gradient(135deg, var(--navy) 0%, var(--navy-deep) 100%);
+    color: #fff;
+    border-radius: 18px;
+    padding: 32px 36px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: var(--shadow-lg);
+  }
+  .header::before {
+    content: '';
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(400px 200px at 100% 0%, rgba(79,182,224,.25), transparent 70%),
+      radial-gradient(300px 200px at 0% 100%, rgba(223,70,97,.15), transparent 70%);
+    pointer-events: none;
+  }
+  .header-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; position: relative; z-index: 1; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
+  .logo {
+    width: 44px; height: 44px;
+    background: linear-gradient(135deg, var(--coral), #b51b32);
+    border-radius: 10px;
+    display: grid; place-items: center;
+    font-weight: 900; font-size: 22px;
+    box-shadow: 0 4px 14px rgba(223,70,97,.4);
+  }
+  .brand-text { line-height: 1.15; }
+  .brand-text .name, .wordmark { font-weight: 700; font-size: 18px; letter-spacing: .5px; text-transform: lowercase; }
+  .brand-text .sub { font-size: 12px; opacity: .75; letter-spacing: 1.4px; text-transform: uppercase; }
+  .header h1, h1 {
+    font-size: clamp(28px, 4vw, 40px);
+    font-weight: 700;
+    margin: 14px 0 4px;
+    letter-spacing: -.5px;
+    line-height: 1.1;
+    position: relative; z-index: 1;
+  }
+  .header h1 .accent, h1 .accent { color: var(--sky-light); display: block; font-weight: 400; font-size: 1em; margin-top: 2px; }
+  .meta {
+    font-size: 13px; color: rgba(255,255,255,.72);
+    margin-top: 12px;
+    display: flex; gap: 18px; flex-wrap: wrap;
+    position: relative; z-index: 1;
+  }
+  .meta strong { color: #fff; font-weight: 600; }
+  .pill {
+    background: linear-gradient(135deg, #6b1d4e, var(--plum));
+    color: #fff;
+    padding: 12px 18px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 14px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 4px 14px rgba(138,27,97,.35);
+  }
+  .pill .icon { font-size: 18px; }
+
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; gap: 6px;
+    background: rgba(245,248,251,.86); backdrop-filter: blur(10px);
+    padding: 10px; margin: 18px 0 0;
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  nav a {
+    color: var(--muted); text-decoration: none;
+    padding: 8px 12px; border-radius: 9px;
+    font-size: 12px; font-weight: 700; letter-spacing: .2px;
+    transition: all .2s ease;
+  }
+  nav a:hover, nav a.active { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+
+  .big-picture {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 22px 28px;
+    margin-top: 22px;
+    display: flex; gap: 22px; align-items: center;
+    border-left: 5px solid var(--sky);
+    box-shadow: var(--shadow-md);
+  }
+  .big-picture .icon-box {
+    width: 56px; height: 56px;
+    background: linear-gradient(135deg, var(--sky), var(--teal));
+    border-radius: 14px;
+    display: grid; place-items: center;
+    color: #fff;
+    flex-shrink: 0;
+    box-shadow: 0 4px 14px rgba(79,182,224,.35);
+  }
+  .big-picture h3 { margin: 0 0 4px; color: var(--navy); font-size: 14px; letter-spacing: 2px; text-transform: uppercase; font-weight: 700; }
+  .big-picture p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
+
+  section { margin-top: 24px; }
+  .panel, .card {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 26px;
+    box-shadow: var(--shadow-md);
+    border: 1px solid rgba(227,232,239,.9);
+    position: relative;
+    overflow: hidden;
+  }
+  .panel.accent { border-left: 5px solid var(--sky); }
+  .panel::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; height: 3px;
+    background: linear-gradient(90deg, var(--sky), var(--teal), var(--orange));
+    opacity: 0;
+    transition: opacity .25s ease;
+  }
+  .panel:hover::before { opacity: 1; }
+  .panel h2, .card-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--navy);
+    letter-spacing: 1.8px;
+    text-transform: uppercase;
+    margin: 0 0 4px;
+  }
+  .panel h3 {
+    color: var(--navy); font-size: 12px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1.4px; margin: 20px 0 10px;
+  }
+  .panel p { font-size: 14px; color: var(--ink); margin: 8px 0; }
+  .panel p.small, .card-subtitle { font-size: 12px; color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
+
+  .takeaway, .recommend, .warn, .insight {
+    border-radius: 10px;
+    padding: 15px 17px;
+    margin-top: 16px;
+    display: block;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .takeaway {
+    background: linear-gradient(135deg, rgba(79,182,224,.08), rgba(0,164,153,.06));
+    border-left: 3px solid var(--sky);
+  }
+  .recommend {
+    background: linear-gradient(135deg, rgba(0,164,153,.09), rgba(79,182,224,.05));
+    border-left: 3px solid var(--teal);
+  }
+  .warn {
+    background: linear-gradient(135deg, rgba(223,70,97,.08), rgba(255,130,0,.04));
+    border-left: 3px solid var(--coral);
+  }
+
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 18px;
+  }
+  .kpi {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 22px 20px;
+    box-shadow: var(--shadow-md);
+    transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+    cursor: default;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(227,232,239,.88);
+    border-left: 0;
+    --accent: var(--sky);
+    --accent-bg: rgba(79,182,224,.10);
+  }
+  .kpi.actual { --accent: var(--navy); --accent-bg: rgba(14,42,71,.08); }
+  .kpi.stats { --accent: var(--sky); --accent-bg: rgba(79,182,224,.11); }
+  .kpi.stats-rerun { --accent: var(--teal); --accent-bg: rgba(0,164,153,.11); }
+  .kpi.marketing { --accent: var(--orange); --accent-bg: rgba(255,130,0,.12); }
+  .kpi:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
+  .kpi::after {
+    content: '';
+    position: absolute; bottom: 0; left: 0; right: 0; height: 3px;
+    background: var(--accent, var(--sky));
+    transform: scaleX(0); transform-origin: left;
+    transition: transform .35s ease;
+  }
+  .kpi:hover::after { transform: scaleX(1); }
+  .kpi-label {
+    font-size: 11px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 1.5px;
+    min-height: 28px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .kpi-label::before {
+    content: var(--kpi-icon, '\25CE');
+    width: 34px; height: 34px; border-radius: 50%;
+    display: inline-grid; place-items: center;
+    background: var(--accent); color: #fff;
+    font-size: 15px; letter-spacing: 0;
+    flex-shrink: 0;
+  }
+  .kpi.actual { --kpi-icon: '\2713'; }
+  .kpi.stats { --kpi-icon: '\25CE'; }
+  .kpi.stats-rerun { --kpi-icon: '\25C6'; }
+  .kpi.marketing { --kpi-icon: '\2197'; }
+  .kpi-value {
+    font-size: 30px; font-weight: 700; letter-spacing: -1px;
+    color: var(--accent); line-height: 1; margin-top: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-delta {
+    margin-top: 14px; font-size: 12px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 11px; border-radius: 8px;
+    background: var(--accent-bg); color: var(--accent);
+  }
+  .kpi-delta.good { background: rgba(0,164,153,.12); color: var(--teal); }
+  .kpi-delta.bad { background: rgba(223,70,97,.11); color: var(--coral); }
+  .kpi-delta.warn { background: rgba(255,130,0,.14); color: var(--orange); }
+
+  .chart-wrap { position: relative; height: 340px; margin: 16px 0; }
+  .chart-wrap.tall { height: 470px; }
+  .chart-wrap.short { height: 285px; }
+
+  .traj-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 12px; }
+  .traj-card { background: #fff; border: 1px solid rgba(227,232,239,.85); border-radius: 12px; padding: 14px 14px 6px; box-shadow: var(--shadow-sm); }
+  .traj-card h4 { margin: 0 0 2px; color: var(--navy); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; }
+  .traj-card .note { font-size: 11.5px; color: var(--muted); margin: 0 0 6px; line-height: 1.4; min-height: 30px; }
+  .traj-card .chart-wrap { height: 200px; margin: 4px 0; }
+  @media (max-width: 1000px) { .traj-row { grid-template-columns: 1fr; } }
+
+  .legend-row {
+    display: flex; gap: 18px; flex-wrap: wrap; align-items: center;
+    margin: 10px 0 4px; font-size: 12px; color: var(--muted);
+  }
+  .legend-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+
+  table {
+    width: 100%; border-collapse: collapse; margin: 12px 0;
+    font-size: 13px; font-variant-numeric: tabular-nums;
+    overflow: hidden; border-radius: 10px;
+  }
+  thead th {
+    background: #fafbfd; color: var(--muted); text-align: left;
+    padding: 12px 14px; font-weight: 700; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 1px;
+    border-bottom: 1px solid var(--line);
+  }
+  tbody td { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  tbody tr { transition: background .15s ease; cursor: default; }
+  tbody tr:hover { background: rgba(79,182,224,.06); }
+  td.num, th.num { text-align: right; }
+  td.bad { color: var(--coral); font-weight: 700; }
+  td.good { color: var(--teal); font-weight: 700; }
+  tbody tr.hl { background: rgba(79,182,224,.12); }
+  tbody tr.hl td:first-child { border-left: 3px solid var(--sky); }
+  tbody tr.hl td { font-weight: 700; }
+  tbody tr.total td { border-top: 2px solid var(--navy); font-weight: 700; color: var(--navy); }
+  p.footnote { font-size: 12px; color: var(--muted); margin: 6px 0 0; line-height: 1.5; }
+
+  details { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #FAFCFD; }
+  summary { cursor: pointer; font-weight: 700; color: var(--navy); font-size: 13px; letter-spacing: .2px; }
+  ol, ul { line-height: 1.6; padding-left: 22px; }
+  li { margin: 6px 0; }
+
+  .footer {
+    margin-top: 28px;
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 12px;
+    font-size: 11px; color: var(--muted);
+  }
+  .footer-logo { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--navy); }
+  .footer-logo-mark {
+    width: 24px; height: 24px; border-radius: 6px;
+    background: linear-gradient(135deg, var(--coral), #b51b32);
+    display: grid; place-items: center;
+    color: #fff; font-weight: 900; font-size: 13px;
+  }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  .kpi { animation: fadeUp .6s ease both; }
+  .kpi:nth-child(1) { animation-delay: .05s; }
+  .kpi:nth-child(2) { animation-delay: .12s; }
+  .kpi:nth-child(3) { animation-delay: .19s; }
+  .kpi:nth-child(4) { animation-delay: .26s; }
+  .reveal { opacity: 0; transform: translateY(14px); transition: opacity .55s ease, transform .55s ease; }
+  .reveal.is-visible { opacity: 1; transform: translateY(0); }
+
+  .key-finding {
+    background: linear-gradient(135deg, rgba(223,70,97,.10), rgba(255,130,0,.05));
+    border-left: 5px solid var(--coral);
+    border-radius: 14px;
+    padding: 18px 24px;
+    margin-top: 22px;
+    font-size: 14px; line-height: 1.55;
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+  }
+  .key-finding strong:first-child {
+    color: var(--coral);
+    text-transform: uppercase;
+    letter-spacing: 1.4px;
+    font-size: 11px;
+    display: inline-block;
+    margin-right: 6px;
+  }
+
+  .beat-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 16px;
+  }
+  .beat {
+    background: #fff;
+    border: 1px solid rgba(227,232,239,.85);
+    border-radius: 12px;
+    padding: 20px 18px;
+    box-shadow: var(--shadow-sm);
+    transition: transform .25s ease, box-shadow .25s ease;
+    display: flex; flex-direction: column; gap: 6px;
+    position: relative;
+  }
+  .beat:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
+  .beat-num {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--sky), var(--teal));
+    color: #fff; display: grid; place-items: center;
+    font-weight: 800; font-size: 16px;
+    box-shadow: 0 3px 10px rgba(79,182,224,.35);
+    margin-bottom: 4px;
+  }
+  .beat h3 {
+    color: var(--navy); font-size: 13px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 1.2px;
+    margin: 4px 0 6px;
+  }
+  .beat p { margin: 0 0 10px; font-size: 13.5px; color: var(--ink); line-height: 1.55; }
+  .beat-link {
+    color: var(--teal); text-decoration: none;
+    font-weight: 700; font-size: 12px; letter-spacing: .3px;
+    margin-top: auto;
+    transition: color .15s ease;
+  }
+  .beat-link:hover { color: var(--teal-dark); text-decoration: underline; }
+
+  @media (max-width: 980px) { .kpi-grid { grid-template-columns: repeat(2, 1fr) !important; } .beat-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { .header { padding: 24px; } .big-picture { align-items: flex-start; } }
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: 1fr !important; }
+    .container { padding: 16px 12px 32px; }
+    .header h1, h1 { font-size: 27px; }
+    .big-picture { flex-direction: column; padding: 20px; }
+    nav { position: relative; }
+  }
+
+  /* ---- STORY FORMAT ADDITIONS ---- */
+  .story-rail { margin: 20px 0 6px; font: 700 11px/1 'Century Gothic','Segoe UI',Arial,sans-serif;
+                letter-spacing: 2px; text-transform: uppercase; color: var(--muted); }
+  .story-rail .bar { display:inline-block; width:26px; height:3px; border-radius:2px;
+                     background: var(--sky); vertical-align: middle; margin-right: 8px; }
+  .hero-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 8px; }
+  .hero-charts h3 { margin: 4px 0 8px; }
+  @media (max-width: 980px) { .hero-charts { grid-template-columns: 1fr; } }
+
+  details.evidence { background: var(--card); border: 1px solid var(--line);
+    border-left: 4px solid var(--sky); border-radius: 14px; box-shadow: var(--shadow-sm);
+    margin: 14px 0; padding: 0 22px; }
+  details.evidence > summary { cursor: pointer; list-style: none; padding: 18px 0;
+    font: 700 13px/1.2 'Century Gothic','Apple Gothic','URW Gothic','Segoe UI',Arial,sans-serif;
+    letter-spacing: 1.4px; text-transform: uppercase; color: var(--navy);
+    display: flex; align-items: baseline; gap: 12px; }
+  details.evidence > summary::-webkit-details-marker { display: none; }
+  details.evidence > summary::before { content: '\25B8'; color: var(--sky);
+    font-size: 12px; transition: transform .18s ease; flex: 0 0 auto; align-self: center; }
+  details.evidence[open] > summary::before { transform: rotate(90deg); }
+  details.evidence > summary .ev-sub { font-weight: 400; text-transform: none;
+    letter-spacing: .2px; color: var(--muted); font-size: 12px; }
+  details.evidence > .details-body { padding: 2px 0 20px; }
+  details.evidence > .details-body > section > .panel { box-shadow: none;
+    padding-left: 0; padding-right: 0; }
+</style>
+</head>
+<body>
+<div class="container">
+<header class="header">
+    <div class="header-eyebrow">Midmark &middot; Demand Planning &middot; Forecast Model Governance</div>
+    <h1>The forecast isn't chasing demand &mdash; it's chasing itself</h1>
+    <p class="header-sub">Portfolio review of month-over-month forecast revision volatility ("whiplash"), all SKUs &times; BUs,
+    March&ndash;August 2026 published runs. Why the published number jolts back and forth, which products it hits hardest,
+    and what to change.</p>
+  </header>
+  <nav>
+    <a href="#headline">Verdict</a>
+    <a href="#why">Why</a>
+    <a href="#hero">The two charts</a>
+    <a href="#reco">What to do</a>
+    <a href="#ev-vetlights">Vet lights</a>
+    <a href="#ev-mechanics">Mechanisms</a>
+    <a href="#ev-proportion">Miss response</a>
+    <a href="#ev-fva">Did it help?</a>
+    <a href="#ev-leaderboard">Leaderboards</a>
+    <a href="#ev-method">Method</a>
+  </nav>
+
+  <div class="story-rail"><span class="bar"></span>The verdict</div>
+<section id="headline">
+    <h2>Verdict &mdash; the whiplash is real, mostly self-inflicted, and it isn't paying for itself</h2>
+    <div class="kpi-grid">
+      <div class="kpi actual">
+        <div class="kpi-label">Typical month-to-month revision</div>
+        <div class="kpi-value">15%</div>
+        <span class="kpi-delta" style="background:#F1F5F9;color:var(--mm-blue);">median |change| at 1&ndash;3 month horizons</span>
+      </div>
+      <div class="kpi stats">
+        <div class="kpi-label">Revisions that are jolts (&gt;25%)</div>
+        <div class="kpi-value">37%</div>
+        <span class="kpi-delta" style="background:#FDECEF;color:var(--coral);">1,423 of 3,861 revisions</span>
+      </div>
+      <div class="kpi marketing">
+        <div class="kpi-label">Big jolts that improved accuracy</div>
+        <div class="kpi-value">49%</div>
+        <span class="kpi-delta" style="background:#FDECEF;color:var(--coral);">a coin flip &mdash; churn without payoff</span>
+      </div>
+      <div class="kpi stats-rerun">
+        <div class="kpi-label">Revision tracking of last month's miss</div>
+        <div class="kpi-value">&beta; = 0.10</div>
+        <span class="kpi-delta" style="background:#FDECEF;color:var(--coral);">not overcorrection &mdash; mostly noise</span>
+      </div>
+    </div>
+    <p>Across 203 scored SKUs and six monthly published runs, the typical 1&ndash;3-month-out forecast moved
+    <strong>15%</strong> from one cycle to the next, and <strong>37%</strong> of all
+    revisions exceeded 25%. Those big swings improved the forecast only <strong>49%</strong> of the time
+    &mdash; statistically a coin flip: half of them actively hurt, and the winners outweighed the losers by only a few
+    aggregate WAPE points against all the churn they impose. And the swings are not proportionate reactions to misses: regressing each
+    SKU's revision on its just-observed miss gives a slope of only <strong>0.10</strong>
+    (correlation 0.20). The jolting is dominated by the model's own re-selection machinery, not by demand news.</p>
+  </section>
+  <div class="story-rail"><span class="bar"></span>Why it missed</div>
+<section id="why">
+    <h2>Why the published number jolts</h2>
+    <div class="why-grid">
+      <div class="card">
+        <h3>1. The blend re-picks its winner every run &mdash; with no memory</h3>
+        <p><strong>86% of all jolt events</strong> happened with the published model and its spec
+        completely unchanged: the softmax blend itself re-derived its weights from the latest rolling-holdout WAPE and
+        landed somewhere new. At temperature &tau;&nbsp;=&nbsp;0.10 the blend is near winner-take-all, so a single new
+        holdout month can flip most of the weight between model families. Nothing anchors this run's weights to last
+        run's &mdash; the pipeline has <em>no inter-run memory anywhere</em>. These blend-internal jolts improved accuracy
+        only 48% of the time.</p>
+      </div>
+      <div class="card">
+        <h3>2. Model identity churn doubles the damage</h3>
+        <p>The published model family switched in <strong>8%</strong> of SKU-cycles
+        (100 switches across 1,287 pairs). When it switched, the median revision was
+        <strong>30%</strong> &mdash; double the
+        15% when it stayed. Selection re-runs every cycle with 55% of the
+        ranking weight on the last three holdout months, so one bad recent month can flip the pick. Switch-driven jolts
+        helped only 51% of the time. By contrast, plain re-estimation (same model, one more
+        month of data) helped 74% of the time &mdash; updating on data isn't the problem;
+        <em>identity churn is</em>.</p>
+      </div>
+      <div class="card">
+        <h3>3. Two "published" definitions quietly disagree</h3>
+        <p>For <strong>48 SKUs</strong> (75 SKU-cycles), the upload view publishes the
+        <em>blend</em> row even though the pipeline recommended a single model &mdash; the reader-facing series and the
+        model's own recommendation diverge (on 250 Vet lights the two differ by 2.5&times; on the same month). Any fix to
+        selection stability must also reconcile which series is the published one.</p>
+      </div>
+    </div>
+  </section>
+  <div class="story-rail"><span class="bar"></span>The two charts that tell it</div>
+  <section id="hero">
+    <div class="panel">
+      <p class="small"><strong>Left:</strong> the 250 Vet light &mdash; each line is one monthly run's forecast of the same future months. The vintages should nearly overlap; instead they leapfrog each other cycle after cycle (#13 whiplash of 203 SKUs, confirming the behavior flagged on Vet lights). <strong>Right:</strong> what drives every &gt;25% jolt portfolio-wide &mdash; 86% happen with the model and spec unchanged (the blend silently re-weighting), and the orange line shows each cause improved accuracy only about half the time.</p>
+      <div class="hero-charts">
+        <div>
+          <h3>250 Vet light &mdash; six monthly runs leapfrogging each other</h3>
+          <div class="chart-wrap"><canvas id="chFan250"></canvas></div>
+        </div>
+        <div>
+          <h3>What drives the jolts &mdash; and how rarely they help</h3>
+          <div class="chart-wrap"><canvas id="chCause"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div class="story-rail"><span class="bar"></span>What to do</div>
+  <section id="reco">
+    <div class="panel accent">
+      <h2>What to do</h2>
+      <div class="recommend"><strong>The whiplash is machinery, not demand &mdash; and it isn't paying for itself.</strong> Across six monthly runs, 38% of near-month revisions exceeded 25%, those jolts improved accuracy only 49% of the time (a coin flip), and revisions barely track the miss they supposedly react to (&beta;&nbsp;=&nbsp;0.10). 86% of jolts occur with the published model unchanged &mdash; the &tau;=0.10 near-winner-take-all blend re-derives its weights from scratch every run with no memory of the prior run. Recommended, in priority order: <em>(1)</em> cross-run blend-weight damping (w<sub>t</sub>&nbsp;=&nbsp;&lambda;w<sub>raw</sub>&nbsp;+&nbsp;(1&ndash;&lambda;)w<sub>t&ndash;1</sub>), <em>(2)</em> soften the softmax (&tau; 0.10 &rarr; 0.25&ndash;0.40), <em>(3)</em> two-cycle hysteresis before a published model switch, <em>(4)</em> a publishing-layer revision cap at h1&ndash;3 &mdash; plus persisting blend weights, reconciling the recommended-vs-published divergence (48 SKUs), and adding a standing revision-stability metric to the monthly accuracy review. Validate on the as-of backtest harness; accept only changes that hold WAPE while cutting revision volatility.<div style="margin-top:10px;font-size:13px;color:var(--muted);">The full leaderboards, the Vet lights family detail, the mechanism split, the miss-response analysis, and the method notes are below &mdash; expand any section for the evidence.</div></div>
+    </div>
+  </section>
+
+  <div class="story-rail"><span class="bar"></span>The evidence</div>
+  <details class="evidence" id="ev-vetlights">
+    <summary>Vet lights &mdash; the flagged family, confirmed unprompted <span class="ev-sub">family table and revision fan</span></summary>
+    <div class="details-body">
+<section id="vetlights">
+    <h2>Q: Does the sweep confirm what was seen on Vet lights?</h2>
+    
+    <p class="small">Each line = one monthly published run's forecast for the months ahead (h1&ndash;6 shown); black dots = actuals.
+    250 (D300) is published from the blend row; its recommended single model diverges &mdash; see "Two published definitions".</p>
+    <table class="data-table"><thead><tr><th>Vet lights SKU</th><th>Median |revision|</th><th>Flip rate</th>
+    <th>Whiplash Index</th><th>Raw rank</th><th>Revisions helped</th></tr></thead><tbody><tr><td><strong>250</strong></td><td class='num'>55%</td><td class='num'>67%</td><td class='num'><strong>0.45</strong></td><td class='num'>#13 of 203</td><td class='num'>40%</td></tr><tr><td><strong>255</strong></td><td class='num'>15%</td><td class='num'>75%</td><td class='num'><strong>0.13</strong></td><td class='num'>#87 of 203</td><td class='num'>47%</td></tr><tr><td><strong>120/130 Lights</strong></td><td class='num'>11%</td><td class='num'>17%</td><td class='num'><strong>0.04</strong></td><td class='num'>#173 of 203</td><td class='num'>33%</td></tr></tbody></table>
+  </section>
+    </div>
+  </details>
+  <details class="evidence" id="ev-mechanics">
+    <summary>What mechanism is behind each jolt <span class="ev-sub">blend-internal vs model switch vs re-estimation</span></summary>
+    <div class="details-body">
+<section id="mechanics">
+    <h2>Q: What mechanism is behind each jolt?</h2>
+    
+    <p class="small">Blend weights are computed fresh each run and never persisted, so "blend re-weighting" bundles weight
+    flips with constituent-model movement &mdash; the two cannot be separated historically. That observability gap is itself
+    a recommendation below. The rejected bias-streak corrector is confirmed OFF in these runs (no audit column present).</p>
+  </section>
+    </div>
+  </details>
+  <details class="evidence" id="ev-proportion">
+    <summary>Is it overcorrection to last month's miss? <span class="ev-sub">revision-vs-miss scatter, beta = 0.10</span></summary>
+    <div class="details-body">
+<section id="proportion">
+    <h2>Q: Is it overcorrection to last month's miss?</h2>
+    <p>Only weakly. If the model were systematically overcorrecting, revisions would scale with the just-observed miss
+    (slope &gt; 1). Instead the portfolio slope is <strong>0.10</strong> &mdash; revisions point the right way
+    about 66% of the time, but their <em>size</em> is dominated by selection noise, not by
+    the miss. The perceived "overcorrection" is better described as <strong>uncalibrated reaction</strong>: large swings
+    loosely triggered by, but not proportioned to, the news.</p>
+    <div class="chart-wrap"><canvas id="chScatter"></canvas></div>
+    <p class="small">Each dot = one SKU &times; cycle: x = last closed month's miss (as % of actual), y = the mean revision
+    applied to the next three months (as % of prior forecast). Axes clipped at &plusmn;150% for readability.
+    Orange = fitted slope &beta; = 0.10; dashed = proportional response (&beta; = 1).</p>
+  </section>
+    </div>
+  </details>
+  <details class="evidence" id="ev-fva">
+    <summary>Do the revisions pay for themselves? <span class="ev-sub">improvement rate and WAPE by revision size</span></summary>
+    <div class="details-body">
+<section id="fva">
+    <h2>Q: Do the revisions pay for themselves?</h2>
+    <p>No. Bucketing every revision by size and comparing the error of the revised forecast against the error the
+    <em>prior</em> forecast would have made on the same month:</p>
+    <div class="chart-wrap"><canvas id="chFVA"></canvas></div>
+    <p class="small">Small nudges help slightly more often than not; the &gt;25% jolts are a coin flip
+    (49% improved, n = 1,423) and even in aggregate WAPE terms buy only
+    ~6 points against the churn they impose on planning.</p>
+  </section>
+    </div>
+  </details>
+  <details class="evidence" id="ev-leaderboard">
+    <summary>Which products whiplash hardest <span class="ev-sub">raw and revenue-weighted top 15, 626 fan</span></summary>
+    <div class="details-body">
+<section id="leaderboard">
+    <h2>Q: Which products whiplash hardest?</h2>
+    <h3>By Whiplash Index (median |revision| &times; &radic;flip-rate)</h3>
+    <table class='data-table' id='tblRaw'><thead><tr><th>SKU</th><th>BU</th><th>Family</th><th>Median |revision|</th><th>Flip rate</th><th>Whiplash Index</th><th>Revisions helped</th><th>Trailing-3mo revenue</th></tr></thead><tbody><tr><td><strong>002-11177-03</strong></td><td>Medical</td><td>Heine Kits</td><td class='num'>81%</td><td class='num'>100%</td><td class='num'><strong>0.81</strong></td><td class='num'>33%</td><td class='num'>&ndash;</td></tr><tr><td><strong>002-11176-00</strong></td><td>Medical</td><td>Heine Kits</td><td class='num'>80%</td><td class='num'>100%</td><td class='num'><strong>0.80</strong></td><td class='num'>56%</td><td class='num'>&ndash;</td></tr><tr><td><strong>Chain Link</strong></td><td>Animal Health</td><td>Kennel Runs</td><td class='num'>97%</td><td class='num'>67%</td><td class='num'><strong>0.79</strong></td><td class='num'>40%</td><td class='num'>$202K</td></tr><tr><td><strong>Wall Mounted Workstations</strong></td><td>Animal Health</td><td>Workstations</td><td class='num'>92%</td><td class='num'>71%</td><td class='num'><strong>0.78</strong></td><td class='num'>53%</td><td class='num'>&ndash;</td></tr><tr><td><strong>996_M</strong></td><td>Animal Health</td><td>Seating</td><td class='num'>77%</td><td class='num'>62%</td><td class='num'><strong>0.61</strong></td><td class='num'>47%</td><td class='num'>$10K</td></tr><tr><td><strong>Elite Grooming Shower</strong></td><td>Animal Health</td><td>Tubs</td><td class='num'>86%</td><td class='num'>50%</td><td class='num'><strong>0.61</strong></td><td class='num'>33%</td><td class='num'>&ndash;</td></tr><tr><td><strong>002-1896-00</strong></td><td>Animal Health</td><td>Monitors</td><td class='num'>84%</td><td class='num'>50%</td><td class='num'><strong>0.59</strong></td><td class='num'>40%</td><td class='num'>$92K</td></tr><tr><td><strong>2-200-0086</strong></td><td>Medical</td><td>Diagnostics</td><td class='num'>84%</td><td class='num'>43%</td><td class='num'><strong>0.55</strong></td><td class='num'>40%</td><td class='num'>&ndash;</td></tr><tr><td><strong>Luxury Suites</strong></td><td>Animal Health</td><td>Kennel Runs</td><td class='num'>62%</td><td class='num'>75%</td><td class='num'><strong>0.54</strong></td><td class='num'>40%</td><td class='num'>$168K</td></tr><tr><td><strong>M-000-09-323-166</strong></td><td>Medical</td><td>Heine</td><td class='num'>54%</td><td class='num'>75%</td><td class='num'><strong>0.47</strong></td><td class='num'>40%</td><td class='num'>$197</td></tr><tr><td><strong>4-000-0724</strong></td><td>Medical</td><td>Diagnostics</td><td class='num'>57%</td><td class='num'>62%</td><td class='num'><strong>0.45</strong></td><td class='num'>40%</td><td class='num'>&ndash;</td></tr><tr><td><strong>002-11176-03</strong></td><td>Medical</td><td>Heine Kits</td><td class='num'>57%</td><td class='num'>62%</td><td class='num'><strong>0.45</strong></td><td class='num'>60%</td><td class='num'>&ndash;</td></tr><tr><td><strong>250</strong></td><td>Animal Health</td><td>Lights</td><td class='num'>55%</td><td class='num'>67%</td><td class='num'><strong>0.45</strong></td><td class='num'>40%</td><td class='num'>$16K</td></tr><tr><td><strong>4-000-0624</strong></td><td>Medical</td><td>Diagnostics</td><td class='num'>53%</td><td class='num'>62%</td><td class='num'><strong>0.42</strong></td><td class='num'>53%</td><td class='num'>$67K</td></tr><tr><td><strong>QC6</strong></td><td>Animal Health</td><td>Sterilizers</td><td class='num'>68%</td><td class='num'>38%</td><td class='num'><strong>0.42</strong></td><td class='num'>80%</td><td class='num'>$27K</td></tr></tbody></table>
+    <h3 style="margin-top:22px;">Weighted by trailing-3-month revenue &mdash; where the churn costs the most attention</h3>
+    <table class='data-table' id='tblRev'><thead><tr><th>SKU</th><th>BU</th><th>Family</th><th>Median |revision|</th><th>Flip rate</th><th>Whiplash Index</th><th>Revisions helped</th><th>Trailing-3mo revenue</th></tr></thead><tbody><tr><td><strong>626</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>19%</td><td class='num'>86%</td><td class='num'><strong>0.17</strong></td><td class='num'>40%</td><td class='num'>$13.2M</td></tr><tr><td><strong>626_S_WS</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>30%</td><td class='num'>75%</td><td class='num'><strong>0.26</strong></td><td class='num'>40%</td><td class='num'>$4.5M</td></tr><tr><td><strong>Casework</strong></td><td>Medical</td><td>Cabinetry</td><td class='num'>18%</td><td class='num'>83%</td><td class='num'><strong>0.16</strong></td><td class='num'>40%</td><td class='num'>$6.4M</td></tr><tr><td><strong>T-Kennels</strong></td><td>Animal Health</td><td>Kennel Runs</td><td class='num'>41%</td><td class='num'>75%</td><td class='num'><strong>0.35</strong></td><td class='num'>47%</td><td class='num'>$1.7M</td></tr><tr><td><strong>224</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>6%</td><td class='num'>40%</td><td class='num'><strong>0.04</strong></td><td class='num'>33%</td><td class='num'>$13.4M</td></tr><tr><td><strong>630</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>18%</td><td class='num'>60%</td><td class='num'><strong>0.14</strong></td><td class='num'>67%</td><td class='num'>$3.3M</td></tr><tr><td><strong>M11-050</strong></td><td>Dental</td><td>Sterilizers</td><td class='num'>6%</td><td class='num'>60%</td><td class='num'><strong>0.05</strong></td><td class='num'>27%</td><td class='num'>$9.3M</td></tr><tr><td><strong>626_S_WD</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>8%</td><td class='num'>50%</td><td class='num'><strong>0.06</strong></td><td class='num'>40%</td><td class='num'>$7.1M</td></tr><tr><td><strong>204</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>5%</td><td class='num'>100%</td><td class='num'><strong>0.05</strong></td><td class='num'>60%</td><td class='num'>$7.3M</td></tr><tr><td><strong>M11-053</strong></td><td>Animal Health</td><td>Sterilizers</td><td class='num'>18%</td><td class='num'>62%</td><td class='num'><strong>0.15</strong></td><td class='num'>53%</td><td class='num'>$2.4M</td></tr><tr><td><strong>230</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>10%</td><td class='num'>71%</td><td class='num'><strong>0.09</strong></td><td class='num'>73%</td><td class='num'>$4.0M</td></tr><tr><td><strong>Casework</strong></td><td>Animal Health</td><td>Cabinetry</td><td class='num'>11%</td><td class='num'>38%</td><td class='num'><strong>0.07</strong></td><td class='num'>40%</td><td class='num'>$3.5M</td></tr><tr><td><strong>631</strong></td><td>Medical</td><td>Medical Tables</td><td class='num'>18%</td><td class='num'>50%</td><td class='num'><strong>0.13</strong></td><td class='num'>60%</td><td class='num'>$1.6M</td></tr><tr><td><strong>253</strong></td><td>Medical</td><td>Lights</td><td class='num'>16%</td><td class='num'>57%</td><td class='num'><strong>0.12</strong></td><td class='num'>40%</td><td class='num'>$1.6M</td></tr><tr><td><strong>255</strong></td><td>Medical</td><td>Lights</td><td class='num'>22%</td><td class='num'>75%</td><td class='num'><strong>0.19</strong></td><td class='num'>60%</td><td class='num'>$1.0M</td></tr></tbody></table>
+    <p class="small">Eligibility: &ge;4 scored revisions and a volume floor; revisions are % of the prior forecast, so
+    units- and dollar-denominated SKUs are directly comparable. 626's fan is shown below as the high-revenue exemplar.</p>
+    <div class="chart-wrap tall"><canvas id="chFan626"></canvas></div>
+    <p class="small">626 Medical Tables (D100): the highest-revenue whiplash case &mdash; an 19% typical
+    revision with an 86% flip rate on a $13.2M-per-quarter product line.</p>
+  </section>
+    </div>
+  </details>
+  <details class="evidence" id="ev-recs">
+    <summary>Full recommendations <span class="ev-sub">model changes and structural/governance actions</span></summary>
+    <div class="details-body">
+<section id="recs">
+    <h2>Recommendations &mdash; damp the churn, keep the learning</h2>
+    <div class="card">
+      <h3>Model changes (test in v4_dev, in priority order)</h3>
+      <ol>
+        <li><strong>Cross-run blend-weight damping.</strong> w<sub>t</sub> = &lambda;&middot;w<sub>raw</sub> + (1&ndash;&lambda;)&middot;w<sub>t&ndash;1</sub>
+        (start &lambda; &asymp; 0.5). Directly targets the 86% of jolts that are blend-internal. The current
+        shrinkage (0.3, floor 0.05, cap 0.60) operates <em>within</em> a run only &mdash; nothing anchors run t to run t&ndash;1.</li>
+        <li><strong>Soften the softmax.</strong> Raise &tau; from 0.10 toward 0.25&ndash;0.40 (and/or raise shrinkage) so a
+        1-month holdout wobble cannot flip a family from 60% weight to 5%. Backtest jointly with (1).</li>
+        <li><strong>Selection hysteresis.</strong> A challenger model must beat the incumbent for two consecutive cycles
+        (or by a wider margin) before the published pick switches; revisit the 55% last-3-month recency weighting.
+        Targets the 8% of SKU-cycles that switch and double the revision size.</li>
+        <li><strong>Publishing-layer revision cap at h1&ndash;3.</strong> Flag-and-clamp revisions beyond &plusmn;25&ndash;40%
+        unless order-driven evidence (pipeline, backlog) corroborates &mdash; the data shows those moves are coin flips.</li>
+      </ol>
+    </div>
+    <div class="card" style="margin-top:14px;">
+      <h3>Structural / governance</h3>
+      <ol>
+        <li><strong>Persist blend weights</strong> (new fact table): they are computed every run and discarded, which made
+        direct weight-flip attribution impossible for this review.</li>
+        <li><strong>Reconcile "recommended" vs "published".</strong> The upload view's blend-first rule silently overrides the
+        pipeline's recommendation for 48 SKUs &mdash; pick one definition and make the other visible.</li>
+        <li><strong>Create a stats-forecast history view</strong> (vw_forecast_monthly_history, mirroring the marketing history
+        view) so revision stability can be queried without run-id parsing.</li>
+        <li><strong>Add a standing stability metric</strong> &mdash; median absolute revision (h1&ndash;3) &mdash; to the monthly
+        accuracy review, next to WAPE and bias, so whiplash regressions are caught at the cycle they appear.</li>
+        <li><strong>Validate candidate fixes with the as-of backtest harness</strong> across the 2026 cutoffs before promoting
+        anything &mdash; measure both WAPE and the new stability metric; accept only Pareto improvements.</li>
+      </ol>
+    </div>
+  </section>
+    </div>
+  </details>
+  <details class="evidence" id="ev-method">
+    <summary>Method &amp; caveats <span class="ev-sub">definitions, filters, verification</span></summary>
+    <div class="details-body">
+<section id="method">
+    <h2>Method &amp; caveats</h2>
+    <ul>
+      <li>Published series per cycle = latest production run per calendar month, per SKU, matching
+      vw_forecast_upload_monthly (verified 100% on spot-checks; 97% against the independent FVA lag-1 path with all
+      mismatches explained by the recommended-vs-published divergence).</li>
+      <li>Six monthly cycles (Mar&ndash;Aug 2026); the Jan/Feb-2026 per-SKU run era is excluded from metrics.
+      Revision r<sub>T</sub>(M) = (F<sub>T</sub>(M) &ndash; F<sub>T&ndash;1</sub>(M)) / max(|F<sub>T&ndash;1</sub>(M)|, &epsilon;),
+      horizons 1&ndash;3; |r| capped at 500%; &epsilon; = max(1, 2% of trailing-6-month mean actual).</li>
+      <li>Whiplash Index = median |r| &times; &radic;(flip rate); flip rate = share of consecutive same-target-month
+      revision pairs with opposite signs (|r| &ge; 2% both sides).</li>
+      <li>Actuals deduped to the newest load per canonical SKU (casing-twin protection). Dollar-mode SKUs included
+      (revisions are denomination-free); revenue weighting uses trailing-3-month actuals &times; standard price
+      (dollar-mode SKUs: actual dollars directly).</li>
+      <li>With ~5 cycle pairs per SKU, per-SKU flip rates are coarse; portfolio-level statistics carry the conclusions.
+      Blend-internal attribution cannot distinguish weight flips from constituent movement (weights unpersisted).</li>
+    </ul>
+  </section>
+    </div>
+  </details>
+
+</div>
+<script>
+const DD = {"causes": {"labels": ["Blend re-weighting (internal)", "Published model switched", "Same model, refit on new data"], "counts": [1219, 161, 43], "improved": [48.1, 50.9, 74.4]}, "fva": {"labels": ["small <10%", "medium 10-25%", "large >25%"], "after": [110.6, 62.7, 121.3], "alone": [111.2, 64.3, 127.5], "improved": [54.3, 56.6, 49.2], "n": [1421, 918, 1423]}, "scatter": {"pts": [{"x": 0.8884, "y": 0.5604}, {"x": -0.4728, "y": 0.8755}, {"x": 0.7177, "y": 1.3297}, {"x": -1.5, "y": 0.2183}, {"x": -1.2, "y": 0.3787}, {"x": -1.1509, "y": 0.0052}, {"x": 0.9371, "y": 1.4561}, {"x": 0.8966, "y": -0.7501}, {"x": -0.2887, "y": 1.4182}, {"x": -1.2, "y": -0.1667}, {"x": -1.0, "y": -0.1428}, {"x": -0.8572, "y": 0.2467}, {"x": -1.1039, "y": -0.001}, {"x": -1.1028, "y": 0.0017}, {"x": -1.375, "y": 1.0956}, {"x": 0.0, "y": 0.0}, {"x": -0.1429, "y": 0.8071}, {"x": -0.95, "y": -0.9497}, {"x": 1.0, "y": 0.9969}, {"x": -0.9972, "y": -0.0563}, {"x": 0.9373, "y": 0.247}, {"x": 0.5018, "y": 0.8364}, {"x": 0.8827, "y": 0.4643}, {"x": -0.8888, "y": -0.0165}, {"x": -0.9124, "y": 0.0084}, {"x": 0.9202, "y": 0.6168}, {"x": -1.0155, "y": -0.6323}, {"x": 0.0, "y": 0.9255}, {"x": -0.1, "y": 0.85}, {"x": -0.95, "y": -0.7278}, {"x": -0.6667, "y": 0.0769}, {"x": -0.0769, "y": -0.0769}, {"x": 0.0, "y": 0.0}, {"x": 0.05, "y": 0.0}, {"x": -0.3333, "y": -0.0625}, {"x": -0.7461, "y": -0.0018}, {"x": -0.9188, "y": -0.0499}, {"x": 0.8014, "y": 0.1309}, {"x": -0.9399, "y": -0.0564}, {"x": -0.1252, "y": 0.9743}, {"x": -0.3785, "y": 0.1777}, {"x": 0.6712, "y": 1.3701}, {"x": -1.4255, "y": -0.0827}, {"x": -1.0753, "y": -0.9363}, {"x": 0.6352, "y": 0.6513}, {"x": -0.108, "y": -0.0642}, {"x": 0.0579, "y": -0.0195}, {"x": 0.1062, "y": 0.0853}, {"x": -0.8556, "y": -0.1954}, {"x": -0.5224, "y": -0.0452}, {"x": -0.4444, "y": -0.31}, {"x": -0.4613, "y": -0.1401}, {"x": -0.1092, "y": -0.0994}, {"x": 0.453, "y": 0.2359}, {"x": -0.3457, "y": 0.0513}, {"x": 0.1024, "y": 0.0609}, {"x": 0.0948, "y": -0.111}, {"x": 0.155, "y": 0.1706}, {"x": -0.2051, "y": -0.1161}, {"x": -0.1755, "y": -0.0504}, {"x": -0.7396, "y": 1.0439}, {"x": -1.1998, "y": -0.0623}, {"x": -0.351, "y": -0.29}, {"x": 0.8662, "y": 0.478}, {"x": 0.0, "y": 0.0866}, {"x": -0.0, "y": -0.1109}, {"x": 0.0, "y": -0.0005}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": -0.2542, "y": 0.4501}, {"x": -0.9142, "y": -0.5468}, {"x": -0.0081, "y": -0.002}, {"x": -0.0062, "y": 0.0153}, {"x": 0.0, "y": -0.0634}, {"x": 0.4189, "y": 0.0041}, {"x": 0.6289, "y": -0.0739}, {"x": 0.1969, "y": -0.3085}, {"x": -0.2627, "y": 0.2017}, {"x": -0.4709, "y": -0.2683}, {"x": -0.0186, "y": 0.2015}, {"x": 0.1613, "y": 0.4205}, {"x": 0.0505, "y": 0.1662}, {"x": -1.1, "y": -0.146}, {"x": -0.8324, "y": -0.2053}, {"x": -0.265, "y": 0.3023}, {"x": -0.1768, "y": -0.0441}, {"x": -0.3403, "y": 0.3258}, {"x": -1.2431, "y": -0.2118}, {"x": -0.5687, "y": -0.0635}, {"x": 0.1603, "y": 0.1007}, {"x": 0.1666, "y": 0.0131}, {"x": -1.1268, "y": -0.1169}, {"x": -0.7671, "y": 0.3938}, {"x": 0.2063, "y": 0.7014}, {"x": -0.6155, "y": 0.0081}, {"x": -0.4762, "y": 0.0567}, {"x": -0.2986, "y": -0.1828}, {"x": 1.0, "y": 0.325}, {"x": -0.3426, "y": -0.0295}, {"x": -0.2912, "y": -0.0743}, {"x": -0.2236, "y": -0.2136}, {"x": -1.0, "y": -0.25}, {"x": -0.08, "y": -0.0031}, {"x": -0.0769, "y": -0.0769}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.3488, "y": 0.2186}, {"x": 0.6786, "y": 0.3995}, {"x": -0.2652, "y": 0.0784}, {"x": -0.5747, "y": 0.1474}, {"x": 0.0, "y": 0.0053}, {"x": 0.0, "y": -0.0525}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.6193, "y": -0.0311}, {"x": 0.4264, "y": 0.6077}, {"x": -0.9739, "y": -0.135}, {"x": 0.5896, "y": 0.7692}, {"x": -0.0137, "y": 0.01}, {"x": -0.0222, "y": 0.0206}, {"x": -0.0018, "y": -0.0303}, {"x": -0.0196, "y": -0.1778}, {"x": -0.0019, "y": 0.1654}, {"x": -0.0765, "y": 0.8353}, {"x": 0.0, "y": 0.0187}, {"x": -0.0112, "y": 0.2096}, {"x": 0.0, "y": 0.243}, {"x": -0.0561, "y": 0.954}, {"x": -0.913, "y": 0.3521}, {"x": 0.1635, "y": 0.1173}, {"x": -0.1183, "y": -0.0341}, {"x": -0.0637, "y": 0.0063}, {"x": 0.0483, "y": -0.0758}, {"x": -0.0716, "y": -0.0183}, {"x": 0.1561, "y": 0.1324}, {"x": -0.2, "y": -0.2679}, {"x": 0.3722, "y": 0.0271}, {"x": -0.0754, "y": 0.0327}, {"x": 0.107, "y": -0.0213}, {"x": -1.0, "y": 0.2996}, {"x": -1.0996, "y": -0.5952}, {"x": -1.0006, "y": 0.0}, {"x": -1.0, "y": -0.0419}, {"x": -1.0, "y": 0.0}, {"x": 0.2213, "y": 0.0818}, {"x": 0.1734, "y": -0.045}, {"x": -0.2712, "y": -0.0504}, {"x": 0.2689, "y": 0.0404}, {"x": 0.1576, "y": 0.1023}, {"x": -0.2418, "y": -0.0835}, {"x": 0.025, "y": -0.0113}, {"x": -0.2649, "y": -0.0136}, {"x": 0.0651, "y": -0.0095}, {"x": 0.2019, "y": -0.0104}, {"x": 0.2488, "y": 0.013}, {"x": -0.4646, "y": 0.0973}, {"x": -0.0153, "y": -0.0302}, {"x": 0.0463, "y": -0.0469}, {"x": -0.14, "y": -0.1734}, {"x": -0.0195, "y": 0.1192}, {"x": -0.6154, "y": -0.4175}, {"x": 0.8355, "y": 0.5995}, {"x": 0.3624, "y": 0.2211}, {"x": -0.1423, "y": -0.1113}, {"x": -0.3158, "y": 0.0826}, {"x": -0.0555, "y": 0.0359}, {"x": 0.6025, "y": -0.0236}, {"x": -0.5518, "y": 0.084}, {"x": -0.0162, "y": -0.1067}, {"x": -0.0, "y": -0.0607}, {"x": -0.6501, "y": 0.0353}, {"x": -0.6588, "y": -0.3668}, {"x": -0.1625, "y": 0.344}, {"x": -0.0876, "y": -0.0208}, {"x": -0.4187, "y": -0.2633}, {"x": 0.754, "y": 0.1453}, {"x": 0.1719, "y": 0.1711}, {"x": -0.5621, "y": -0.006}, {"x": -0.2607, "y": -0.2817}, {"x": -0.2092, "y": 0.4478}, {"x": 0.0024, "y": 0.2743}, {"x": 0.3768, "y": -0.1543}, {"x": -0.1932, "y": -0.0303}, {"x": -0.1914, "y": -0.0959}, {"x": -0.1888, "y": -0.124}, {"x": 0.2809, "y": 0.2438}, {"x": -1.3144, "y": -0.0492}, {"x": 0.3861, "y": -0.0486}, {"x": -0.3782, "y": -0.101}, {"x": 0.0951, "y": 0.1139}, {"x": 0.5559, "y": -0.0806}, {"x": 0.1628, "y": 1.0062}, {"x": -0.4267, "y": -0.4644}, {"x": -0.3137, "y": -0.1205}, {"x": -0.5491, "y": 0.2162}, {"x": 0.2216, "y": -0.197}, {"x": 0.9624, "y": 0.1313}, {"x": 0.8828, "y": 0.3553}, {"x": -0.9012, "y": -0.0418}, {"x": -1.0687, "y": -0.093}, {"x": -0.1332, "y": -0.1922}, {"x": 0.4609, "y": -0.0077}, {"x": -0.607, "y": -0.0143}, {"x": -0.0513, "y": -0.0015}, {"x": -0.0954, "y": -0.4219}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": -0.3767, "y": 0.1215}, {"x": -0.1134, "y": 0.2751}, {"x": -0.3973, "y": -0.0077}, {"x": -0.3896, "y": -0.3896}, {"x": 1.0, "y": 0.0301}, {"x": 0.9287, "y": 0.1575}, {"x": 0.0, "y": 0.0121}, {"x": -0.0, "y": -0.1762}, {"x": 0.0, "y": 0.0014}, {"x": -0.8216, "y": -0.0759}, {"x": 0.0, "y": 0.0}, {"x": 0.7472, "y": 0.3015}, {"x": -0.1205, "y": -0.0586}, {"x": -1.15, "y": -0.3535}, {"x": 1.0, "y": -0.1823}, {"x": 0.8212, "y": 0.1044}, {"x": -1.3452, "y": 0.1955}, {"x": -0.6612, "y": -0.0467}, {"x": -0.1201, "y": -0.0688}, {"x": -1.324, "y": -0.3469}, {"x": 0.5657, "y": 0.4826}, {"x": 0.1112, "y": -0.0309}, {"x": -0.1621, "y": -0.0803}, {"x": 0.3066, "y": 0.0238}, {"x": -0.0286, "y": 0.0775}, {"x": -0.0998, "y": -0.0861}, {"x": -0.4288, "y": -0.0657}, {"x": -1.4818, "y": -0.2725}, {"x": -0.4815, "y": 0.4783}, {"x": 0.2124, "y": -0.0265}, {"x": 0.3169, "y": 0.3664}, {"x": 0.1873, "y": -0.0508}, {"x": 0.1851, "y": 0.0094}, {"x": 0.0997, "y": -0.0433}, {"x": -0.7745, "y": -0.0807}, {"x": -0.0132, "y": 0.0819}, {"x": 0.0305, "y": 0.2394}, {"x": 0.0243, "y": 0.0009}, {"x": -0.1012, "y": -0.0422}, {"x": 0.3292, "y": 0.346}, {"x": -0.0707, "y": -0.124}, {"x": 0.4823, "y": 0.3672}, {"x": -0.2469, "y": -0.0411}, {"x": -0.1751, "y": -0.079}, {"x": 0.0689, "y": -0.0956}, {"x": -0.1637, "y": -0.007}, {"x": 0.2228, "y": -0.1177}, {"x": 0.5195, "y": 0.6197}, {"x": -0.3315, "y": -0.2574}, {"x": 0.4532, "y": 0.1925}, {"x": 0.3515, "y": 0.3208}, {"x": 0.7058, "y": 0.2647}, {"x": -0.8861, "y": -0.1588}, {"x": -0.4212, "y": -0.0708}, {"x": 0.1196, "y": 0.3475}, {"x": -0.2495, "y": -0.1167}, {"x": -0.2039, "y": -0.2174}, {"x": 0.5902, "y": 0.9565}, {"x": 0.0665, "y": 0.1199}, {"x": 0.3306, "y": 0.3306}, {"x": -0.1016, "y": -0.2671}, {"x": -0.1086, "y": 0.0383}, {"x": -0.2941, "y": -0.1795}, {"x": 0.0309, "y": -0.1709}, {"x": 0.2067, "y": 0.0132}, {"x": -0.0542, "y": -0.0096}, {"x": 0.2853, "y": -0.0545}, {"x": 0.3562, "y": -0.0156}, {"x": -0.0199, "y": -0.0502}, {"x": -0.0793, "y": -0.0327}, {"x": 0.375, "y": 0.036}, {"x": -0.8269, "y": -0.0666}, {"x": 0.2706, "y": 0.0527}, {"x": -0.3139, "y": -0.1099}, {"x": 0.4165, "y": 0.2345}, {"x": 0.9743, "y": 0.9867}, {"x": 0.0663, "y": -0.1567}, {"x": -0.547, "y": -0.2946}, {"x": 0.2982, "y": 0.027}, {"x": -0.3453, "y": -0.0342}, {"x": -0.515, "y": 0.0495}, {"x": 0.3246, "y": -0.1491}, {"x": 0.2766, "y": 0.0309}, {"x": -1.2841, "y": -0.0536}, {"x": -0.6455, "y": -0.0408}, {"x": -1.0905, "y": -0.0234}, {"x": -0.7706, "y": -0.1425}, {"x": -1.2024, "y": -0.5615}, {"x": 0.009, "y": -0.3009}, {"x": -0.2373, "y": -0.0409}, {"x": -0.4839, "y": -0.3092}, {"x": 0.2041, "y": -0.1096}, {"x": 0.3548, "y": -0.0361}, {"x": -0.1322, "y": 0.167}, {"x": 0.085, "y": -0.0676}, {"x": -0.2807, "y": -0.1002}, {"x": 0.1895, "y": -0.1446}, {"x": -1.4432, "y": 0.0369}, {"x": -0.4192, "y": -0.3156}, {"x": -0.3033, "y": 0.4754}, {"x": 0.1441, "y": 0.0141}, {"x": -0.0363, "y": -0.0265}, {"x": -0.344, "y": -0.0453}, {"x": 0.0994, "y": 0.0553}, {"x": 0.2453, "y": 0.1135}, {"x": -0.8482, "y": -0.1224}, {"x": -0.8393, "y": -0.1234}, {"x": -0.6254, "y": 0.0398}, {"x": -0.453, "y": -0.4275}, {"x": 0.4095, "y": 0.5586}, {"x": -0.2803, "y": -0.0456}, {"x": -0.2435, "y": -0.105}, {"x": -0.3945, "y": -0.0965}, {"x": 0.1408, "y": -0.1148}, {"x": 0.2357, "y": 0.0953}, {"x": -0.5726, "y": 0.1923}, {"x": -1.4684, "y": -0.4749}, {"x": 0.0544, "y": 0.1239}, {"x": -0.6681, "y": 0.1853}, {"x": -0.253, "y": -0.4912}, {"x": 0.3299, "y": 0.3255}, {"x": 0.4503, "y": 0.2076}, {"x": 0.2015, "y": 0.0395}, {"x": -0.9191, "y": -0.4166}, {"x": 0.2605, "y": 0.2616}, {"x": -0.1752, "y": -0.0739}, {"x": -0.6769, "y": 0.0789}, {"x": 0.5435, "y": 0.2322}, {"x": -0.5, "y": 0.1844}, {"x": -0.6342, "y": 1.2517}, {"x": -0.0371, "y": -0.0541}, {"x": -0.0429, "y": 0.0135}, {"x": 0.1097, "y": 0.0011}, {"x": -0.2077, "y": 0.0455}, {"x": 0.011, "y": 0.0271}, {"x": -0.5595, "y": 0.0655}, {"x": 0.2679, "y": 0.0172}, {"x": -0.7663, "y": -0.218}, {"x": 0.319, "y": 0.0848}, {"x": -0.4595, "y": -0.1437}, {"x": 0.0835, "y": 0.0056}, {"x": 0.3866, "y": 0.1367}, {"x": -0.3278, "y": -0.0351}, {"x": -0.0184, "y": -0.1465}, {"x": -0.0164, "y": -0.0358}, {"x": 0.0874, "y": -0.0583}, {"x": 0.037, "y": 0.0076}, {"x": -0.2041, "y": -0.0047}, {"x": 0.2982, "y": 0.1461}, {"x": 0.2174, "y": -0.0495}, {"x": -0.336, "y": -0.1349}, {"x": -0.0714, "y": 0.4461}, {"x": 0.3889, "y": 0.0825}, {"x": 0.0121, "y": 1.4764}, {"x": -0.0266, "y": 0.0038}, {"x": 0.29, "y": 0.0721}, {"x": -0.0919, "y": 0.1321}, {"x": 0.0434, "y": 0.0441}, {"x": 0.1158, "y": 0.1751}, {"x": -0.973, "y": 1.0576}, {"x": -0.3927, "y": -0.5173}, {"x": 0.3477, "y": -0.1307}, {"x": 0.199, "y": -0.1154}, {"x": -0.5658, "y": -0.0}, {"x": 0.0, "y": 0.0224}, {"x": -0.0255, "y": -0.0022}, {"x": -0.0202, "y": 0.0041}, {"x": -0.0185, "y": 0.0051}, {"x": 0.0205, "y": -0.0136}, {"x": 0.3489, "y": 0.0203}, {"x": 0.5321, "y": 0.2259}, {"x": -0.7402, "y": 0.1585}, {"x": 0.1052, "y": -0.137}, {"x": -0.8927, "y": -0.1284}, {"x": 0.0255, "y": 0.3374}, {"x": -0.7917, "y": -0.3527}, {"x": -0.8373, "y": -0.2001}, {"x": -0.2876, "y": -0.4436}, {"x": -0.3021, "y": 0.6797}, {"x": -0.0568, "y": 0.1607}, {"x": 0.0708, "y": -0.1286}, {"x": -0.0004, "y": -0.0002}, {"x": -0.0002, "y": -0.0001}, {"x": -0.0001, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.0, "y": 0.0}, {"x": -0.2227, "y": 0.0}, {"x": 0.0, "y": 0.0526}, {"x": -0.0526, "y": -0.0026}, {"x": -0.05, "y": -0.05}, {"x": 0.0, "y": 0.0}, {"x": 0.2785, "y": 0.2914}, {"x": -0.6878, "y": -0.0721}, {"x": 0.0375, "y": -0.0643}, {"x": 0.4748, "y": -0.0689}, {"x": -0.5075, "y": 0.0529}, {"x": 0.2634, "y": 0.0287}, {"x": -0.8771, "y": -0.3277}, {"x": -0.1758, "y": -0.1793}, {"x": -0.6951, "y": 0.2042}, {"x": -1.04, "y": -0.0179}, {"x": -0.8661, "y": 0.0145}, {"x": 0.1756, "y": 0.257}, {"x": -1.3497, "y": -0.2081}, {"x": 0.2748, "y": 0.1654}, {"x": -1.223, "y": -0.0762}, {"x": -0.4, "y": -0.0022}, {"x": -0.2431, "y": 0.018}, {"x": -0.1408, "y": -0.0327}, {"x": -0.2193, "y": -0.0092}, {"x": -0.3448, "y": -0.0963}, {"x": -0.375, "y": -0.375}, {"x": 0.0, "y": 0.0005}, {"x": 0.9995, "y": -0.0005}, {"x": 1.0, "y": 0.0556}, {"x": -0.3658, "y": 0.2564}, {"x": 0.6863, "y": 0.2188}, {"x": -1.0482, "y": -0.1907}, {"x": 0.5817, "y": -0.0603}, {"x": -0.031, "y": -0.0413}, {"x": -0.3222, "y": 0.0059}, {"x": -0.1475, "y": -0.0473}, {"x": -0.4998, "y": 0.5211}, {"x": 0.0607, "y": 0.2189}, {"x": 0.7577, "y": 0.2757}, {"x": 0.3714, "y": 0.2043}, {"x": -1.2481, "y": 0.0156}, {"x": -0.8884, "y": -0.3076}, {"x": 0.1724, "y": 0.0586}, {"x": -0.1578, "y": 0.0334}, {"x": -0.0487, "y": 0.0343}, {"x": -0.5838, "y": -0.2829}, {"x": -0.6179, "y": -0.0391}, {"x": 0.8205, "y": 0.3308}, {"x": -0.6395, "y": -0.3358}, {"x": -1.0, "y": -0.4906}, {"x": 0.8947, "y": 0.6363}, {"x": 0.5325, "y": 0.0851}, {"x": 0.7633, "y": 0.7243}, {"x": -1.0, "y": -0.1667}, {"x": 0.5833, "y": 0.1667}, {"x": -1.0, "y": 1.4301}, {"x": 0.9306, "y": 0.8115}, {"x": 0.4497, "y": 0.1113}, {"x": -0.1395, "y": -0.0491}, {"x": -0.8393, "y": -0.0858}, {"x": -0.0252, "y": -0.0169}, {"x": -0.4461, "y": -0.2327}, {"x": 0.1864, "y": 0.1758}, {"x": -0.9943, "y": -0.1642}, {"x": -0.3725, "y": -0.0975}, {"x": -0.9963, "y": -0.0484}, {"x": 0.558, "y": 0.2946}, {"x": 0.2008, "y": 0.1033}, {"x": 0.0471, "y": -0.1376}, {"x": -0.3235, "y": 0.2555}, {"x": 0.5595, "y": -0.2369}, {"x": 0.4555, "y": 0.3265}, {"x": -0.0, "y": 0.0}, {"x": -1.3125, "y": -0.1525}, {"x": -0.4717, "y": -0.122}, {"x": -0.3945, "y": 0.0101}, {"x": -0.2641, "y": -0.2617}, {"x": -0.005, "y": -0.0001}, {"x": 0.7215, "y": 0.9821}, {"x": -0.8587, "y": -0.1003}, {"x": -0.1398, "y": 0.0417}, {"x": -0.5341, "y": -0.0176}, {"x": 0.0947, "y": 0.0903}, {"x": 0.1475, "y": 0.1072}, {"x": 1.0, "y": 0.865}, {"x": -1.0199, "y": -0.5499}, {"x": 0.8714, "y": 0.5818}, {"x": -0.4174, "y": -0.334}, {"x": -0.1379, "y": 0.1985}, {"x": -1.4914, "y": 0.7244}, {"x": -1.0239, "y": 0.0109}, {"x": -1.1271, "y": -0.9054}, {"x": 1.0, "y": 0.7432}, {"x": -1.3688, "y": -0.1946}, {"x": -0.3267, "y": 0.1057}, {"x": -0.0036, "y": 0.4308}, {"x": 0.0, "y": 1.3141}, {"x": -0.1816, "y": -0.006}, {"x": -0.1158, "y": 0.0299}, {"x": -0.1234, "y": -0.0946}, {"x": 0.0366, "y": -0.0912}, {"x": 0.1887, "y": 0.0229}, {"x": -0.2318, "y": 0.1113}, {"x": -0.0815, "y": -0.5157}, {"x": 0.0521, "y": 0.2745}, {"x": 0.7051, "y": 0.0807}, {"x": 0.7929, "y": 0.6311}, {"x": 0.3528, "y": 0.4578}, {"x": 0.4404, "y": 0.3553}, {"x": -0.3964, "y": -0.1004}, {"x": -0.6138, "y": 0.0232}, {"x": -0.2306, "y": -0.0651}, {"x": -0.5522, "y": -0.0353}, {"x": -0.4382, "y": -0.0601}, {"x": 0.5493, "y": -0.0536}, {"x": 0.6193, "y": 0.1137}, {"x": 0.4509, "y": -0.0362}, {"x": -0.008, "y": -0.1075}, {"x": 0.3979, "y": -0.0063}, {"x": 0.1641, "y": 0.4399}, {"x": -0.0364, "y": 0.0868}, {"x": -0.163, "y": 0.0169}, {"x": 0.8794, "y": -0.0391}, {"x": -0.0815, "y": 0.368}, {"x": -0.5255, "y": -0.4535}, {"x": 0.6113, "y": 0.0722}, {"x": 0.0555, "y": -0.1904}, {"x": 0.5446, "y": 0.3824}, {"x": -0.9009, "y": -0.3357}, {"x": -0.8017, "y": -0.0512}, {"x": -0.2838, "y": 0.1938}, {"x": -0.0177, "y": -0.0059}, {"x": -0.5167, "y": -0.2536}, {"x": 0.3556, "y": 0.254}, {"x": 0.2006, "y": -0.1}, {"x": 0.1601, "y": -0.0118}, {"x": -0.231, "y": 0.8794}, {"x": -1.1716, "y": -0.3758}, {"x": -0.4012, "y": -0.0746}, {"x": 0.1757, "y": 0.085}, {"x": 0.3773, "y": 0.0252}, {"x": -0.9757, "y": -0.0043}, {"x": -0.0187, "y": 0.0468}, {"x": -1.0417, "y": -0.3489}, {"x": -0.8462, "y": 0.0085}, {"x": 0.6774, "y": 0.1287}, {"x": -0.5583, "y": -0.0458}, {"x": 0.0794, "y": -0.0304}, {"x": 0.3928, "y": 0.0045}, {"x": -0.7632, "y": -0.0395}, {"x": -1.4609, "y": -0.0945}, {"x": -0.306, "y": -0.0483}, {"x": 0.3882, "y": 0.4204}, {"x": 0.0664, "y": -0.0644}, {"x": 0.2327, "y": 0.0006}, {"x": -0.6824, "y": 0.0301}, {"x": 0.2649, "y": 0.0152}, {"x": -0.3929, "y": 0.0639}, {"x": -0.8366, "y": -0.3355}, {"x": 0.2415, "y": 0.134}, {"x": -0.1235, "y": -0.1165}, {"x": 0.3789, "y": 0.1159}, {"x": -0.5704, "y": -0.0907}, {"x": 0.1762, "y": -0.141}, {"x": -0.0065, "y": -0.0152}, {"x": -0.5443, "y": -0.075}, {"x": 0.2803, "y": 0.1772}, {"x": 0.2724, "y": 0.1146}, {"x": -1.2995, "y": -0.2603}, {"x": 0.2688, "y": 0.0256}, {"x": -0.1467, "y": 0.1607}, {"x": -0.1752, "y": -0.0642}, {"x": 0.2532, "y": -0.0293}, {"x": -0.0507, "y": -0.0293}, {"x": 0.1297, "y": 0.0161}, {"x": 1.0, "y": 1.335}, {"x": -0.1109, "y": -0.0378}, {"x": -0.3534, "y": -0.1436}, {"x": -0.0593, "y": 0.1504}, {"x": -0.1274, "y": -0.0698}, {"x": 0.229, "y": 0.1906}, {"x": -1.0523, "y": 0.0595}, {"x": 0.6534, "y": 0.9314}, {"x": 0.0656, "y": -0.0011}, {"x": -0.2303, "y": 0.0275}, {"x": 0.2719, "y": -0.0732}, {"x": -1.4511, "y": -0.3902}, {"x": -0.3055, "y": 0.0679}, {"x": 0.4114, "y": 0.1526}, {"x": -0.5469, "y": -0.1073}, {"x": 0.1398, "y": 0.2139}, {"x": -1.0266, "y": -0.2474}, {"x": 0.0713, "y": -0.0053}, {"x": 0.9464, "y": -0.9673}, {"x": 0.7021, "y": -0.6494}, {"x": -0.669, "y": -0.0927}, {"x": -0.8251, "y": -0.0126}, {"x": -0.2026, "y": 0.1295}, {"x": -0.1191, "y": 0.1337}, {"x": 0.6823, "y": -0.1776}, {"x": 0.7511, "y": 0.3516}, {"x": 0.0018, "y": 0.1743}, {"x": -0.262, "y": -0.2007}, {"x": 0.3569, "y": 0.0483}, {"x": -0.3965, "y": -0.023}, {"x": 0.8942, "y": 0.4036}, {"x": 0.2312, "y": -0.0147}, {"x": -0.2306, "y": -0.009}, {"x": 0.6013, "y": 0.0995}, {"x": 0.0517, "y": -0.0641}, {"x": -1.2611, "y": 0.0033}, {"x": 0.1503, "y": -0.091}, {"x": 0.4387, "y": -0.0323}, {"x": 0.161, "y": -0.0713}, {"x": 0.2898, "y": 0.0877}, {"x": 0.8333, "y": 0.7143}, {"x": 0.8346, "y": 0.9055}, {"x": 0.8931, "y": 0.6533}, {"x": 0.5695, "y": 0.952}, {"x": -0.0001, "y": -0.0001}, {"x": -0.4664, "y": -0.2064}, {"x": 0.9026, "y": 0.8645}, {"x": -0.0, "y": -0.0}, {"x": 0.0, "y": 0.0}, {"x": 0.7458, "y": -0.2062}, {"x": 0.6032, "y": 0.3128}, {"x": -0.0845, "y": 0.0004}, {"x": -0.2321, "y": -0.1125}, {"x": -0.0155, "y": -0.0159}, {"x": -0.5658, "y": 0.2006}, {"x": -0.1061, "y": -0.1273}, {"x": -0.0689, "y": -0.0537}, {"x": -0.1717, "y": -0.0425}, {"x": -0.2113, "y": 1.0134}, {"x": 0.8401, "y": 1.3961}, {"x": -1.4587, "y": -0.079}, {"x": 0.0327, "y": -0.0945}, {"x": -1.437, "y": 0.0028}, {"x": -0.5584, "y": -0.2851}, {"x": 0.3214, "y": -0.1221}, {"x": 0.5052, "y": 0.4935}, {"x": -0.5864, "y": 0.1633}, {"x": -0.8034, "y": -0.272}, {"x": -0.3366, "y": -0.1105}, {"x": 0.0755, "y": 0.0479}, {"x": -0.217, "y": 0.0002}, {"x": -0.1645, "y": -0.1485}, {"x": 0.1582, "y": -0.0337}, {"x": -0.302, "y": -0.1273}, {"x": -0.0, "y": -0.0455}, {"x": -0.1329, "y": 0.0046}, {"x": -0.1549, "y": -0.1443}, {"x": -0.4229, "y": -0.1048}, {"x": 0.8317, "y": 0.3877}, {"x": 0.2382, "y": 0.3452}, {"x": -0.4961, "y": -0.0101}, {"x": 0.4357, "y": 0.5543}, {"x": 0.6338, "y": 0.464}, {"x": -0.8087, "y": -0.0717}, {"x": -0.026, "y": 0.02}, {"x": 0.1084, "y": 0.0666}, {"x": 0.0627, "y": 0.3101}, {"x": -0.286, "y": 0.0283}, {"x": -0.5247, "y": -0.0493}, {"x": -0.1931, "y": -0.5365}, {"x": 0.0254, "y": 0.0856}, {"x": -0.8465, "y": -0.3476}, {"x": -1.294, "y": 0.056}, {"x": 0.2523, "y": 0.0535}, {"x": -0.7345, "y": 0.0072}, {"x": 0.6328, "y": -0.0276}, {"x": -0.6384, "y": -0.182}, {"x": 0.2347, "y": 0.4874}, {"x": 0.3292, "y": 0.0453}, {"x": -0.43, "y": 0.0121}, {"x": -0.2427, "y": -0.0963}, {"x": 0.4516, "y": 0.8528}, {"x": -0.8681, "y": -0.384}, {"x": -0.2127, "y": -0.1394}, {"x": -0.0373, "y": -0.0406}, {"x": -1.0776, "y": -0.0839}, {"x": 0.8454, "y": 0.4454}, {"x": -0.4725, "y": 0.0145}, {"x": 0.6572, "y": -0.3037}, {"x": -0.7208, "y": 0.378}, {"x": -0.9971, "y": -0.0787}, {"x": 0.0722, "y": -0.0891}, {"x": -1.2769, "y": -0.1901}, {"x": -0.4898, "y": 0.0472}, {"x": -1.0045, "y": 0.4506}, {"x": -0.0914, "y": -0.3339}, {"x": -0.7808, "y": 0.3184}, {"x": -0.7895, "y": -0.3373}, {"x": 0.6592, "y": 0.0176}, {"x": 0.2899, "y": -0.0861}, {"x": -0.1155, "y": 0.9461}, {"x": -1.3333, "y": -0.25}, {"x": 0.0848, "y": 0.77}, {"x": -0.7873, "y": -0.7307}, {"x": 0.6623, "y": 0.1813}, {"x": 0.7504, "y": 0.5912}, {"x": -0.8841, "y": 0.6971}, {"x": 0.0922, "y": 0.956}, {"x": -0.5359, "y": -0.1342}, {"x": 0.083, "y": 0.0602}, {"x": -0.2654, "y": -0.1465}, {"x": -0.0694, "y": -0.0439}, {"x": -0.1135, "y": -0.1712}, {"x": -0.1179, "y": -0.0861}, {"x": 0.1163, "y": 0.0233}, {"x": -0.123, "y": -0.0837}, {"x": 0.2867, "y": 0.0928}, {"x": 0.1907, "y": 0.1159}, {"x": 0.1549, "y": 0.1006}, {"x": 0.4896, "y": 0.2556}, {"x": 0.1786, "y": -0.1411}, {"x": -0.8616, "y": -0.2313}, {"x": 0.1234, "y": 0.0039}, {"x": 0.4387, "y": 0.1485}, {"x": 0.3183, "y": 0.2165}, {"x": -0.2936, "y": -0.296}, {"x": 0.5099, "y": 0.1988}, {"x": 0.2783, "y": 0.0863}, {"x": 0.5239, "y": 0.4336}, {"x": 0.1975, "y": 0.2123}, {"x": -1.2605, "y": -0.1965}, {"x": 0.2328, "y": 0.103}, {"x": 0.0712, "y": 0.1272}, {"x": -1.0482, "y": -0.3044}, {"x": 0.0655, "y": -0.0066}, {"x": -0.243, "y": -0.2066}, {"x": 0.3457, "y": -0.118}, {"x": 0.3618, "y": 0.3531}, {"x": 0.2153, "y": 0.4055}, {"x": -0.183, "y": -0.2241}, {"x": -0.0723, "y": 0.0418}, {"x": 0.746, "y": 0.5952}, {"x": 0.3866, "y": 0.0486}, {"x": 0.0145, "y": 0.2625}, {"x": 0.3315, "y": 0.1875}, {"x": -1.0726, "y": -0.1146}, {"x": 0.118, "y": 0.878}, {"x": 0.0436, "y": -0.0061}, {"x": 0.2035, "y": 0.077}, {"x": 0.1979, "y": -0.0321}, {"x": -0.1311, "y": 0.4406}, {"x": 0.2045, "y": -0.0465}, {"x": -0.4262, "y": -0.4697}, {"x": -1.2621, "y": -0.1388}, {"x": -0.0052, "y": -0.0052}, {"x": 0.2055, "y": 0.0336}, {"x": -0.7312, "y": -0.3124}, {"x": 0.0337, "y": 0.2892}, {"x": -0.3825, "y": -0.0318}, {"x": -0.2483, "y": -0.0022}, {"x": 0.4758, "y": 0.1971}, {"x": 0.0375, "y": 1.0473}, {"x": -0.5081, "y": -0.0289}, {"x": 0.2095, "y": 0.3218}, {"x": 0.3068, "y": -0.1289}, {"x": 0.2348, "y": 0.0586}, {"x": -0.111, "y": -0.0119}, {"x": -0.5157, "y": -0.0302}, {"x": 0.3102, "y": 0.937}, {"x": 1.0, "y": 1.1497}, {"x": -0.9146, "y": 0.7287}, {"x": -1.1461, "y": -0.5174}, {"x": 0.1622, "y": 0.4817}, {"x": 0.2479, "y": 0.0432}, {"x": -0.3148, "y": -0.0742}, {"x": -0.2239, "y": 0.0971}, {"x": -1.3269, "y": 0.1296}, {"x": -0.1706, "y": 0.048}, {"x": -0.8223, "y": -0.4264}, {"x": 0.5833, "y": 0.6771}, {"x": -0.2428, "y": -0.0142}, {"x": 0.1291, "y": -0.056}, {"x": -0.4336, "y": 0.0869}, {"x": -0.9592, "y": -0.3133}, {"x": 0.0114, "y": -0.1986}, {"x": -0.2593, "y": -0.0115}, {"x": 0.3401, "y": 0.2216}, {"x": 0.0583, "y": 0.8625}, {"x": -0.4926, "y": -0.125}, {"x": 0.3576, "y": 0.2252}, {"x": -0.6115, "y": 0.0871}, {"x": -0.1898, "y": -0.1244}, {"x": 0.2786, "y": 0.0743}, {"x": -0.6333, "y": 0.3944}, {"x": 0.0197, "y": -0.1432}, {"x": -0.3205, "y": 0.4158}, {"x": 0.0642, "y": 0.0891}, {"x": 0.1159, "y": -0.0302}, {"x": -0.3911, "y": -0.1801}, {"x": -0.3251, "y": 0.1789}, {"x": -0.4406, "y": 0.1101}, {"x": -0.4725, "y": -0.4847}, {"x": -0.1341, "y": 0.1792}, {"x": -0.2794, "y": -0.1114}, {"x": -0.7668, "y": -0.1707}, {"x": -0.3641, "y": -0.03}, {"x": -0.5162, "y": -0.1935}, {"x": -0.6302, "y": -0.1288}, {"x": -0.7942, "y": -0.1055}, {"x": -0.6469, "y": -0.1214}, {"x": 0.3349, "y": -0.0962}, {"x": -0.2339, "y": 0.0241}, {"x": -0.1986, "y": -0.0767}, {"x": -0.1654, "y": -0.1079}, {"x": -0.0, "y": -0.0}, {"x": -0.0, "y": 0.1952}, {"x": -0.2503, "y": 0.0384}, {"x": -1.4888, "y": -0.1734}, {"x": 0.6789, "y": 0.1119}, {"x": -0.141, "y": 0.1225}, {"x": 0.1303, "y": -0.1635}, {"x": -0.3156, "y": 0.0117}, {"x": 0.5288, "y": 0.0259}, {"x": 0.5395, "y": 0.3333}, {"x": 0.5807, "y": 0.732}, {"x": 0.0751, "y": 0.3319}, {"x": 0.2386, "y": -0.146}, {"x": 0.2375, "y": 0.1111}, {"x": -0.8588, "y": -0.0876}, {"x": -0.0785, "y": 0.0247}, {"x": -0.338, "y": -0.1254}, {"x": 0.6817, "y": 0.0391}, {"x": 0.2497, "y": 0.3229}, {"x": 0.379, "y": 0.177}, {"x": 0.2593, "y": 0.0064}, {"x": 0.0175, "y": 0.0164}, {"x": -0.4091, "y": -0.0097}, {"x": -0.7428, "y": -0.083}, {"x": -0.5294, "y": -0.3054}, {"x": -0.3095, "y": 0.0467}, {"x": -1.2995, "y": 0.0341}, {"x": -0.0797, "y": -0.0153}, {"x": -0.226, "y": -0.1293}, {"x": 0.3122, "y": 0.1744}, {"x": 0.1327, "y": -0.0059}, {"x": 0.069, "y": -0.1882}, {"x": -0.0682, "y": 0.9334}, {"x": 0.2549, "y": -0.108}, {"x": 0.1417, "y": 0.0074}, {"x": 0.2924, "y": -0.0259}, {"x": -0.023, "y": -0.0344}, {"x": -0.1786, "y": 0.0275}, {"x": -0.0314, "y": -0.0248}, {"x": 0.6739, "y": 0.522}, {"x": -0.3532, "y": 0.0438}, {"x": -0.7115, "y": -0.0206}, {"x": -0.0098, "y": 0.0467}, {"x": -0.3539, "y": -0.2018}, {"x": 0.4731, "y": 0.001}, {"x": 0.4669, "y": -0.1518}, {"x": 0.2949, "y": -0.031}, {"x": 0.2435, "y": 0.4226}, {"x": -0.4394, "y": -0.1766}, {"x": 0.19, "y": 0.3558}, {"x": 0.2218, "y": -0.3378}, {"x": -0.0896, "y": 0.4646}, {"x": 0.3045, "y": 0.832}, {"x": 0.0114, "y": 0.284}, {"x": 0.062, "y": -0.1639}, {"x": -0.6615, "y": 0.0271}, {"x": -0.0202, "y": -0.1121}, {"x": -0.4647, "y": -0.2014}, {"x": 0.2591, "y": 0.2362}, {"x": -0.1414, "y": 0.0266}, {"x": 0.471, "y": 0.4006}, {"x": -0.3071, "y": 0.019}, {"x": -0.7295, "y": -0.4871}, {"x": 0.1006, "y": 0.0436}, {"x": 0.3297, "y": 0.5549}, {"x": -0.1813, "y": -0.2275}, {"x": 0.2067, "y": -0.0582}, {"x": 0.6818, "y": 1.2552}, {"x": 0.4161, "y": 0.0409}, {"x": 0.6848, "y": 0.3533}, {"x": 0.2085, "y": 0.0937}, {"x": -0.1936, "y": -0.1421}, {"x": 0.4964, "y": 0.8222}, {"x": 0.4305, "y": 0.3012}, {"x": -0.1037, "y": -0.0889}, {"x": -0.0258, "y": 0.0023}, {"x": -0.1144, "y": -0.134}, {"x": 0.3249, "y": -0.095}, {"x": 0.38, "y": 0.0341}, {"x": -0.0764, "y": 0.1048}, {"x": 0.4407, "y": 0.2413}, {"x": -1.0385, "y": 1.0925}, {"x": -0.0759, "y": -0.0122}, {"x": 0.2441, "y": -0.5874}, {"x": -0.6675, "y": -0.0729}, {"x": 0.4484, "y": -0.0132}, {"x": 0.7574, "y": -0.2633}, {"x": 0.3114, "y": 0.0571}, {"x": 0.3026, "y": -0.2369}, {"x": -0.3626, "y": -0.2597}, {"x": -0.937, "y": -0.3392}, {"x": 0.6142, "y": 0.1061}, {"x": -0.4243, "y": -0.2532}, {"x": -0.358, "y": 0.2068}, {"x": -0.3451, "y": 0.0342}, {"x": -0.2843, "y": -0.4284}, {"x": 0.034, "y": -0.0906}, {"x": 0.3654, "y": 0.0595}, {"x": -0.2781, "y": 0.1487}, {"x": -1.4837, "y": -0.1408}, {"x": 0.603, "y": 0.446}, {"x": 0.0132, "y": 0.1643}, {"x": 0.569, "y": -0.0959}, {"x": -0.1197, "y": -0.368}, {"x": 0.2684, "y": -0.0704}, {"x": 0.3836, "y": 0.1992}, {"x": 0.3127, "y": 0.1478}, {"x": 0.0768, "y": -0.5631}, {"x": -0.3637, "y": 0.2929}, {"x": -0.6278, "y": -0.0428}, {"x": 0.0802, "y": -0.0003}, {"x": -0.3195, "y": -0.075}, {"x": 0.03, "y": -0.0152}, {"x": -0.6169, "y": -0.1212}, {"x": -0.2547, "y": -0.1838}, {"x": -0.2339, "y": 0.6855}, {"x": -0.3065, "y": -0.146}, {"x": 0.3333, "y": 0.6238}, {"x": 0.1539, "y": 0.0064}, {"x": -0.8524, "y": -0.2015}, {"x": -0.6656, "y": -0.4355}, {"x": -0.2146, "y": -0.3286}, {"x": 0.2816, "y": 0.0054}, {"x": 0.2791, "y": 0.0093}, {"x": -0.2815, "y": 0.0238}, {"x": 0.3534, "y": -0.0026}, {"x": 0.2419, "y": 0.0013}, {"x": 0.9271, "y": 0.6078}, {"x": 0.0491, "y": -0.0206}, {"x": 0.0197, "y": -0.0775}, {"x": -0.3108, "y": -0.0589}, {"x": 0.1618, "y": 0.0009}, {"x": 0.1994, "y": 0.1232}, {"x": 0.0081, "y": 0.316}, {"x": 0.0817, "y": 0.2433}, {"x": -1.1624, "y": -0.4756}, {"x": 0.3867, "y": 0.0549}, {"x": 0.1072, "y": 0.003}, {"x": -1.1902, "y": 0.0796}, {"x": 0.0635, "y": 0.3183}, {"x": -1.3622, "y": -0.0794}, {"x": -0.6633, "y": -0.0446}, {"x": 0.2688, "y": -0.043}, {"x": 0.2336, "y": -0.0342}, {"x": 0.2677, "y": 0.0297}, {"x": -0.3197, "y": -0.0275}, {"x": -0.2237, "y": -0.136}, {"x": -0.5272, "y": 0.056}, {"x": -0.0131, "y": -0.006}, {"x": -0.3676, "y": -0.1334}, {"x": -0.4513, "y": -0.0947}, {"x": -0.6779, "y": -0.1247}, {"x": 0.2198, "y": 0.1897}, {"x": -0.2985, "y": -0.0397}, {"x": -0.3952, "y": -0.1106}, {"x": 0.4979, "y": 0.3789}, {"x": -1.3643, "y": -0.2848}, {"x": 0.3942, "y": 0.0541}, {"x": 0.508, "y": 0.6344}, {"x": 0.5987, "y": 0.8842}, {"x": 0.2857, "y": 1.09}, {"x": -0.001, "y": -0.2731}, {"x": 0.7342, "y": 0.5468}, {"x": -0.2441, "y": 0.1575}, {"x": -1.1368, "y": -0.1045}, {"x": -0.6097, "y": 0.3135}, {"x": -0.0382, "y": -0.1056}, {"x": -0.9996, "y": 0.051}, {"x": -0.6346, "y": -0.1686}, {"x": 0.6911, "y": 0.2757}, {"x": 0.3246, "y": 0.0964}, {"x": 0.1423, "y": 0.2437}, {"x": -0.651, "y": 0.0462}, {"x": 0.5625, "y": 0.4682}, {"x": 0.1333, "y": 0.34}, {"x": -0.5832, "y": -0.1052}, {"x": -0.0712, "y": -0.2066}, {"x": 0.274, "y": 0.0308}, {"x": 0.0509, "y": -0.0007}, {"x": 0.2436, "y": 0.2052}, {"x": -0.1893, "y": 0.1892}, {"x": 0.4108, "y": 0.4866}, {"x": 0.4333, "y": 0.0601}, {"x": 0.9568, "y": 0.6948}, {"x": 0.0384, "y": -0.0473}, {"x": -0.8068, "y": 0.045}, {"x": -0.7396, "y": -0.5533}, {"x": 0.5684, "y": 1.4499}, {"x": -0.7831, "y": -0.558}, {"x": 0.4641, "y": -0.0687}, {"x": -0.5471, "y": -0.1923}, {"x": -0.454, "y": -0.1411}, {"x": -0.5511, "y": -0.4134}, {"x": 0.2894, "y": 0.8212}, {"x": -0.0483, "y": 0.4001}, {"x": 0.1313, "y": -0.0448}, {"x": -0.2992, "y": 0.1428}, {"x": -1.4524, "y": -0.2875}, {"x": -0.0724, "y": 0.0303}, {"x": 0.0418, "y": 0.0358}, {"x": 0.1459, "y": 0.4232}, {"x": -1.0953, "y": 0.608}, {"x": -0.1913, "y": 0.3061}, {"x": -0.6581, "y": 0.288}, {"x": -0.4039, "y": 0.5554}, {"x": -0.2301, "y": -0.2293}, {"x": 0.0943, "y": 0.4392}, {"x": 0.2447, "y": 0.0131}, {"x": 1.0, "y": -0.0767}, {"x": 0.4314, "y": -0.685}, {"x": 0.9753, "y": 1.1977}, {"x": 0.0509, "y": -0.3552}, {"x": 0.9667, "y": 0.1476}, {"x": -0.8876, "y": -0.1097}, {"x": -1.4025, "y": -0.4364}, {"x": -0.0892, "y": -0.4044}, {"x": 0.0379, "y": -0.1869}, {"x": 0.1391, "y": -0.1788}, {"x": -0.5481, "y": -0.3626}, {"x": -0.9211, "y": 1.2401}, {"x": -0.3733, "y": -0.0887}], "beta": 0.09572373831990533, "intercept": 0.22018827410149222}, "fan250": {"labels": ["Mar-26", "Apr-26", "May-26", "Jun-26", "Jul-26", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26", "Jan-27"], "datasets": [{"label": "Mar run", "data": [0.0, 0.1, 1.06, 1.06, 0.99, 0.32, null, null, null, null, null], "color": "#c7d5e3"}, {"label": "Apr run", "data": [null, 0.65, 0.68, 0.67, 0.67, 0.43, 0.77, null, null, null, null], "color": "#8FD0EC"}, {"label": "May run", "data": [null, null, 0.66, 0.4, 1.07, 1.07, 0.55, 1.95, null, null, null], "color": "#4FB6E0"}, {"label": "Jun run", "data": [null, null, null, 0.01, 0.29, 1.08, 1.08, 0.59, 0.86, null, null], "color": "#236192"}, {"label": "Jul run", "data": [null, null, null, null, 46.05, 45.8, 45.25, 17.92, 17.93, 18.01, null], "color": "#0E2A47"}, {"label": "Aug run", "data": [null, null, null, null, null, 4.14, 7.95, 0.79, 0.8, 7.77, 2.69], "color": "#FF8200"}], "actual": [0.0, 0.0, 0.0, 46.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, null]}, "fan626": {"labels": ["Mar-26", "Apr-26", "May-26", "Jun-26", "Jul-26", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26", "Jan-27"], "datasets": [{"label": "Mar run", "data": [365.61, 350.0, 438.9, 343.78, 424.01, 445.66, null, null, null, null, null], "color": "#c7d5e3"}, {"label": "Apr run", "data": [null, 305.21, 424.45, 355.61, 508.57, 422.2, 383.49, null, null, null, null], "color": "#8FD0EC"}, {"label": "May run", "data": [null, null, 658.48, 346.16, 769.64, 599.11, 409.17, 624.3, null, null, null], "color": "#4FB6E0"}, {"label": "Jun run", "data": [null, null, null, 350.97, 619.14, 485.06, 369.72, 556.63, 357.85, null, null], "color": "#236192"}, {"label": "Jul run", "data": [null, null, null, null, 643.38, 611.73, 666.03, 526.7, 417.74, 420.75, null], "color": "#0E2A47"}, {"label": "Aug run", "data": [null, null, null, null, null, 659.0, 406.79, 626.03, 397.46, 408.99, 305.33], "color": "#FF8200"}], "actual": [332.0, 455.0, 615.0, 678.0, 516.0, 0.0, 0.0, 0.0, 0.0, 0.0, null]}};
+
+Chart.defaults.font.family = "'Century Gothic','Segoe UI',Arial,sans-serif";
+Chart.defaults.color = "#5b6b80";
+
+function fanChart(id, payload, title) {
+  const ds = payload.datasets.map((d, i) => ({
+    label: d.label, data: d.data, borderColor: d.color, backgroundColor: d.color,
+    borderWidth: i === payload.datasets.length - 1 ? 3 : 2, pointRadius: 2, spanGaps: true, tension: .25
+  }));
+  ds.push({ label: 'Actual', data: payload.actual, borderColor: '#1a2230', backgroundColor: '#1a2230',
+    borderWidth: 0, pointRadius: 5, pointStyle: 'circle', showLine: false });
+  new Chart(document.getElementById(id), {
+    type: 'line',
+    data: { labels: payload.labels, datasets: ds },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { title: { display: true, text: title }, legend: { position: 'bottom' } },
+      scales: { y: { beginAtZero: true } } }
+  });
+}
+fanChart('chFan250', DD.fan250, '250 Vet light (D300) - each monthly run\'s view of the same future months');
+fanChart('chFan626', DD.fan626, '626 Medical Table (D100) - the high-revenue whiplash case');
+
+new Chart(document.getElementById('chCause'), {
+  data: {
+    labels: DD.causes.labels,
+    datasets: [
+      { type: 'bar', label: 'Jolt events (>25% revision)', data: DD.causes.counts,
+         backgroundColor: ['#236192', '#DF4661', '#00A499', '#F2A93B', '#5b6b80'].slice(0, DD.causes.labels.length),
+         yAxisID: 'y' },
+      { type: 'line', label: '% of jolts that improved accuracy', data: DD.causes.improved,
+         borderColor: '#FF8200', backgroundColor: '#FF8200', yAxisID: 'y2', pointRadius: 6, borderWidth: 2 }
+    ]
+  },
+  options: { responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'bottom' } },
+    scales: {
+      y: { beginAtZero: true, title: { display: true, text: 'jolt events' } },
+      y2: { position: 'right', min: 0, max: 100, grid: { drawOnChartArea: false },
+            title: { display: true, text: '% improved' },
+            ticks: { callback: v => v + '%' } }
+    } }
+});
+
+const betaPts = [];
+for (let x = -1.5; x <= 1.5; x += 3) betaPts.push({ x: x, y: DD.scatter.intercept + DD.scatter.beta * x });
+new Chart(document.getElementById('chScatter'), {
+  type: 'scatter',
+  data: { datasets: [
+    { label: 'SKU x cycle', data: DD.scatter.pts, backgroundColor: 'rgba(35,97,146,.35)', pointRadius: 3 },
+    { label: 'Fitted response (beta = ' + DD.scatter.beta.toFixed(2) + ')', type: 'line',
+       data: [{x: -1.5, y: DD.scatter.intercept - 1.5 * DD.scatter.beta}, {x: 1.5, y: DD.scatter.intercept + 1.5 * DD.scatter.beta}],
+       borderColor: '#FF8200', borderWidth: 3, pointRadius: 0 },
+    { label: 'Proportional response (beta = 1)', type: 'line',
+       data: [{x: -1.5, y: -1.5}, {x: 1.5, y: 1.5}],
+       borderColor: '#5b6b80', borderDash: [6, 5], borderWidth: 2, pointRadius: 0 }
+  ] },
+  options: { responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'bottom' } },
+    scales: {
+      x: { min: -1.5, max: 1.5, title: { display: true, text: "last month's miss (% of actual)" },
+           ticks: { callback: v => (v * 100) + '%' } },
+      y: { min: -1.5, max: 1.5, title: { display: true, text: 'revision applied to next 3 months' },
+           ticks: { callback: v => (v * 100) + '%' } }
+    } }
+});
+
+new Chart(document.getElementById('chFVA'), {
+  data: {
+    labels: DD.fva.labels,
+    datasets: [
+      { type: 'bar', label: 'WAPE after the revision', data: DD.fva.after, backgroundColor: '#236192', yAxisID: 'y' },
+      { type: 'bar', label: 'WAPE if left alone', data: DD.fva.alone, backgroundColor: '#8FD0EC', yAxisID: 'y' },
+      { type: 'line', label: '% of revisions that improved', data: DD.fva.improved, borderColor: '#FF8200',
+         backgroundColor: '#FF8200', yAxisID: 'y2', pointRadius: 6, borderWidth: 2 }
+    ]
+  },
+  options: { responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'bottom' } },
+    scales: {
+      y: { beginAtZero: true, title: { display: true, text: 'WAPE %' } },
+      y2: { position: 'right', min: 0, max: 100, grid: { drawOnChartArea: false },
+            title: { display: true, text: '% improved' }, ticks: { callback: v => v + '%' } }
+    } }
+});
+</script>
+
+<script>
+/* ===== STORY FORMAT: progressive-disclosure plumbing ===== */
+(function storyDisclosure() {
+  /* Resize charts inside an evidence <details> the first time it opens.
+     Production builds every chart eagerly; a chart in a closed <details>
+     binds to a 0x0 canvas and needs a resize once its section is visible. */
+  document.querySelectorAll('details.evidence').forEach(function (d) {
+    var done = false;
+    d.addEventListener('toggle', function () {
+      if (!d.open || done) return;
+      done = true;
+      requestAnimationFrame(function () {
+        d.querySelectorAll('canvas').forEach(function (cv) {
+          var ch = (typeof Chart !== 'undefined' && Chart.getChart) ? Chart.getChart(cv) : null;
+          if (ch) ch.resize();
+        });
+      });
+    });
+  });
+
+  /* Clicking any in-page anchor opens the evidence section it lands in (and any
+     nested <details>), so the briefing's "see the evidence" links work. */
+  document.querySelectorAll('a[href^="#"]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      var t = document.getElementById(a.getAttribute('href').slice(1));
+      if (!t) return;
+      var d = t.closest('details');
+      while (d) { d.open = true; d = d.parentElement ? d.parentElement.closest('details') : null; }
+    });
+  });
+})();
+</script>
+
+</body>
+</html>
