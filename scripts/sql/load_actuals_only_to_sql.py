@@ -48,6 +48,16 @@ def parse_args() -> argparse.Namespace:
         help="Preview row counts/cutoffs without writing to SQL.",
     )
     ap.add_argument(
+        "--include-incomplete-months",
+        action="store_true",
+        help=(
+            "Also load current/future months from the workbook. Default OFF: the "
+            "workbook carries full-year rows with zeros in unclosed months, and "
+            "loading them plants misleading zero 'demand' in the fact table "
+            "(2026-08 audit finding). Only pass this deliberately."
+        ),
+    )
+    ap.add_argument(
         "--replace",
         action="store_true",
         help="Deprecated alias for --mode replace_all.",
@@ -236,6 +246,15 @@ def main() -> int:
         cutoff_month = None
         max_loaded_month = None
         grouped_to_load = grouped
+        incomplete_rows_dropped = 0
+        if not args.include_incomplete_months:
+            # ALL modes drop unclosed months by default (previously only the
+            # append mode did, so upsert_all/replace_all planted full-year
+            # zero rows for future months -- the 2026-08 audit "zeros landmine").
+            cutoff_month = last_completed_month(as_of_date)
+            before = len(grouped_to_load)
+            grouped_to_load = grouped_to_load[grouped_to_load["Month"] <= cutoff_month].copy()
+            incomplete_rows_dropped = before - len(grouped_to_load)
         if mode == "append_new_completed_months":
             cutoff_month = last_completed_month(as_of_date)
             grouped_to_load = grouped_to_load[grouped_to_load["Month"] <= cutoff_month].copy()
@@ -300,6 +319,7 @@ def main() -> int:
                 ),
                 "source_rows_raw": int(len(df)),
                 "rows_loaded_after_grouping": int(len(grouped)),
+                "incomplete_month_rows_dropped": int(incomplete_rows_dropped),
                 "rows_selected_for_write": int(len(grouped_to_load)),
                 "unique_product_bu_pairs_selected": (
                     int(grouped_to_load[["Product", "Division"]].drop_duplicates().shape[0])

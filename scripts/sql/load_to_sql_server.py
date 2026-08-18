@@ -380,12 +380,27 @@ def load_dimensions(cur, data):
 
 def load_actuals(cur, data, batch_id, source_file):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    # Only completed months belong in fact_actuals_monthly. The workbook carries
+    # full-year rows with zeros in unclosed months; loading those plants
+    # indistinguishable-from-real zero "demand" that any reader without a month
+    # cutoff mis-counts (bit the 2026-08 whiplash validation). Current and
+    # future months are skipped here and load naturally once they close.
+    completed_cutoff = now.date().replace(day=1)  # first of current month (exclusive)
     rows = []
+    skipped_incomplete = 0
     for _, r in data["actuals"].iterrows():
         p, u, m = s(r.get("Product")), s(r.get("Division")), d(r.get("Month"), month=True)
         if not (p and u and m):
             continue
+        if m >= completed_cutoff:
+            skipped_incomplete += 1
+            continue
         rows.append((p, u, m, f(r.get("Actuals")), f(r.get("Bookings")), source_file, str(batch_id), "Excel", now))
+    if skipped_incomplete:
+        print(
+            f"  actuals: skipped {skipped_incomplete} row(s) for months >= "
+            f"{completed_cutoff} (not yet closed; they load once completed)"
+        )
     upsert(
         cur,
         "fact_actuals_monthly",
