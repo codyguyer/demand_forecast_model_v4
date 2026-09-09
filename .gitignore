@@ -24,3 +24,6 @@ logs/
 
 # diagnostics data extracts stay local (repo policy: data files untracked)
 diagnostics/*/data/*.parquet
+
+# Essbase coverage allowlist is config, not data: track it despite *.csv
+!config/essbase_coverage_allowlist.csv

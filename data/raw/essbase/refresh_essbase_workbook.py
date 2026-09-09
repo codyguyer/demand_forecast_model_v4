@@ -1,15 +1,14 @@
 import argparse
-import os
-import time
 import gc
+import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Optional
 
 import win32com.client as win32
 import win32process
-from pywinauto import Desktop
-from pywinauto import Application
+from pywinauto import Application, Desktop
 
 
 def _pick_workbook(path_arg: Optional[str]) -> Path:
@@ -218,6 +217,147 @@ def _auth_dialog_present() -> bool:
     return False
 
 
+def _refresh_one_sheet(excel, ws, excel_hwnd: int, args) -> None:
+    """Click Smart View Refresh on ``ws`` and wait for Excel to settle.
+
+    Success here means "Excel looks calm" (calc state stable / Ready), which a
+    silently no-oped retrieve also satisfies -- pair with ``--verify`` or the
+    Essbase coverage screen for a data-level guarantee.
+    """
+    print(f"Refreshing sheet: {ws.Name}")
+    ws.Activate()
+    clicked = False
+    for _ in range(3):
+        try:
+            _click_essbase_refresh(excel_hwnd)
+            clicked = True
+            break
+        except RuntimeError:
+            time.sleep(1)
+    if not clicked:
+        raise RuntimeError(f"Failed to click Refresh on sheet: {ws.Name}")
+
+    deadline = time.time() + args.refresh_timeout
+    earliest_exit = time.time() + 5
+    auth_deadline = time.time() + args.dialog_seconds
+    handled_auth = False
+    stable_calc_since = None
+    while time.time() < deadline:
+        if time.time() < auth_deadline:
+            if _try_handle_login_dialog(args.username, args.password):
+                handled_auth = True
+        auth_open = _auth_dialog_present()
+        # Swallow transient COM busy errors (RPC_E_SERVERCALL_RETRYLATER /
+        # "the message filter indicated that the application is busy")
+        # raised mid-Smart-View-callback. Treat as still-busy and keep polling.
+        try:
+            calc_done = excel.CalculationState == 0
+        except Exception:  # noqa: BLE001
+            calc_done = False
+        try:
+            ready = bool(excel.Ready)
+        except Exception:  # noqa: BLE001
+            ready = False
+        now = time.time()
+        if (not auth_open) and calc_done:
+            if stable_calc_since is None:
+                stable_calc_since = now
+        else:
+            stable_calc_since = None
+        if (not auth_open) and calc_done and ready and time.time() >= earliest_exit:
+            # If auth prompt was handled, give Smart View extra time to resume and finish.
+            if handled_auth:
+                time.sleep(2)
+            break
+        if (
+            stable_calc_since is not None
+            and now >= earliest_exit
+            and (now - stable_calc_since) >= args.ready_grace_seconds
+        ):
+            # Some Smart View sessions never return Excel.Ready=True despite completed refresh.
+            print(
+                f"Refresh completed with Excel.Ready=False on sheet {ws.Name}; "
+                f"accepted after {args.ready_grace_seconds}s stable calc/auth state."
+            )
+            if handled_auth:
+                time.sleep(2)
+            break
+        time.sleep(1)
+    else:
+        raise TimeoutError(f"Refresh timed out on sheet: {ws.Name}")
+
+    # Let Smart View UI settle before next sheet.
+    time.sleep(1.0)
+    print(f"Finished sheet: {ws.Name}")
+
+
+def _numeric_count(excel, ws) -> int:
+    """NONZERO numeric cells in the sheet's used range (COUNT minus COUNTIF(=0)).
+    Smart View renders #Missing as 0, so an entirely-missing retrieve is all
+    zeros -- counting zeros would pass it. Text / error values (#REF!) never
+    count. Header cells that happen to be numeric are a documented residual;
+    the coverage screen's value_presence is the data-region check. Tolerates
+    transient COM-busy."""
+    last_error = None
+    for _ in range(3):
+        try:
+            rng = ws.UsedRange
+            total = int(excel.WorksheetFunction.Count(rng))
+            zeros = int(excel.WorksheetFunction.CountIf(rng, 0))
+            return max(total - zeros, 0)
+        except Exception as ex:  # noqa: BLE001
+            last_error = ex
+            time.sleep(1.0)
+    print(f"Warning: numeric count failed on sheet {ws.Name}: {last_error}")
+    return 0
+
+
+def _wait_numeric_count(count_fn, min_numeric: int, settle_seconds: float, poll_seconds: float,
+                        sleep_fn=time.sleep, clock=time.time) -> tuple[bool, int]:
+    """Poll ``count_fn`` until it reaches ``min_numeric`` or ``settle_seconds`` elapse.
+
+    COUNT is monotone non-decreasing while a retrieve is still writing cells, so
+    passing early is safe; only the failure path waits the full window.
+    Pure (injectable sleep/clock) so it is unit-testable without Excel.
+    """
+    deadline = clock() + settle_seconds
+    last = int(count_fn())
+    while last < min_numeric and clock() < deadline:
+        sleep_fn(poll_seconds)
+        last = int(count_fn())
+    return last >= min_numeric, last
+
+
+def _verify_sheet(excel, ws, excel_hwnd: int, args) -> None:
+    """Data-level guard behind ``--verify``: settle -> one re-refresh -> raise.
+
+    Residual risk (documented): a no-op refresh that leaves the previous values
+    in place still passes COUNT>0. The Essbase coverage screen
+    (``scripts/preflight/check_essbase_coverage.py``) is the stale-data detector;
+    this guard catches the "grid came back empty / cleared" case.
+    """
+    count_fn = lambda: _numeric_count(excel, ws)  # noqa: E731
+    ok, n = _wait_numeric_count(count_fn, args.verify_min_numeric, args.verify_settle_seconds, args.verify_poll_seconds)
+    if ok:
+        print(f"Verified sheet {ws.Name}: {n} numeric cells (min {args.verify_min_numeric}).")
+        return
+    for attempt in range(1, int(args.verify_retries) + 1):
+        print(
+            f"WARNING: sheet {ws.Name} has {n} numeric cells (< {args.verify_min_numeric}) after "
+            f"{args.verify_settle_seconds}s; Smart View refresh may have silently no-oped. "
+            f"Re-refreshing (attempt {attempt}/{args.verify_retries})."
+        )
+        _refresh_one_sheet(excel, ws, excel_hwnd, args)
+        ok, n = _wait_numeric_count(count_fn, args.verify_min_numeric, args.verify_settle_seconds, args.verify_poll_seconds)
+        if ok:
+            print(f"Verified sheet {ws.Name} after re-refresh: {n} numeric cells.")
+            return
+    raise RuntimeError(
+        f"Stale refresh on sheet {ws.Name}: {n} numeric cells < {args.verify_min_numeric}; "
+        "Smart View refresh silently no-oped. Workbook NOT saved."
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Refresh Essbase/Smart View workbook without manual interaction.")
     parser.add_argument("--workbook", help="Path to workbook. Defaults to first .xlsx in script folder.")
@@ -249,6 +389,18 @@ def main() -> int:
         "formula-only sheets that carry stale ad-hoc grid metadata — refreshing "
         "those re-renders the stored grid and destroys typed rows/formulas).",
     )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="After each sheet refresh, require at least --verify-min-numeric NONZERO numeric "
+        "cells in the used range (#Missing renders as 0 so zeros do not count; text/#REF! do not). On failure: wait, "
+        "re-refresh once, then raise WITHOUT saving the workbook. Catches a Smart View "
+        "refresh that silently no-oped on an empty/cleared grid.",
+    )
+    parser.add_argument("--verify-min-numeric", type=int, default=1, help="Minimum NONZERO numeric cells per verified sheet.")
+    parser.add_argument("--verify-settle-seconds", type=int, default=30, help="How long to keep polling the count before calling the refresh a no-op.")
+    parser.add_argument("--verify-poll-seconds", type=int, default=5, help="Poll interval while waiting for the count.")
+    parser.add_argument("--verify-retries", type=int, default=1, help="Re-refresh attempts after a failed verification.")
     args = parser.parse_args()
 
     if not args.password:
@@ -259,6 +411,7 @@ def main() -> int:
     excel = None
     wb = None
     excel_pid = None
+    saved = False
 
     try:
         # Use an isolated Excel instance so refresh automation doesn't attach to
@@ -321,79 +474,22 @@ def main() -> int:
         # avoids foreground-window theft during the per-sheet refresh loop.
 
         for ws in target_sheets:
-            print(f"Refreshing sheet: {ws.Name}")
-            ws.Activate()
-            clicked = False
-            for _ in range(3):
-                try:
-                    _click_essbase_refresh(excel_hwnd)
-                    clicked = True
-                    break
-                except RuntimeError:
-                    time.sleep(1)
-            if not clicked:
-                raise RuntimeError(f"Failed to click Refresh on sheet: {ws.Name}")
-
-            deadline = time.time() + args.refresh_timeout
-            earliest_exit = time.time() + 5
-            auth_deadline = time.time() + args.dialog_seconds
-            handled_auth = False
-            stable_calc_since = None
-            while time.time() < deadline:
-                if time.time() < auth_deadline:
-                    if _try_handle_login_dialog(args.username, args.password):
-                        handled_auth = True
-                auth_open = _auth_dialog_present()
-                # Swallow transient COM busy errors (RPC_E_SERVERCALL_RETRYLATER /
-                # "the message filter indicated that the application is busy")
-                # raised mid-Smart-View-callback. Treat as still-busy and keep polling.
-                try:
-                    calc_done = excel.CalculationState == 0
-                except Exception:  # noqa: BLE001
-                    calc_done = False
-                try:
-                    ready = bool(excel.Ready)
-                except Exception:  # noqa: BLE001
-                    ready = False
-                now = time.time()
-                if (not auth_open) and calc_done:
-                    if stable_calc_since is None:
-                        stable_calc_since = now
-                else:
-                    stable_calc_since = None
-                if (not auth_open) and calc_done and ready and time.time() >= earliest_exit:
-                    # If auth prompt was handled, give Smart View extra time to resume and finish.
-                    if handled_auth:
-                        time.sleep(2)
-                    break
-                if (
-                    stable_calc_since is not None
-                    and now >= earliest_exit
-                    and (now - stable_calc_since) >= args.ready_grace_seconds
-                ):
-                    # Some Smart View sessions never return Excel.Ready=True despite completed refresh.
-                    print(
-                        f"Refresh completed with Excel.Ready=False on sheet {ws.Name}; "
-                        f"accepted after {args.ready_grace_seconds}s stable calc/auth state."
-                    )
-                    if handled_auth:
-                        time.sleep(2)
-                    break
-                time.sleep(1)
-            else:
-                raise TimeoutError(f"Refresh timed out on sheet: {ws.Name}")
-
-            # Let Smart View UI settle before next sheet.
-            time.sleep(1.0)
-            print(f"Finished sheet: {ws.Name}")
+            _refresh_one_sheet(excel, ws, excel_hwnd, args)
+            if args.verify:
+                _verify_sheet(excel, ws, excel_hwnd, args)
 
         wb.Save()
+        saved = True
         print(f"Refresh completed and saved: {workbook_path}")
         return 0
     finally:
         if wb is not None:
             try:
-                wb.Close(SaveChanges=True)
+                # Legacy behaviour (no --verify): always persist whatever Smart View
+                # left in the grid. With --verify a failed verification must NOT
+                # be written back, so the workbook (and its mtime) stays untouched
+                # and callers' timestamp guards remain meaningful.
+                wb.Close(SaveChanges=(not args.verify) and not saved)
             except Exception as ex:  # noqa: BLE001
                 print(f"Warning: workbook close raised error: {ex}")
         if excel is not None:

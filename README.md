@@ -95,6 +95,7 @@ pip install -r requirements.txt
 Month-close input refresh (run before forecast stages):
 ```bash
 python -m scripts.ingest.refresh_essbase_inputs
+python -m scripts.preflight.check_essbase_coverage            # Essbase coverage pre-screen (read-only)
 python -m scripts.ingest.build_actuals_bookings_from_raw
 python -m scripts.sql.load_actuals_only_to_sql --mode upsert_all --as-of-date 2026-03-02
 python -m scripts.sql.load_budget_only_to_sql --snapshot-month 2026-03
@@ -103,7 +104,8 @@ python -m scripts.sql.load_forecasts_only_to_sql --snapshot-month 2026-03
 python -m scripts.sql.refresh_salesforce_pipeline_to_sql --merge-years 2026
 ```
 Notes:
-- `refresh_essbase_inputs` refreshes the raw Actuals, Bookings, Budget, Shipments, and Forecasts Essbase workbooks via Smart View automation.
+- `refresh_essbase_inputs` refreshes the raw Actuals, Bookings, Budget, Shipments, and Forecasts Essbase workbooks via Smart View automation. It passes `--verify` to the shared driver (`data/raw/essbase/refresh_essbase_workbook.py`) so a sheet that comes back with no numeric cells is re-refreshed once and then raises **without saving** the workbook; `--no-verify` restores the legacy behaviour.
+- `scripts.preflight.check_essbase_coverage` is the **Essbase coverage pre-screen** (config `config/essbase_coverage.yaml`, allowlist `config/essbase_coverage_allowlist.csv`). The member list inside a Smart View grid is frozen in the workbook, so a product added to `product_catalog_master.xlsx` but never typed into the grid gets zero rows and silently no forecast. The screen diffs the active catalog against every grid (`member_present`), checks each required fiscal year has all 12 months per member (`fy_complete`; a numeric 0 counts, a missing row does not), requires nonzero data in the last complete month / current FY (`value_presence`, the silent no-op detector), flags duplicate member rows (`duplicate_member_rows`; loaders SUM them) and raw members with value but no catalog mapping (`unmapped_members_with_value`). `--phase post_load` adds `sql_roster_coverage` (active `dim_product` pairs vs the loaded fact tables). It prints `[GATE] essbase_coverage ...` lines and `==== TOTAL: N/M passed; F failed ====`, and writes `outputs/<run_id>_essbase_coverage/{coverage_report.json,coverage_findings.csv,remediation.md,stage_metrics.json}`. It never writes into a workbook: `remediation.md` lists the exact member/sheet/rows to add by hand. `policy_default: warn` today; flip to `fail` once the known gaps are remediated.
 - Essbase credentials can live in `.local/essbase_credentials.json` using `config/essbase_credentials.example.json` as the template; `ESSBASE_USERNAME` and `ESSBASE_PASSWORD` remain valid fallbacks.
 - `build_actuals_bookings_from_raw` refreshes Essbase workbooks first by default; use `--skip-refresh` when the shared refresh step already ran.
 - Use `--mode upsert_all` so corrected values for already-loaded months (for example February close adjustments) are updated in SQL.
@@ -184,6 +186,7 @@ python scripts/run_full_pipeline_sql.py
    - Refresh controls:
      - `--skip-input-refresh` skips both pre-refresh steps.
      - `--skip-essbase-refresh` skips Essbase workbook refresh only.
+     - `--skip-coverage-screen` skips the Essbase coverage pre-screen (`input_coverage_screen`, right after the Essbase refresh) and the post-load SQL roster check (`input_coverage_sql`, before stage 1); `--coverage-policy warn|fail` (default `warn`) decides whether a failing check blocks the run before any SQL load; `--coverage-config PATH` overrides `config/essbase_coverage.yaml`; `--max-missing-sku-pairs N` is an optional health gate on the screen's `missing_sku_pairs` metric.
      - `--skip-actuals-refresh` skips actuals refresh only.
      - `--skip-budget-refresh` skips budget refresh only.
      - `--skip-shipments-refresh` skips shipments refresh only.

@@ -5,7 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 BASE_DIR = Path(__file__).resolve().parents[2]
 ESSBASE_DIR = BASE_DIR / "data" / "raw" / "essbase"
 REFRESH_SCRIPT = ESSBASE_DIR / "refresh_essbase_workbook.py"
@@ -29,6 +28,12 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Essbase password. Defaults to .local/essbase_credentials.json or ESSBASE_PASSWORD.",
     )
+    parser.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="Skip the post-refresh numeric-cell verification (--verify in the shared driver). "
+        "Default ON: an empty/cleared grid after refresh raises and the workbook is not saved.",
+    )
     return parser.parse_args()
 
 
@@ -42,7 +47,7 @@ def load_local_credentials() -> dict[str, str]:
     }
 
 
-def refresh_workbook(workbook_name: str, username: str, password: str) -> None:
+def refresh_workbook(workbook_name: str, username: str, password: str, verify: bool = True) -> None:
     workbook_path = ESSBASE_DIR / workbook_name
     if not workbook_path.exists():
         raise FileNotFoundError(f"Workbook not found: {workbook_path}")
@@ -56,6 +61,8 @@ def refresh_workbook(workbook_name: str, username: str, password: str) -> None:
         "--password",
         password,
     ]
+    if verify:
+        cmd.append("--verify")
     subprocess.run(cmd, cwd=ESSBASE_DIR, check=True)
 
 
@@ -71,7 +78,7 @@ def main() -> int:
 
     for workbook_name in WORKBOOKS:
         print(f"Refreshing {workbook_name} ...")
-        refresh_workbook(workbook_name, username, password)
+        refresh_workbook(workbook_name, username, password, verify=not args.no_verify)
     print("All Essbase workbooks refreshed successfully.")
     return 0
 

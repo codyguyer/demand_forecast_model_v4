@@ -121,7 +121,14 @@ def _run_full(args: argparse.Namespace, passthrough: List[str]) -> int:
         if not _guard_destructive(passthrough, args.yes):
             return 2
 
-    cmd = _py("scripts/run_full_pipeline_sql.py", *passthrough)
+    # Coverage flags are wrapper args (shared with --mode inputs); forward them to
+    # the pipeline unless the caller already passed the pipeline-level spelling.
+    forwarded = list(passthrough)
+    if args.skip_coverage and "--skip-coverage-screen" not in forwarded:
+        forwarded.append("--skip-coverage-screen")
+    if "--coverage-policy" not in forwarded and not any(t.startswith("--coverage-policy=") for t in forwarded):
+        forwarded += ["--coverage-policy", args.coverage_policy]
+    cmd = _py("scripts/run_full_pipeline_sql.py", *forwarded)
     res = _run_stage(cmd, "v4_full", args.dry_run)
     if res is None:
         ops_lib.emit_status({"mode": "full", "dry_run": True, "passthrough": passthrough})
@@ -149,6 +156,23 @@ def _run_inputs(args: argparse.Namespace) -> int:
     stages: List[tuple] = []
     if not args.skip_essbase:
         stages.append(("essbase", _py("-m", "scripts.ingest.refresh_essbase_inputs")))
+    coverage_available = (REPO_DIR / "scripts" / "preflight" / "check_essbase_coverage.py").is_file()
+    if not args.skip_coverage and not coverage_available:
+        if args.coverage_policy == "fail":
+            # Fail closed: a blocking policy with no checker present must not run the loads.
+            print("ERROR: --coverage-policy fail requested but scripts/preflight/check_essbase_coverage.py "
+                  "is not present in this repo (promote the coverage screen first, or pass --skip-coverage).",
+                  file=sys.stderr)
+            ops_lib.emit_status({"mode": "inputs", "ok": False, "stage": "coverage", "error": "coverage checker missing"})
+            return 2
+        print("  NOTE: scripts/preflight/check_essbase_coverage.py not present in this repo "
+              "(not promoted yet) -- coverage stages skipped (policy=warn).")
+    if not args.skip_coverage and coverage_available:
+        # Essbase coverage pre-screen: roster / FY completeness / stale month /
+        # duplicates on the raw grids. Under --coverage-policy fail a failing check
+        # stops here, before any SQL load (stop-on-first-fail below).
+        stages.append(("coverage", _py("-m", "scripts.preflight.check_essbase_coverage",
+                                       "--phase", "pre_load", "--policy", args.coverage_policy)))
     actuals = _py("-m", "scripts.sql.load_actuals_only_to_sql", "--mode", args.actuals_mode, *sql_args)
     if args.actuals_as_of_date:
         actuals += ["--as-of-date", args.actuals_as_of_date]
@@ -167,6 +191,17 @@ def _run_inputs(args: argparse.Namespace) -> int:
     stages.append(("forecasts_input", forecasts))
     if not args.skip_salesforce:
         stages.append(("salesforce", _py("-m", "scripts.sql.refresh_salesforce_pipeline_to_sql")))
+    if not args.skip_coverage and coverage_available:
+        # Post-load: every active dim_product pair must be present in the loaded
+        # fact tables (otherwise the order selector silently drops it).
+        coverage_sql = _py("-m", "scripts.preflight.check_essbase_coverage",
+                           "--phase", "post_load", "--policy", args.coverage_policy)
+        for flag, value in (("--budget-snapshot-month", args.budget_snapshot_month),
+                            ("--forecasts-snapshot-month", args.forecasts_snapshot_month),
+                            ("--shipments-snapshot-month", args.shipments_snapshot_month)):
+            if value:
+                coverage_sql += [flag, value]
+        stages.append(("coverage_sql", coverage_sql))
 
     _banner(f"v4 INPUTS  stages: {', '.join(s for s, _ in stages)}")
     if not args.dry_run:
@@ -339,6 +374,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="phase3 only: forecast load target (test -> fact_forecast_monthly_test).")
     # inputs knobs
     p.add_argument("--skip-essbase", action="store_true", help="inputs: skip the Essbase refresh stage.")
+    p.add_argument("--skip-coverage", action="store_true",
+                   help="inputs/full: skip the Essbase coverage pre-screen (coverage) and post-load roster check (coverage_sql).")
+    p.add_argument("--coverage-policy", choices=["warn", "fail"], default="warn",
+                   help="inputs/full: coverage screen policy; 'fail' blocks before any SQL load on a failing check (forwarded to the pipeline in full mode).")
     p.add_argument("--skip-salesforce", action="store_true", help="inputs: skip the Salesforce refresh stage.")
     p.add_argument("--actuals-mode", default="upsert_all",
                    choices=["append_new_completed_months", "upsert_all", "replace_all"],

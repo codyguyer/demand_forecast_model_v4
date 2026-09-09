@@ -62,6 +62,11 @@ def build_stage_health_row(run_id: str, stage_payload: dict[str, Any]) -> dict[s
         "row_counts_json": json.dumps(metrics.get("row_counts", {})),
         "skip_reasons_json": json.dumps(metrics.get("skip_reasons", {})),
         "model_family_utilization_json": json.dumps(metrics.get("model_family_utilization", {})),
+        # Essbase coverage screen (input_coverage_screen / input_coverage_sql); 0 for other stages.
+        "missing_sku_pairs": int(metrics.get("missing_sku_pairs", 0) or 0),
+        "stale_targets": int(metrics.get("stale_targets", 0) or 0),
+        "coverage_failed_checks": int(metrics.get("coverage_failed_checks", 0) or 0),
+        "coverage_warned_checks": int(metrics.get("coverage_warned_checks", 0) or 0),
     }
 
 
@@ -70,10 +75,34 @@ def evaluate_stage_gates(
     *,
     max_skip_rate: Optional[float] = None,
     max_runtime_seconds: Optional[float] = None,
+    max_missing_sku_pairs: Optional[int] = None,
+    max_coverage_failed_checks: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     breaches: list[dict[str, Any]] = []
     for row in stage_rows:
         stage_name = row["stage_name"]
+        missing_pairs = int(row.get("missing_sku_pairs", 0) or 0)
+        if max_missing_sku_pairs is not None and missing_pairs > int(max_missing_sku_pairs):
+            breaches.append(
+                {
+                    "stage_name": stage_name,
+                    "gate_name": "max_missing_sku_pairs",
+                    "actual": missing_pairs,
+                    "threshold": int(max_missing_sku_pairs),
+                    "message": f"missing_sku_pairs {missing_pairs} exceeded threshold {int(max_missing_sku_pairs)}",
+                }
+            )
+        failed_checks = int(row.get("coverage_failed_checks", 0) or 0)
+        if max_coverage_failed_checks is not None and failed_checks > int(max_coverage_failed_checks):
+            breaches.append(
+                {
+                    "stage_name": stage_name,
+                    "gate_name": "max_coverage_failed_checks",
+                    "actual": failed_checks,
+                    "threshold": int(max_coverage_failed_checks),
+                    "message": f"coverage_failed_checks {failed_checks} exceeded threshold {int(max_coverage_failed_checks)}",
+                }
+            )
         if max_skip_rate is not None and float(row["skip_rate"]) > float(max_skip_rate):
             breaches.append(
                 {

@@ -82,6 +82,28 @@ def parse_args() -> argparse.Namespace:
         help="Skip pre-refresh Essbase workbook refresh step.",
     )
     ap.add_argument(
+        "--skip-coverage-screen",
+        action="store_true",
+        help="Skip the Essbase coverage pre-screen (input_coverage_screen) and the post-load SQL roster check (input_coverage_sql).",
+    )
+    ap.add_argument(
+        "--coverage-policy",
+        choices=["warn", "fail"],
+        default="warn",
+        help="Essbase coverage screen policy: 'fail' blocks the run before any SQL load on a failing check; 'warn' prints [GATE] lines and continues.",
+    )
+    ap.add_argument(
+        "--coverage-config",
+        default=None,
+        help="Override config/essbase_coverage.yaml for the coverage screen.",
+    )
+    ap.add_argument(
+        "--max-missing-sku-pairs",
+        type=int,
+        default=None,
+        help="Optional gate: max catalog products missing from the Essbase grids / fact tables (evaluated with --gate-policy).",
+    )
+    ap.add_argument(
         "--skip-actuals-refresh",
         action="store_true",
         help="Skip pre-refresh actuals load step.",
@@ -264,6 +286,37 @@ def _build_essbase_refresh_cmd() -> list[str]:
         "-m",
         "scripts.ingest.refresh_essbase_inputs",
     ]
+
+
+def _build_coverage_screen_cmd(
+    args: argparse.Namespace, sql_args: list[str], run_id: str, phase: str, stage_name: str
+) -> list[str]:
+    """Essbase coverage screen: ``pre_load`` reads the raw workbooks (no SQL),
+    ``post_load`` diffs dim_product against the loaded fact tables."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.preflight.check_essbase_coverage",
+        "--phase",
+        phase,
+        "--policy",
+        args.coverage_policy,
+        "--run-id",
+        run_id,
+        "--output-dir",
+        str(BASE / "outputs" / f"{run_id}_{stage_name}"),
+    ]
+    if args.coverage_config:
+        cmd += ["--config", args.coverage_config]
+    if phase == "post_load":
+        # each snapshot table is checked against ITS OWN resolved month
+        cmd += [
+            *sql_args,
+            "--budget-snapshot-month", _resolved_budget_snapshot_month(args)[:7],
+            "--forecasts-snapshot-month", _resolved_forecasts_snapshot_month(args)[:7],
+            "--shipments-snapshot-month", _resolved_shipments_snapshot_month(args)[:7],
+        ]
+    return cmd
 
 
 def _build_budget_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
@@ -500,6 +553,12 @@ def main() -> int:
     def _refresh_essbase() -> None:
         _run(_build_essbase_refresh_cmd())
 
+    def _coverage_screen() -> None:
+        _run(_build_coverage_screen_cmd(args, sql_args, run_id, "pre_load", "input_coverage_screen"))
+
+    def _coverage_sql() -> None:
+        _run(_build_coverage_screen_cmd(args, sql_args, run_id, "post_load", "input_coverage_sql"))
+
     def _refresh_budget() -> None:
         _run(_build_budget_refresh_cmd(args, sql_args))
 
@@ -671,16 +730,24 @@ def main() -> int:
             params=[run_id],
         )
     try:
+        if not args.skip_input_refresh and not args.skip_essbase_refresh:
+            t0 = time.time()
+            _run_stage(args, run_id, "input_refresh_essbase", _refresh_essbase, subset_key_count=subset_count)
+            stage_run_dirs["input_refresh_essbase"] = _capture_refresh_stage_metrics(
+                run_id=run_id,
+                stage_name="input_refresh_essbase",
+                runtime_seconds=time.time() - t0,
+                row_counts={},
+            )
+        if not args.skip_coverage_screen:
+            # Pre-load screen of the raw Essbase grids (roster / FY completeness /
+            # stale month / duplicates). Deliberately OUTSIDE --skip-input-refresh /
+            # --skip-essbase-refresh: it screens the workbooks as they are on disk,
+            # and only --skip-coverage-screen disables it. A non-zero exit under
+            # --coverage-policy fail stops the run before any SQL load.
+            _run_stage(args, run_id, "input_coverage_screen", _coverage_screen, subset_key_count=subset_count)
+            stage_run_dirs["input_coverage_screen"] = BASE / "outputs" / f"{run_id}_input_coverage_screen"
         if not args.skip_input_refresh:
-            if not args.skip_essbase_refresh:
-                t0 = time.time()
-                _run_stage(args, run_id, "input_refresh_essbase", _refresh_essbase, subset_key_count=subset_count)
-                stage_run_dirs["input_refresh_essbase"] = _capture_refresh_stage_metrics(
-                    run_id=run_id,
-                    stage_name="input_refresh_essbase",
-                    runtime_seconds=time.time() - t0,
-                    row_counts={},
-                )
             if not args.skip_actuals_refresh:
                 t0 = time.time()
                 _run_stage(args, run_id, "input_refresh_actuals", _refresh_actuals, subset_key_count=subset_count)
@@ -870,6 +937,13 @@ def main() -> int:
                     params=[],
                 )
 
+        if not args.skip_coverage_screen and args.data_source in {"sql", "auto"}:
+            # Post-load: every active dim_product pair must have landed in the fact
+            # tables, otherwise the order selector's groupby silently drops it. Also
+            # outside --skip-input-refresh: it checks the tables as they are.
+            _run_stage(args, run_id, "input_coverage_sql", _coverage_sql, subset_key_count=subset_count)
+            stage_run_dirs["input_coverage_sql"] = BASE / "outputs" / f"{run_id}_input_coverage_sql"
+
         _run_stage(args, run_id, "order_selector", _stage1, subset_key_count=subset_count)
         _run_stage(args, run_id, "multi_sku_engine", _stage2, subset_key_count=subset_count)
         _run_stage(args, run_id, "run_forecasts", _stage3, subset_key_count=subset_count)
@@ -892,11 +966,13 @@ def main() -> int:
     stage_rows = []
     for stage_name in [
         "input_refresh_essbase",
+        "input_coverage_screen",
         "input_refresh_actuals",
         "input_refresh_budget",
         "input_refresh_shipments",
         "input_refresh_forecasts",
         "input_refresh_salesforce",
+        "input_coverage_sql",
         "order_selector",
         "multi_sku_engine",
         "run_forecasts",
@@ -915,6 +991,7 @@ def main() -> int:
             stage_rows,
             max_skip_rate=args.max_skip_rate,
             max_runtime_seconds=args.max_stage_runtime_seconds,
+            max_missing_sku_pairs=args.max_missing_sku_pairs,
         )
     health_dir = BASE / "outputs" / f"{run_id}_pipeline_health"
     health_json, health_csv = write_pipeline_health(

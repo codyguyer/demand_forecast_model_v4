@@ -1,0 +1,154 @@
+# Essbase coverage pre-screen — v4 input workbooks.
+#
+# Each target is a saved Smart View ad-hoc grid. The member list inside a grid is
+# frozen (Refresh only re-pulls values for members already typed in), so this
+# screen diffs the active product catalog against what the grid actually carries,
+# checks every required fiscal year has all 12 months per member (a numeric 0
+# counts; a missing row does not), detects a silent no-op refresh (no nonzero
+# value in the scoped period) and duplicate member rows (loaders SUM them).
+#
+# policy_default: warn  -> findings print [GATE] lines and the run continues.
+# policy_default: fail  -> any fail-severity finding blocks the run (exit 1).
+# Flip to fail once today's known gaps are remediated (see remediation.md).
+#
+# Fiscal year == calendar year (FY26 -> 2026). last_complete_month = the month
+# before --as-of. month_close_grace_days > 0 downgrades a stale last-month
+# finding to warn during the first N days of a month (Essbase not closed yet).
+schema_version: 1
+policy_default: warn
+month_close_grace_days: 0
+allowlist: config/essbase_coverage_allowlist.csv
+roster_defaults:
+  catalog: data/raw/product_catalog_master.xlsx
+  discontinued: config/discontinued_sku_pairs.csv
+
+targets:
+  actuals:
+    description: Actuals (Inv Qty / Gross Sales) by member x month x FY
+    workbook: data/raw/essbase/Actuals_raw_data.xlsx
+    layout: row_grid
+    default: true
+    tags: [v4, essbase]
+    sheets:
+      - {name: Essbase_raw_data_qty, skiprows: 5, measure: quantity}
+      - {name: "Essbase_raw_data_qty (Division)", skiprows: 5, measure: quantity}
+      - {name: Essbase_raw_data_dollars, skiprows: 5, measure: dollars}
+    roster: {source: catalog}
+    fy_rule: {kind: last_n_fy, n: 5}
+    checks:
+      member_present: {severity: fail}
+      fy_complete: {severity: fail, fys: required}
+      value_presence: {severity: fail, scope: last_complete_month, min_nonzero_rows: 1}
+      duplicate_member_rows: {severity: fail}
+      unmapped_members_with_value: {severity: warn}
+
+  bookings:
+    description: Bookings dollars by member x month x FY
+    workbook: data/raw/essbase/Bookings_raw_data.xlsx
+    layout: row_grid
+    default: true
+    tags: [v4, essbase]
+    sheets:
+      - {name: Essbase_raw_data, skiprows: 3, measure: dollars}
+      - {name: "Essbase_raw_data (division)", skiprows: 3, measure: dollars}
+    roster: {source: catalog}
+    fy_rule: {kind: last_n_fy, n: 5}
+    checks:
+      member_present: {severity: fail}
+      fy_complete: {severity: fail, fys: required}
+      value_presence: {severity: fail, scope: last_complete_month, min_nonzero_rows: 1}
+      duplicate_member_rows: {severity: fail}
+      unmapped_members_with_value: {severity: warn}
+
+  budget:
+    description: Budget by member x month x FY (skiprows mirror load_budget_only_to_sql.SHEET_SPECS)
+    workbook: data/raw/essbase/Budget_raw_data.xlsx
+    layout: row_grid
+    default: true
+    tags: [v4, essbase]
+    sheets:
+      - {name: Essbase_raw_data_qty, skiprows: 5, measure: quantity}
+      - {name: "Essbase_raw_data_qty (Division)", skiprows: 4, measure: quantity}
+      - {name: Essbase_raw_data_dollars, skiprows: 4, measure: dollars}
+    roster: {source: catalog}
+    # next FY rows must exist in the grid from October so the new budget lands.
+    fy_rule: {kind: last_n_fy, n: 5, next_fy_from_month: 10}
+    checks:
+      member_present: {severity: fail}
+      fy_complete: {severity: fail, fys: required}
+      value_presence: {severity: fail, scope: current_fy, min_nonzero_rows: 1}
+      duplicate_member_rows: {severity: fail}
+      unmapped_members_with_value: {severity: warn}
+
+  forecasts:
+    description: Marketing Fcst_Only input by member x month x FY (values only in the current FY)
+    workbook: data/raw/essbase/Forecasts_raw_data.xlsx
+    layout: row_grid
+    default: true
+    tags: [v4, essbase]
+    sheets:
+      - {name: Essbase_raw_data_qty, skiprows: 5, measure: quantity}
+      - {name: "Essbase_raw_data_qty (Division)", skiprows: 4, measure: quantity}
+      - {name: Essbase_raw_data_dollars, skiprows: 4, measure: dollars}
+    roster: {source: catalog}
+    fy_rule: {kind: current_fy_only, next_fy_from_month: 10}
+    checks:
+      member_present: {severity: fail}
+      # most members carry only the current FY; past-FY gaps are informational.
+      fy_complete: {severity: warn, fys: required}
+      value_presence: {severity: fail, scope: current_fy, min_nonzero_rows: 1}
+      duplicate_member_rows: {severity: fail}
+      unmapped_members_with_value: {severity: warn}
+
+  shipments:
+    description: Scheduled shipments + unscheduled backlog (Americas), hierarchy grid
+    workbook: "data/raw/essbase/Shipments (scheduled and unscheduled).xlsx"
+    layout: shipments_hierarchy
+    default: true
+    tags: [v4, essbase]
+    # header_row/data_row are 0-based frame indexes, exactly as SCHEDULED_SPECS /
+    # UNSCHEDULED_SPECS in scripts/sql/load_shipments_only_to_sql.py express them.
+    sheets:
+      - {name: Scheduled Shipments, header_row: 5, data_row: 6, kind: scheduled, geography: Americas, measure: quantity}
+      - {name: Scheduled w Warranty, header_row: 5, data_row: 6, kind: scheduled, geography: Americas, measure: quantity}
+      - {name: Unscheduled Shipments, header_row: 4, data_row: 5, kind: unscheduled, geography: Americas, measure: quantity}
+      - {name: Unscheduled w Warranty, header_row: 4, data_row: 6, kind: unscheduled, geography: Americas, measure: quantity}
+    roster: {source: catalog}
+    # catalog 'Division' rows sit under D200 in this hierarchy
+    bu_alias: {DIVISION: D200}
+    fy_rule: {kind: current_fy_only}
+    checks:
+      # The shipments grid is a zoomed hierarchy: a product with no open orders is
+      # legitimately absent, so a missing member is a warning here, not a block.
+      member_present: {severity: warn}
+      value_presence: {severity: fail, scope: any, min_nonzero_rows: 1}
+      duplicate_member_rows: {severity: warn}
+
+  sql_roster:
+    description: Post-load — every active dim_product pair must be present in the loaded fact tables
+    layout: sql
+    phase: post_load
+    default: true
+    tags: [v4, sql]
+    roster: {source: dim_product}
+    fy_rule: {kind: current_fy_only}
+    tables:
+      - name: fact_actuals_monthly
+        sql: "SELECT DISTINCT product_code, bu_code FROM dbo.fact_actuals_monthly WHERE month_start >= ?"
+        params_from: last_12_months
+        severity: fail
+      - name: fact_budget_monthly
+        sql: "SELECT DISTINCT product_code, bu_code FROM dbo.fact_budget_monthly WHERE snapshot_month = ?"
+        params_from: budget_snapshot_month
+        bu_alias: {DIVISION: D200}
+        severity: fail
+      - name: fact_forecast_input_monthly
+        sql: "SELECT DISTINCT product_code, bu_code FROM dbo.fact_forecast_input_monthly WHERE snapshot_month = ?"
+        params_from: forecasts_snapshot_month
+        bu_alias: {DIVISION: D200}
+        severity: warn
+      - name: fact_shipments_scheduled_monthly
+        sql: "SELECT DISTINCT product_code, bu_code FROM dbo.fact_shipments_scheduled_monthly WHERE snapshot_month = ?"
+        params_from: shipments_snapshot_month
+        bu_alias: {DIVISION: D200}
+        severity: warn
