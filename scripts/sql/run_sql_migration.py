@@ -46,6 +46,10 @@ def _run_via_pyodbc(sql_file: Path, server: str, database: str, driver: str) -> 
         cursor = conn.cursor()
         for batch in batches:
             cursor.execute(batch)
+        # Postgres connections are transactional by default: without an explicit
+        # commit, successful DDL rolls back on close while this command still
+        # returns 0.
+        conn.commit()
     finally:
         try:
             conn.close()

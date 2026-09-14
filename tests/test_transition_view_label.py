@@ -51,13 +51,14 @@ class TestTransitionLabelColumnExists(unittest.TestCase):
             conn.close()
 
         self.assertIn("transition_label", columns, "Column 'transition_label' must exist in the view")
-        # transition_label and forecast_confidence_note are both surfaced at the
-        # right edge of the view; either may be last depending on which migration
-        # was applied most recently (see 20260407_add_forecast_confidence_note).
-        self.assertIn(
-            "transition_label",
-            columns[-2:],
-            "transition_label must be one of the last two columns",
+        # transition_label sits at the right edge of the view, immediately followed by
+        # forecast_confidence_note; the WAPE-confidence columns (2026-09-14) are
+        # appended after the note, so "last" is no longer asserted.
+        self.assertIn("forecast_confidence_note", columns)
+        self.assertEqual(
+            columns.index("forecast_confidence_note"),
+            columns.index("transition_label") + 1,
+            "forecast_confidence_note must directly follow transition_label",
         )
 
 

@@ -177,6 +177,17 @@ def _run_inputs(args: argparse.Namespace) -> int:
     if args.actuals_as_of_date:
         actuals += ["--as-of-date", args.actuals_as_of_date]
     stages.append(("actuals", actuals))
+    if not args.skip_fva:
+        # Grade the just-closed month's published stats forecast vs the actuals that
+        # landed in the stage above (fact_forecast_fva_monthly, lags 1+3). Idempotent:
+        # existing (month, lag) pairs are skipped unless --fva-rebuild. This is what
+        # keeps the planning sheets' "Model accuracy: WAPE ..." note rolling forward.
+        fva = _py("-m", "scripts.analysis.build_fva_monthly", "--lags", "1,3", *sql_args)
+        if args.fva_months:
+            fva += ["--months", args.fva_months]
+        if args.fva_rebuild:
+            fva.append("--rebuild")
+        stages.append(("fva", fva))
     budget = _py("-m", "scripts.sql.load_budget_only_to_sql", *sql_args)
     if args.budget_snapshot_month:
         budget += ["--snapshot-month", args.budget_snapshot_month]
@@ -379,6 +390,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--coverage-policy", choices=["warn", "fail"], default="warn",
                    help="inputs/full: coverage screen policy; 'fail' blocks before any SQL load on a failing check (forwarded to the pipeline in full mode).")
     p.add_argument("--skip-salesforce", action="store_true", help="inputs: skip the Salesforce refresh stage.")
+    p.add_argument("--skip-fva", action="store_true",
+                   help="inputs: skip the FVA grading stage (fact_forecast_fva_monthly for the last closed month).")
+    p.add_argument("--fva-months",
+                   help="inputs: FVA months to grade, 'YYYY-MM' / 'YYYY-MM..YYYY-MM' / comma list (default: last closed month).")
+    p.add_argument("--fva-rebuild", action="store_true",
+                   help="inputs: re-grade already-graded (month, lag) pairs (scoped DELETE+INSERT).")
     p.add_argument("--actuals-mode", default="upsert_all",
                    choices=["append_new_completed_months", "upsert_all", "replace_all"],
                    help="inputs: actuals load mode (default upsert_all; replace_all is gated).")

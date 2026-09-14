@@ -129,6 +129,15 @@ def parse_args() -> argparse.Namespace:
         help="Skip pre-refresh Salesforce load step.",
     )
     ap.add_argument(
+        "--skip-fva-refresh",
+        action="store_true",
+        help=(
+            "Skip the FVA grading step (fact_forecast_fva_monthly for the last closed month, "
+            "lags 1+3) that runs right after the actuals load; it feeds the planning sheets' "
+            "'Model accuracy: WAPE ...' confidence note."
+        ),
+    )
+    ap.add_argument(
         "--actuals-mode",
         choices=["append_new_completed_months", "upsert_all", "replace_all"],
         default="upsert_all",
@@ -278,6 +287,18 @@ def _build_actuals_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) ->
     if args.actuals_as_of_date:
         cmd += ["--as-of-date", args.actuals_as_of_date]
     return cmd
+
+
+def _build_fva_refresh_cmd(sql_args: list[str]) -> list[str]:
+    """Grade the last closed month's published stats forecast (idempotent per month/lag)."""
+    return [
+        sys.executable,
+        "-m",
+        "scripts.analysis.build_fva_monthly",
+        "--lags",
+        "1,3",
+        *sql_args,
+    ]
 
 
 def _build_essbase_refresh_cmd() -> list[str]:
@@ -550,6 +571,9 @@ def main() -> int:
         )
         _run(_build_actuals_refresh_cmd(args, sql_args))
 
+    def _refresh_fva() -> None:
+        _run(_build_fva_refresh_cmd(sql_args))
+
     def _refresh_essbase() -> None:
         _run(_build_essbase_refresh_cmd())
 
@@ -764,6 +788,24 @@ def main() -> int:
                     runtime_seconds=time.time() - t0,
                     row_counts={"fact_actuals_monthly": actuals_row_count},
                 )
+            if not args.skip_actuals_refresh and not args.skip_fva_refresh and args.data_source in {"sql", "auto"}:
+                # Grade the just-closed month against the actuals that just landed
+                # (fact_forecast_fva_monthly, lags 1+3). Feeds the planning sheets'
+                # "Model accuracy: WAPE ..." note; idempotent per (month, lag).
+                t0 = time.time()
+                _run_stage(args, run_id, "input_refresh_fva", _refresh_fva, subset_key_count=subset_count)
+                fva_row_count = _query_row_count(
+                    args,
+                    "SELECT COUNT(*) FROM dbo.fact_forecast_fva_monthly "
+                    "WHERE forecaster = 'stats' AND actual IS NOT NULL AND abs_error IS NOT NULL",
+                    [],
+                )
+                stage_run_dirs["input_refresh_fva"] = _capture_refresh_stage_metrics(
+                    run_id=run_id,
+                    stage_name="input_refresh_fva",
+                    runtime_seconds=time.time() - t0,
+                    row_counts={"fact_forecast_fva_monthly_stats_graded": fva_row_count},
+                )
             if not args.skip_budget_refresh:
                 t0 = time.time()
                 _run_stage(args, run_id, "input_refresh_budget", _refresh_budget, subset_key_count=subset_count)
@@ -968,6 +1010,7 @@ def main() -> int:
         "input_refresh_essbase",
         "input_coverage_screen",
         "input_refresh_actuals",
+        "input_refresh_fva",
         "input_refresh_budget",
         "input_refresh_shipments",
         "input_refresh_forecasts",

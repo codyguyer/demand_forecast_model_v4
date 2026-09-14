@@ -1138,6 +1138,90 @@ GROUP BY
     ptm.transition_status;
 GO
 
+-- ============================================================
+-- Forecast Value Added (FVA) monthly grading table
+-- One row per SKU x closed target month x lag x forecaster
+-- (stats | marketing | naive). Loaded by
+-- scripts/analysis/build_fva_monthly.py (scoped per-month rebuilds).
+-- signed_error = forecast_value - actual (positive = over-forecast).
+-- fva_vs_naive = abs_error(naive) - abs_error(forecaster) at the same
+-- SKU/month/lag; positive = the forecaster adds value over seasonal naive.
+-- source_ref = run_id for stats, snapshot month (YYYY-MM) for marketing,
+-- 'sn-12' for the seasonal-naive baseline.
+-- ============================================================
+IF OBJECT_ID(N'dbo.fact_forecast_fva_monthly', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_forecast_fva_monthly (
+        target_month DATE NOT NULL,
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        lag_months SMALLINT NOT NULL,
+        forecaster NVARCHAR(16) NOT NULL,
+        forecast_value FLOAT NULL,
+        actual FLOAT NULL,
+        signed_error FLOAT NULL,
+        abs_error FLOAT NULL,
+        fva_vs_naive FLOAT NULL,
+        source_ref NVARCHAR(64) NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_forecast_fva_monthly_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_fact_forecast_fva_monthly PRIMARY KEY (target_month, product_code, bu_code, lag_months, forecaster),
+        CONSTRAINT CK_fact_forecast_fva_monthly_forecaster
+            CHECK (forecaster IN (N'stats', N'marketing', N'naive'))
+    );
+
+    CREATE NONCLUSTERED INDEX IX_fact_forecast_fva_monthly_bu
+        ON dbo.fact_forecast_fva_monthly (bu_code, forecaster, lag_months, target_month);
+END
+GO
+
+-- Recent realized accuracy per SKU: lag-1 stats-forecast WAPE over the 3 months
+-- ending at the latest graded target_month in dbo.fact_forecast_fva_monthly.
+-- Feeds vw_forecast_upload_monthly.forecast_confidence_note (2026-09-14). The tier
+-- bands live ONLY here: High <= 25% < Moderate <= 50% < Low <= 100% < Very low;
+-- 'Not graded' when fewer than 2 window months are graded or actuals sum to 0.
+-- Postgres twin: db_architecture/sql_migrations/20260914_forecast_confidence_wape.sql
+CREATE OR ALTER VIEW dbo.vw_forecast_confidence_recent
+AS
+WITH graded AS (
+    SELECT product_code, bu_code, target_month, actual, abs_error
+    FROM dbo.fact_forecast_fva_monthly
+    WHERE forecaster = N'stats' AND lag_months = 1
+      AND actual IS NOT NULL AND abs_error IS NOT NULL
+),
+bounds AS (
+    SELECT MAX(target_month) AS window_end,
+           DATEADD(MONTH, -2, MAX(target_month)) AS window_start
+    FROM graded
+),
+agg AS (
+    SELECT g.product_code, g.bu_code,
+           COUNT(*)            AS graded_months,
+           SUM(g.abs_error)    AS abs_error_sum,
+           SUM(ABS(g.actual))  AS actual_abs_sum
+    FROM graded g CROSS JOIN bounds b
+    WHERE g.target_month BETWEEN b.window_start AND b.window_end
+    GROUP BY g.product_code, g.bu_code
+)
+SELECT a.product_code,
+       a.bu_code,
+       a.graded_months,
+       CASE WHEN a.graded_months >= 2 AND a.actual_abs_sum > 0
+            THEN a.abs_error_sum / a.actual_abs_sum END AS wape,
+       b.window_start,
+       b.window_end,
+       1 AS lag_months,
+       3 AS window_months,
+       CASE
+           WHEN a.graded_months < 2 OR a.actual_abs_sum <= 0 THEN N'Not graded'
+           WHEN a.abs_error_sum / a.actual_abs_sum <= 0.25 THEN N'High'
+           WHEN a.abs_error_sum / a.actual_abs_sum <= 0.50 THEN N'Moderate'
+           WHEN a.abs_error_sum / a.actual_abs_sum <= 1.00 THEN N'Low'
+           ELSE N'Very low'
+       END AS tier
+FROM agg a CROSS JOIN bounds b;
+GO
+
 CREATE OR ALTER VIEW dbo.vw_forecast_upload_monthly
 AS
 WITH with_bucket AS (
@@ -1300,7 +1384,12 @@ active_final_rows AS (
     SELECT
         fr.*,
         tl.transition_label,
-        COALESCE(fr.training_history_months, nzc.nonzero_months, 0) AS confidence_nonzero_months
+        COALESCE(fr.training_history_months, nzc.nonzero_months, 0) AS confidence_nonzero_months,
+        cr.tier AS confidence_tier,
+        cr.wape AS confidence_wape,
+        cr.window_start AS confidence_window_start,
+        cr.window_end AS confidence_window_end,
+        cr.graded_months AS confidence_graded_months
     FROM final_rows fr
     LEFT JOIN dbo.dim_product dp
         ON dp.product_code = fr.product_code
@@ -1311,6 +1400,9 @@ active_final_rows AS (
     LEFT JOIN nonzero_counts nzc
         ON nzc.product_code = fr.product_code
        AND nzc.bu_code = fr.bu_code
+    LEFT JOIN dbo.vw_forecast_confidence_recent cr
+        ON cr.product_code = fr.product_code
+       AND cr.bu_code = fr.bu_code
     WHERE ISNULL(CAST(dp.is_active AS INT), 1) = 1
 ),
 selected_output AS (
@@ -1346,7 +1438,12 @@ selected_output AS (
         load_batch_id,
         load_dtm,
         transition_label,
-        confidence_nonzero_months
+        confidence_nonzero_months,
+        confidence_tier,
+        confidence_wape,
+        confidence_window_start,
+        confidence_window_end,
+        confidence_graded_months
     FROM active_final_rows
 )
 SELECT
@@ -1392,19 +1489,47 @@ SELECT
     load_dtm,
     version_label AS forecast_version,
     transition_label,
-    CONCAT(
-        CAST(ISNULL(confidence_nonzero_months, 0) AS NVARCHAR(10)),
-        N' months - ',
-        CASE
-            WHEN ISNULL(confidence_nonzero_months, 0) >= 36
-                THEN N'High confidence'
-            WHEN ISNULL(confidence_nonzero_months, 0) >= 24
-                THEN N'Moderate confidence'
-            WHEN ISNULL(confidence_nonzero_months, 0) >= 12
-                THEN N'Low confidence; use with caution'
-            ELSE N'Very low confidence; treat as directional only'
-        END
-    ) AS forecast_confidence_note
+    -- Recent realized accuracy (trailing-3-month lag-1 WAPE tier from
+    -- vw_forecast_confidence_recent); history-length wording is the fallback for
+    -- SKUs with no graded track record. Same text as the Postgres migration
+    -- 20260914_forecast_confidence_wape.sql.
+    CASE
+        WHEN confidence_tier IS NOT NULL AND confidence_tier <> N'Not graded' THEN
+            CONCAT(
+                N'WAPE ',
+                CAST(CAST(ROUND(confidence_wape * 100, 0) AS INT) AS NVARCHAR(10)),
+                N'% over last 3 closed months (',
+                FORMAT(confidence_window_start, 'MMM'), N'-', FORMAT(confidence_window_end, 'MMM yyyy'),
+                N') - ',
+                CASE confidence_tier
+                    WHEN N'High' THEN N'High confidence'
+                    WHEN N'Moderate' THEN N'Moderate confidence'
+                    WHEN N'Low' THEN N'Low confidence; use with caution'
+                    ELSE N'Very low confidence; treat as directional only'
+                END
+            )
+        ELSE
+            CONCAT(
+                N'Not yet graded - ',
+                CAST(ISNULL(confidence_nonzero_months, 0) AS NVARCHAR(10)),
+                N' months history - ',
+                CASE
+                    WHEN ISNULL(confidence_nonzero_months, 0) >= 36
+                        THEN N'High confidence'
+                    WHEN ISNULL(confidence_nonzero_months, 0) >= 24
+                        THEN N'Moderate confidence'
+                    WHEN ISNULL(confidence_nonzero_months, 0) >= 12
+                        THEN N'Low confidence; use with caution'
+                    ELSE N'Very low confidence; treat as directional only'
+                END,
+                N' (history-based)'
+            )
+    END AS forecast_confidence_note,
+    ISNULL(confidence_tier, N'Not graded') AS forecast_confidence_tier,
+    confidence_wape AS forecast_confidence_wape,
+    confidence_window_start AS forecast_confidence_window_start,
+    confidence_window_end AS forecast_confidence_window_end,
+    ISNULL(confidence_nonzero_months, 0) AS confidence_history_months
 FROM selected_output;
 GO
 
