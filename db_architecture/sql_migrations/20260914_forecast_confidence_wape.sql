@@ -73,6 +73,12 @@ SELECT a.product_code,
        END AS tier
 FROM agg a CROSS JOIN bounds b;
 
+-- Views run with their OWNER's privileges: vw_forecast_upload_monthly is owned by
+-- sbfb_data_owner, so the helper must be too or the upload view fails with
+-- 'permission denied for view vw_forecast_confidence_recent' (seen on first apply,
+-- 2026-09-14; the applying login is a member of sbfb_data_owner).
+ALTER VIEW vw_forecast_confidence_recent OWNER TO sbfb_data_owner;
+
 CREATE OR REPLACE VIEW vw_forecast_upload_monthly AS
  WITH with_bucket AS (
          SELECT rd.product_code,
