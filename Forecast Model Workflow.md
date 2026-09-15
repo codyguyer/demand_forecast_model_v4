@@ -85,7 +85,15 @@ python scripts/run_full_pipeline_sql.py
 - Loads `forecast_library.parquet` into forecast fact tables for the same `run_id`
 - Confirms run-level forecast rows exist after load
 
-8. Pipeline observability and run health
+8. Upload-view export + Stats_Model_Forecast.xlsx publish (`export_forecast_upload_csv`, prod-target runs only)
+- Dumps `dbo.vw_forecast_upload_monthly` (current + prior versions, all BUs) to the stable-named `data/processed/forecast_upload_monthly.csv`
+- Rewrites `Stats_Model_Forecast.xlsx` in place -- the workbook every S&OP planning file links to (`[Stats_Model_Forecast.xlsx]Forecast_Data!$A:$A` / `$H:$H` ...). Path comes from the git-ignored `.local/forecast_publish.json` (`stats_model_forecast_xlsx`; template `config/forecast_publish.example.json`); when it is absent the workbook publish is skipped with a notice and only the CSV is written; a loud `[WARN]` fires when the path's year folder is not the current year (January rollover)
+- Layout contract: sheet `Forecast_Data`, Excel Table `vw_forecast_upload_monthly`, header row 1, the first 32 columns in the fixed `PLANNING_LINK_COLUMNS` order (the planning files address it by column letter); newer view columns are appended after AF. Column drift fails the stage before anything is overwritten
+- Atomic: tmp file + replace, one rolling backup at `data/processed/Stats_Model_Forecast.prev.xlsx`; a workbook Excel holds open fails the stage after 3 retries ("close it in Excel and re-run"). Forecast rows are already loaded by then, so the remedy is the standalone re-run: `python -m scripts.sql.export_forecast_upload_csv`
+- Flags: `--skip-upload-csv-export` (neither file), `--skip-xlsx-publish` (CSV only), `--publish-xlsx PATH` (one-off destination). Test-target runs never reach this stage
+- Refreshing the planning workbooks themselves (Edit Links > Update Values) stays a manual step
+
+9. Pipeline observability and run health
 - Writes stage status rows to `dbo.fact_pipeline_stage_run`
 - Builds pipeline health outputs under `outputs/<RUN_ID>_pipeline_health/`
 

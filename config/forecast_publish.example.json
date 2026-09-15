@@ -1,0 +1,4 @@
+{
+  "_comment": "Copy to .local/forecast_publish.json (git-ignored) and set the path of the Stats_Model_Forecast.xlsx that the S&OP planning files link to. The final pipeline stage (scripts/sql/export_forecast_upload_csv.py) rewrites it in place after every prod-target run. Bump the year folder each January.",
+  "stats_model_forecast_xlsx": "C:\\Users\\<you>\\Midmark Corporation\\S&OP Demand Planning - Documents\\2026\\Support Files\\Stats_Model_Forecast.xlsx"
+}

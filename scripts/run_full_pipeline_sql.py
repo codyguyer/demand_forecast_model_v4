@@ -219,7 +219,24 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help=(
             "Skip the final export of dbo.vw_forecast_upload_monthly to "
-            "data/processed/forecast_upload_monthly.csv (runs only for prod-target runs)."
+            "data/processed/forecast_upload_monthly.csv AND the Stats_Model_Forecast.xlsx "
+            "publish (runs only for prod-target runs)."
+        ),
+    )
+    ap.add_argument(
+        "--skip-xlsx-publish",
+        action="store_true",
+        help=(
+            "Still write the upload CSV but do not rewrite Stats_Model_Forecast.xlsx "
+            "(the S&OP planning-file source; path from .local/forecast_publish.json)."
+        ),
+    )
+    ap.add_argument(
+        "--publish-xlsx",
+        default=None,
+        help=(
+            "Override the Stats_Model_Forecast.xlsx path for this run "
+            "(default: .local/forecast_publish.json 'stats_model_forecast_xlsx')."
         ),
     )
     return ap.parse_args()
@@ -380,6 +397,22 @@ def _resolved_shipments_snapshot_month(args: argparse.Namespace) -> str:
         return f"{args.shipments_snapshot_month.strip()}-01"
     now = datetime.now()
     return f"{now.year:04d}-{now.month:02d}-01"
+
+
+def _build_upload_export_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
+    """Final stage: upload-view CSV + Stats_Model_Forecast.xlsx publish (prod target only)."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.sql.export_forecast_upload_csv",
+        *sql_args,
+    ]
+    if getattr(args, "skip_xlsx_publish", False):
+        cmd += ["--no-publish-xlsx"]
+    publish_xlsx = getattr(args, "publish_xlsx", None)
+    if publish_xlsx:
+        cmd += ["--publish-xlsx", str(publish_xlsx)]
+    return cmd
 
 
 def _build_salesforce_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
@@ -596,14 +629,7 @@ def main() -> int:
         _run(_build_salesforce_refresh_cmd(args, sql_args))
 
     def _export_upload_csv() -> None:
-        _run(
-            [
-                sys.executable,
-                "-m",
-                "scripts.sql.export_forecast_upload_csv",
-                *sql_args,
-            ]
-        )
+        _run(_build_upload_export_cmd(args, sql_args))
 
     # Stage 1: order selector (reads SQL/excel based on --data-source, outputs workbook).
     def _stage1() -> None:

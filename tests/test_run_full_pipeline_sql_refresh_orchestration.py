@@ -29,6 +29,9 @@ def _args(**overrides) -> Namespace:
         "coverage_config": None,
         "max_missing_sku_pairs": None,
         "skip_actuals_refresh": False,
+        # prod-only FVA stage (input_refresh_fva, added 2026-09-14) sits between actuals and
+        # budget; the stage-order assertions below predate it, so keep it off by default.
+        "skip_fva_refresh": True,
         "skip_budget_refresh": False,
         "skip_shipments_refresh": False,
         "skip_forecasts_refresh": False,
@@ -48,6 +51,8 @@ def _args(**overrides) -> Namespace:
         # consult forecast_target_table / skip_upload_csv_export after stage 3.
         "forecast_target_table": "test",
         "skip_upload_csv_export": True,
+        "skip_xlsx_publish": False,
+        "publish_xlsx": None,
         "model_config": None,
         "blend_weight_damping": None,
         "persist_blend_weights": False,
@@ -476,6 +481,121 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
         post = [" ".join(c) for c in commands if "--phase post_load" in " ".join(c)]
         self.assertEqual(len(post), 1)
         self.assertIn("input_coverage_sql", post[0])
+
+
+class TestFvaRefreshStage(unittest.TestCase):
+    """Prod-only FVA stage: runs right after actuals unless --skip-fva-refresh."""
+
+    def _stages(self, **overrides) -> list[str]:
+        stage_calls: list[str] = []
+
+        def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            stage_calls.append(stage_name)
+
+        args = _args(**overrides)
+        with patch.object(pipeline, "parse_args", return_value=args):
+            with patch.object(pipeline, "_run", side_effect=lambda cmd: None):
+                with patch.object(pipeline, "_run_stage", side_effect=fake_run_stage):
+                    with patch.object(pipeline, "_assert_contract_rows", lambda *a, **k: None):
+                        with patch.object(pipeline, "parse_sku_pairs_count", return_value=0):
+                            with patch.object(pipeline, "_query_row_count", return_value=1):
+                                with patch.object(
+                                    pipeline,
+                                    "write_pipeline_health",
+                                    return_value=(Path("h.json"), Path("h.csv")),
+                                ):
+                                    pipeline.main()
+        return stage_calls
+
+    def test_fva_stage_runs_after_actuals_by_default(self) -> None:
+        stages = self._stages(skip_fva_refresh=False)
+        self.assertIn("input_refresh_fva", stages)
+        self.assertEqual(stages.index("input_refresh_fva"), stages.index("input_refresh_actuals") + 1)
+        self.assertLess(stages.index("input_refresh_fva"), stages.index("input_refresh_budget"))
+
+    def test_skip_fva_refresh_removes_only_that_stage(self) -> None:
+        stages = self._stages(skip_fva_refresh=True)
+        self.assertNotIn("input_refresh_fva", stages)
+        self.assertIn("input_refresh_actuals", stages)
+        self.assertIn("input_refresh_budget", stages)
+
+    def test_skip_actuals_refresh_also_skips_fva(self) -> None:
+        stages = self._stages(skip_fva_refresh=False, skip_actuals_refresh=True)
+        self.assertNotIn("input_refresh_fva", stages)
+
+
+class TestUploadExportCommand(unittest.TestCase):
+    """The final stage forwards the Stats_Model_Forecast.xlsx publish flags."""
+
+    def test_default_forwards_only_sql_args(self) -> None:
+        cmd = pipeline._build_upload_export_cmd(_args(), ["--server", "S"])
+        self.assertEqual(cmd[1:3], ["-m", "scripts.sql.export_forecast_upload_csv"])
+        self.assertEqual(cmd[3:], ["--server", "S"])
+        self.assertNotIn("--no-publish-xlsx", cmd)
+        self.assertNotIn("--publish-xlsx", cmd)
+
+    def test_skip_xlsx_publish_forwards_no_publish_flag(self) -> None:
+        cmd = pipeline._build_upload_export_cmd(_args(skip_xlsx_publish=True), [])
+        self.assertIn("--no-publish-xlsx", cmd)
+
+    def test_publish_xlsx_override_is_forwarded(self) -> None:
+        cmd = pipeline._build_upload_export_cmd(
+            _args(publish_xlsx="C:/tmp/Stats_Model_Forecast.xlsx"), []
+        )
+        self.assertEqual(cmd[-2:], ["--publish-xlsx", "C:/tmp/Stats_Model_Forecast.xlsx"])
+
+    def test_prod_target_runs_export_stage_with_publish_flags(self) -> None:
+        commands: list[list[str]] = []
+        stage_calls: list[str] = []
+
+        def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            stage_calls.append(stage_name)
+            if stage_name == "export_forecast_upload_csv":
+                stage_cmd()
+
+        args = _args(
+            skip_input_refresh=True,
+            forecast_target_table="prod",
+            skip_upload_csv_export=False,
+            skip_xlsx_publish=True,
+        )
+        with patch.object(pipeline, "parse_args", return_value=args):
+            with patch.object(pipeline, "_run", side_effect=lambda cmd: commands.append(cmd)):
+                with patch.object(pipeline, "_run_stage", side_effect=fake_run_stage):
+                    with patch.object(pipeline, "_assert_contract_rows", lambda *a, **k: None):
+                        with patch.object(pipeline, "parse_sku_pairs_count", return_value=0):
+                            with patch.object(pipeline, "_query_row_count", return_value=1):
+                                with patch.object(
+                                    pipeline,
+                                    "write_pipeline_health",
+                                    return_value=(Path("h.json"), Path("h.csv")),
+                                ):
+                                    pipeline.main()
+        self.assertEqual(stage_calls[-1], "export_forecast_upload_csv")
+        export_cmds = [c for c in commands if "scripts.sql.export_forecast_upload_csv" in c]
+        self.assertEqual(len(export_cmds), 1)
+        self.assertIn("--no-publish-xlsx", export_cmds[0])
+
+    def test_test_target_never_runs_export_stage(self) -> None:
+        stage_calls: list[str] = []
+
+        def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            stage_calls.append(stage_name)
+
+        args = _args(skip_input_refresh=True, forecast_target_table="test", skip_upload_csv_export=False)
+        with patch.object(pipeline, "parse_args", return_value=args):
+            with patch.object(pipeline, "_run", side_effect=lambda cmd: None):
+                with patch.object(pipeline, "_run_stage", side_effect=fake_run_stage):
+                    with patch.object(pipeline, "_assert_contract_rows", lambda *a, **k: None):
+                        with patch.object(pipeline, "parse_sku_pairs_count", return_value=0):
+                            with patch.object(pipeline, "_query_row_count", return_value=1):
+                                with patch.object(
+                                    pipeline,
+                                    "write_pipeline_health",
+                                    return_value=(Path("h.json"), Path("h.csv")),
+                                ):
+                                    pipeline.main()
+        self.assertNotIn("export_forecast_upload_csv", stage_calls)
 
 
 if __name__ == "__main__":

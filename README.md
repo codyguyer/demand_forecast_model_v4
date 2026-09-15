@@ -714,6 +714,18 @@ Product archive behavior:
 
 A run fails when any stage load contract has fewer than required rows.
 
+## Upload-view export and Stats_Model_Forecast.xlsx publish
+The last stage of `scripts/run_full_pipeline_sql.py` (prod target only) is `scripts/sql/export_forecast_upload_csv.py`:
+```bash
+python -m scripts.sql.export_forecast_upload_csv                       # CSV + workbook (path from .local/forecast_publish.json)
+python -m scripts.sql.export_forecast_upload_csv --no-publish-xlsx     # CSV only
+python -m scripts.sql.export_forecast_upload_csv --publish-xlsx "<path>\Stats_Model_Forecast.xlsx"
+```
+- `data/processed/forecast_upload_monthly.csv` -- stable name, utf-8-sig, atomic replace; repo-internal Excel workbooks refresh from it.
+- `Stats_Model_Forecast.xlsx` -- the S&OP Demand Planning "Support Files" workbook that every planning file on the X: share links to by sheet + column letter. The path is machine-specific, so it lives in the git-ignored `.local/forecast_publish.json` (`stats_model_forecast_xlsx`; copy `config/forecast_publish.example.json`; bump the year folder each January). No config = publish skipped with a notice.
+- Layout contract enforced before overwrite: sheet `Forecast_Data`, Excel Table `vw_forecast_upload_monthly`, first 32 columns in `PLANNING_LINK_COLUMNS` order (drift raises), extra view columns appended after AF, real datetimes for date columns.
+- Safety: tmp + `os.replace` (OneDrive does not sync `*.tmp`), rolling backup `data/processed/Stats_Model_Forecast.prev.xlsx`, 3 retries then a clear "close it in Excel" failure, never creates the sync folder. Tests: `tests/test_export_forecast_upload_csv.py`.
+
 ## Notes
 - Exogenous candidates include lagged Salesforce signals (`New_Opportunities`, `Open_Opportunities`, `Bookings`, `Median_Months_Since_Last_Activity`, `Open_Not_Modified_90_Days`, `Pct_Open_Not_Modified_90_Days`, `Early_to_Late_Ratio`); lag logic is explicitly defined in each script.
 - Rolling-origin CV and holdout windows are configured at the top of the scripts; adjust there for different horizons or minimum history.
