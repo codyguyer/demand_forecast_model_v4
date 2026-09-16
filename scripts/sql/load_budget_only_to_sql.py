@@ -20,6 +20,7 @@ from scripts.ingest.build_actuals_bookings_from_raw import (
     parse_month_year,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.grid_dedup import collapse_duplicate_grid_rows
 from src.demand_forecast.sql import connect
 
 SQL_DEFAULTS = load_sql_defaults()
@@ -137,6 +138,18 @@ def load_budget_sheet(
     valid = valid.sort_values(
         ["product_code", "bu_code", "budget_month", "budget_measure", "raw_product_code", "raw_bu_code"]
     )
+    # The same member block typed into the grid twice would be doubled by the
+    # groupby below. Collapse exact repeats while the RAW member code is still
+    # on the frame: distinct members that map into one product_code (e.g.
+    # PROD_LT-1200 and ITEM_cbml-l) must keep summing.
+    valid, dedup_report = collapse_duplicate_grid_rows(
+        valid,
+        key_cols=["raw_product_code", "raw_bu_code", "raw_month", "raw_fiscal_year"],
+        value_cols=["budget_value"],
+        label=f"{path.name}:{sheet_name}",
+    )
+    for line in dedup_report.lines():
+        print(line)
     grouped = (
         valid.groupby(
             ["product_code", "bu_code", "budget_month", "budget_measure"],

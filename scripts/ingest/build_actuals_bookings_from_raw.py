@@ -8,6 +8,8 @@ from typing import Dict, Iterable, Optional, Tuple
 
 import pandas as pd
 
+from src.demand_forecast.grid_dedup import collapse_duplicate_grid_rows
+
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = BASE_DIR / "data" / "raw" / "essbase"
@@ -174,6 +176,21 @@ def load_raw_sheet(
     df["Month"] = [
         parse_month_year(m, fy) for m, fy in zip(df["raw_month"], df["raw_fy"])
     ]
+
+    # Exact-duplicate grid rows -- the same member block typed into the sheet
+    # twice -- would be silently doubled by the groupby in main(). Collapse them
+    # HERE, while the raw member code is still on the frame: several members
+    # legitimately map into one group_key (e.g. PROD_LT-1200|ITEM_cbml-l) and
+    # those must keep summing.
+    df, dedup_report = collapse_duplicate_grid_rows(
+        df,
+        key_cols=["raw_product", "Division", "Month"],
+        value_cols=[value_name],
+        label=f"{path.name}:{sheet_name}",
+    )
+    for line in dedup_report.lines():
+        print(line)
+
     df["Product"] = [
         map_group_key(code, bu, catalog_maps) for code, bu in zip(df["raw_product"], df["Division"])
     ]

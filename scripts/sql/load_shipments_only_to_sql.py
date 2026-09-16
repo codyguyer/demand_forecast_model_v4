@@ -26,6 +26,7 @@ from scripts.sql.load_budget_only_to_sql import (
     table_exists,
 )
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.grid_dedup import collapse_duplicate_grid_rows
 
 
 SQL_DEFAULTS = load_sql_defaults()
@@ -174,6 +175,39 @@ def _apply_geography_filter(body: pd.DataFrame, geography_filter: Optional[str])
     return body[geo == target].copy()
 
 
+BODY_KEY_COLS = ["raw_bu_code", "geography", "location", "raw_product_code", "metric_name"]
+
+
+def _collapse_duplicate_body_rows(
+    raw: pd.DataFrame,
+    body: pd.DataFrame,
+    value_col_idxs: list[int],
+    label: str,
+) -> pd.DataFrame:
+    """Drop byte-identical repeat rows from a shipments grid body.
+
+    ``location`` stays in the key on purpose. The same member at two plants
+    (Prod_7291 at Loc1130 and Loc1110) is a real split that must keep summing,
+    whereas a member/location/metric row typed into the grid twice is a Smart
+    View repeat that the groupby downstream would silently double. Only rows
+    whose ENTIRE value tuple matches are collapsed.
+    """
+    if body.empty or not value_col_idxs:
+        return body
+    probe = body[BODY_KEY_COLS].copy()
+    value_names: list[str] = []
+    for col_idx in value_col_idxs:
+        name = f"__value_{col_idx}"
+        probe[name] = pd.to_numeric(raw.loc[body.index, col_idx], errors="coerce")
+        value_names.append(name)
+    probe, report = collapse_duplicate_grid_rows(
+        probe, key_cols=BODY_KEY_COLS, value_cols=value_names, label=label
+    )
+    for line in report.lines():
+        print(line)
+    return body.loc[probe.index]
+
+
 def load_scheduled_sheet(
     path: Path,
     sheet_name: str,
@@ -215,6 +249,10 @@ def load_scheduled_sheet(
         _resolve_uom_reference(prod, bu, uom_map)
         for prod, bu in zip(body["product_code"], body["bu_code"])
     ]
+
+    body = _collapse_duplicate_body_rows(
+        raw, body, [c for c, _ in month_columns], f"{path.name}:{sheet_name}"
+    )
 
     records: list[dict[str, object]] = []
     for row_idx, row in body.iterrows():
@@ -309,6 +347,10 @@ def load_unscheduled_sheet(
         _resolve_uom_reference(prod, bu, uom_map)
         for prod, bu in zip(body["product_code"], body["bu_code"])
     ]
+
+    body = _collapse_duplicate_body_rows(
+        raw, body, [c for c, _ in bucket_columns], f"{path.name}:{sheet_name}"
+    )
 
     records: list[dict[str, object]] = []
     for row_idx, row in body.iterrows():

@@ -13,6 +13,7 @@ if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.grid_dedup import collapse_duplicate_grid_rows
 from scripts.ingest.build_actuals_bookings_from_raw import (
     PRODUCT_CATALOG_PATH,
     build_catalog_maps,
@@ -105,6 +106,16 @@ def load_forecast_sheet(
     valid = valid.sort_values(
         ["product_code", "bu_code", "forecast_month", "forecast_measure", "raw_product_code", "raw_bu_code"]
     )
+    # See load_budget_only_to_sql: collapse exact duplicate grid rows before the
+    # groupby sums them, keyed on the RAW member code.
+    valid, dedup_report = collapse_duplicate_grid_rows(
+        valid,
+        key_cols=["raw_product_code", "raw_bu_code", "raw_month", "raw_fiscal_year"],
+        value_cols=["forecast_value"],
+        label=f"{path.name}:{sheet_name}",
+    )
+    for line in dedup_report.lines():
+        print(line)
     grouped = (
         valid.groupby(
             ["product_code", "bu_code", "forecast_month", "forecast_measure"],
