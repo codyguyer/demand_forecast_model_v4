@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -8,6 +9,10 @@ import pandas as pd
 
 from .data_prep import normalize_code
 from .metrics import month_diff, safe_nanmean
+from .probability_scale import FRACTION_MAX as PROBABILITY_FRACTION_MAX
+from .probability_scale import normalize_to_fraction
+
+LOGGER = logging.getLogger(__name__)
 
 SUMMARY_FEATURE_COLS = [
     "Sum_Total_Price",
@@ -100,6 +105,39 @@ def filter_summary_product(df: pd.DataFrame, product_id: str, division: str) -> 
     product_mask = df["group_key"].apply(normalize_code) == product_key
     division_mask = df["BU"].astype(str) == division_key
     return df[product_mask & division_mask].copy()
+
+
+def normalize_probability_fraction(
+    probability: pd.Series,
+    group_by: Optional[pd.Series] = None,
+) -> pd.Series:
+    """Return Salesforce Probability on a 0-1 fraction scale, whatever the export used.
+
+    The pipeline export normally stores Probability as a fraction (0.35 = 35%), and the
+    Factored columns confirm it: Factored Revenue = Total Price * Probability holds
+    exactly on every line we have. A minority of monthly exports come out on a 0-100
+    percent scale instead -- the June 2026 D100 file is the known case (5,557 of 6,039
+    rows) -- and those rows would otherwise land 100x larger than their neighbours in
+    the stage-weighted features.
+
+    Scale detection lives in :mod:`demand_forecast.probability_scale` so the run gate
+    and this normalizer can never disagree about what counts as a percent-scale export.
+    Individual out-of-range values are left alone here and reported by the gate.
+    """
+    normalized = normalize_to_fraction(probability, group_by)
+
+    stray = normalized.dropna()
+    stray = stray[(stray < 0.0) | (stray > PROBABILITY_FRACTION_MAX)]
+    if not stray.empty:
+        LOGGER.warning(
+            "[WARN] %d Salesforce Probability value(s) are outside 0-1 after scale "
+            "normalization (min=%.4f, max=%.4f); leaving them as-is.",
+            len(stray),
+            float(stray.min()),
+            float(stray.max()),
+        )
+
+    return normalized
 
 
 def filter_pipeline_product(
@@ -200,7 +238,10 @@ def load_pipeline_history(
             quantity_col = "Quantity" if "Quantity" in df.columns else "Quantity W/ Decimal"
 
         if "Probability" in df.columns:
-            prob = df["Probability"] / 100.0
+            prob = normalize_probability_fraction(
+                df["Probability"],
+                df["snapshot_month"] if "snapshot_month" in df.columns else None,
+            )
             df["stage_weighted_qty"] = df[quantity_col] * prob
             if "Total Price" in df.columns:
                 df["stage_weighted_revenue"] = df["Total Price"] * prob

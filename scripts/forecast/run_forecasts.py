@@ -57,6 +57,12 @@ from src.demand_forecast.forward_plausibility import evaluate_forward_path
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.sql import connect as _connect_sql
 from src.demand_forecast.discontinued import exclude_discontinued_rows, load_discontinued_sku_map
+from src.demand_forecast.probability_scale import (
+    POLICY_FAIL,
+    ProbabilityScaleError,
+    add_policy_argument as add_probability_scale_policy_argument,
+    enforce_probability_scale,
+)
 from src.demand_forecast.transition import apply_product_transitions
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
@@ -261,6 +267,7 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable Salesforce summary/pipeline influence for counterfactual experiments.",
     )
+    add_probability_scale_policy_argument(parser)
     parser.add_argument(
         "--input-model-run-id",
         default=None,
@@ -4251,6 +4258,13 @@ def main():
         for col in numeric_cols:
             if col in pipeline_all.columns:
                 pipeline_all[col] = pd.to_numeric(pipeline_all[col], errors="coerce")
+        # Stop the run if a monthly export arrived on the 0-100 percent scale instead of
+        # the expected 0-1 fraction (see src/demand_forecast/probability_scale.py).
+        enforce_probability_scale(
+            pipeline_all,
+            policy=getattr(args, "probability_scale_policy", POLICY_FAIL),
+            context=f"{source_used} pipeline snapshots",
+        )
         if "Product Code" in pipeline_all.columns:
             pipeline_all["Product_Code_num"] = pd.to_numeric(
                 pipeline_all["Product Code"], errors="coerce"
@@ -4570,8 +4584,24 @@ def main():
     return 0
 
 
+
+
+def _run_with_probability_scale_gate(runner):
+    """Turn a probability-scale stop into a clean, actionable operator message."""
+    try:
+        return runner()
+    except ProbabilityScaleError as exc:
+        print("")
+        print("=" * 78)
+        print("FORECAST RUN STOPPED -- Salesforce input failed the probability scale gate")
+        print("=" * 78)
+        print(str(exc))
+        print("=" * 78)
+        return 3
+
+
 if __name__ == "__main__":
     start_time = time.perf_counter()
-    exit_code = main()
+    exit_code = _run_with_probability_scale_gate(main)
     _print_total_runtime(start_time)
     raise SystemExit(exit_code)
