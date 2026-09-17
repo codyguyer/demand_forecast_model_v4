@@ -151,6 +151,33 @@ def check_sheet_name(sheet_name: str) -> str | None:
     return None
 
 
+#: BU -> the token that appears in the report/sheet name and in the saved filename.
+BU_TOKENS: dict[str, str] = {
+    "Medical": "Medical",
+    "Dental": "Dental",
+    "Vet": "A-H",
+}
+
+
+def check_bu(sheet_name: str, bu: str) -> str | None:
+    """Confirm a sheet belongs to the BU we think it does.
+
+    Exporting three reports back to back and saving one under another's filename is
+    an easy mistake and produces silently wrong numbers, which is the whole failure
+    class this module exists to prevent. The sheet carries the report name, so it
+    tells us: "Forecasting Medical Pipeline Re" is not Dental's export.
+    """
+    token = BU_TOKENS.get(bu)
+    if token is None:
+        return f"unknown BU {bu!r}; expected one of {', '.join(BU_TOKENS)}"
+    if token.casefold() not in (sheet_name or "").casefold():
+        return (
+            f"sheet {sheet_name!r} does not name {bu} (looking for {token!r}); "
+            f"this looks like a different BU's export"
+        )
+    return None
+
+
 def check_filename(name: str) -> str | None:
     if not FILENAME_RE.match(name.strip()):
         return (

@@ -130,6 +130,34 @@ class TestSheetName(unittest.TestCase):
             self.assertIsNotNone(pef.check_sheet_name(name), repr(name))
 
 
+class TestBuCrossCheck(unittest.TestCase):
+    """Exporting three reports back to back and filing one under another BU's name
+    is an easy slip that produces silently wrong numbers. The sheet carries the
+    report name, so it catches exactly that."""
+
+    def test_each_bu_matches_its_own_sheet(self):
+        for sheet, bu in (("Forecasting Medical Pipeline Re", "Medical"),
+                          ("Forecasting Dental Pipeline Rep", "Dental"),
+                          ("Forecasting A-H Pipeline Report", "Vet")):
+            self.assertIsNone(pef.check_bu(sheet, bu), f"{sheet} / {bu}")
+
+    def test_dental_export_filed_as_medical_is_caught(self):
+        problem = pef.check_bu("Forecasting Dental Pipeline Rep", "Medical")
+        self.assertIsNotNone(problem)
+        self.assertIn("different BU", problem)
+
+    def test_vet_is_matched_on_the_a_h_token(self):
+        """Vet's report and filename both say A-H, never 'Vet'."""
+        self.assertIsNotNone(pef.check_bu("Forecasting Vet Pipeline Report", "Vet"))
+        self.assertIsNone(pef.check_bu("Forecasting A-H Pipeline Report", "Vet"))
+
+    def test_unknown_bu_is_rejected(self):
+        self.assertIsNotNone(pef.check_bu("Forecasting Medical Pipeline Re", "Surgical"))
+
+    def test_empty_sheet_name_is_rejected(self):
+        self.assertIsNotNone(pef.check_bu("", "Medical"))
+
+
 class TestFilename(unittest.TestCase):
     def test_accepts_the_real_names(self):
         for n in ("2609 Medical Pipeline.xlsx", "2201 Dental Pipeline.xlsx",
