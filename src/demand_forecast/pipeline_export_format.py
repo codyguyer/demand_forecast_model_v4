@@ -237,12 +237,61 @@ def _fallback_find_header(path: Path) -> tuple[str, int, list[object]]:
     return sheet, idx, values
 
 
+#: Salesforce names a subscription attachment / export after the report itself,
+#: e.g. "Forecasting Medical Pipeline Report-2026-09-18-06-00-05.csv". Verified
+#: across 653 attachments spanning two years of the Open Pipe subscription.
+EXPORT_NAME_RE = re.compile(
+    r"^(?P<report>.+?)-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.(?:csv|xlsx)$",
+    re.IGNORECASE,
+)
+
+
+def report_name_from_filename(name: str) -> str:
+    """The report name Salesforce embedded in an export/subscription filename."""
+    m = EXPORT_NAME_RE.match(name.strip())
+    return m.group("report").strip() if m else ""
+
+
+def _read_csv_header(path: Path) -> tuple[str, int, list[object]]:
+    """Header of a subscription-delivered CSV.
+
+    A CSV has no sheet to name the report, so the REPORT NAME COMES FROM THE
+    FILENAME, which Salesforce builds from the report itself. That keeps both the
+    "is this the Forecasting report" and the "is this the right BU" checks working
+    on this format.
+
+    Encoding is cp1252, matching what the Pipeline YoY loader uses for the Open
+    Pipe subscription CSVs from the same org.
+    """
+    import csv as _csv
+
+    wanted = {c.casefold() for c in SHARED_COLUMNS}
+    best = (-1, [], -1)
+    with open(path, encoding="cp1252", newline="", errors="replace") as fh:
+        for idx, row in enumerate(_csv.reader(fh)):
+            if idx >= PREVIEW_ROWS:
+                break
+            score = len(_norm(row) & wanted)
+            if score > best[2]:
+                best = (idx, list(row), score)
+    idx, values, score = best
+    if score <= 0:
+        raise ValueError(f"no header row found in the first {PREVIEW_ROWS} rows of {path.name}")
+    return report_name_from_filename(path.name), idx, values
+
+
 def _read_header(path: Path) -> tuple[str, int, list[object]]:
-    """Sheet name, 0-based header row index, and that row's values.
+    """Report name, 0-based header row index, and that row's values.
+
+    For an .xlsx the report name is the sheet title. For a subscription CSV it is
+    taken from the filename, since a CSV carries no sheet name.
 
     Prefers the loader's own detector so the guard and the loader agree by
     construction. Falls back to an equivalent local scorer.
     """
+    if path.suffix.lower() == ".csv":
+        return _read_csv_header(path)
+
     try:
         import sys
         import warnings

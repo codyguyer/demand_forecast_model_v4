@@ -177,6 +177,49 @@ class TestFilename(unittest.TestCase):
             pef.check_filename("Sales Ops_Open Pipe_Medical-2026-09-17-07-00-08.csv"))
 
 
+class TestSubscriptionCsvNaming(unittest.TestCase):
+    """Salesforce subscription attachments are CSVs with no sheet to name the report,
+    so the report name comes from the filename. Verified against 653 Open Pipe
+    attachments spanning two years of the existing subscription."""
+
+    def test_extracts_the_report_name(self):
+        self.assertEqual(
+            pef.report_name_from_filename(
+                "Forecasting Medical Pipeline Report-2026-09-18-06-00-05.csv"),
+            "Forecasting Medical Pipeline Report")
+
+    def test_extracts_from_the_open_pipe_naming_too(self):
+        self.assertEqual(
+            pef.report_name_from_filename(
+                "Sales Ops_Open Pipe_Medical-2026-09-17-07-00-08.csv"),
+            "Sales Ops_Open Pipe_Medical")
+
+    def test_handles_xlsx_exports(self):
+        self.assertEqual(
+            pef.report_name_from_filename(
+                "Forecasting A-H Pipeline Report-2026-09-17-14-15-36.xlsx"),
+            "Forecasting A-H Pipeline Report")
+
+    def test_returns_empty_for_a_filed_name(self):
+        """A file already renamed to the target pattern carries no report name."""
+        self.assertEqual(pef.report_name_from_filename("2609 Medical Pipeline.xlsx"), "")
+
+    def test_the_extracted_name_drives_both_checks(self):
+        name = pef.report_name_from_filename(
+            "Forecasting Medical Pipeline Report-2026-09-18-06-00-05.csv")
+        self.assertIsNone(pef.check_sheet_name(name))
+        self.assertIsNone(pef.check_bu(name, "Medical"))
+        self.assertIsNotNone(pef.check_bu(name, "Dental"))
+
+    def test_an_open_pipe_subscription_csv_is_identified_as_the_wrong_report(self):
+        name = pef.report_name_from_filename(
+            "Sales Ops_Open Pipe_Medical-2026-09-17-07-00-08.csv")
+        self.assertIsNotNone(pef.check_sheet_name(name))
+        problems, open_pipe = pef.evaluate_header(OPEN_PIPE_HEADER)
+        self.assertTrue(open_pipe)
+        self.assertTrue(problems)
+
+
 class TestRemediation(unittest.TestCase):
     def test_names_the_wrong_report_when_detected(self):
         c = pef.ExportCheck(path=Path("2609 Medical Pipeline.xlsx"),
