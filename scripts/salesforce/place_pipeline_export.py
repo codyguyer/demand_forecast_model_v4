@@ -19,8 +19,10 @@ Usage from the repo root::
     python -m scripts.salesforce.place_pipeline_export --bu Vet --period 2609
     python -m scripts.salesforce.place_pipeline_export --bu Dental --src "C:/path/file.xlsx"
 
-With no ``--src`` it takes the newest ``.xlsx`` in your Downloads folder that
-looks like a Salesforce report export. Exit 0 filed, 1 refused, 2 IO/arg error.
+With no ``--src`` it picks this BU's most recent Salesforce export from Downloads,
+preferring a file whose report name carries the BU token so that exporting all three
+and then filing them does not hand every run the last file exported. Exit 0 filed,
+1 refused, 2 IO/arg error.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -51,17 +54,46 @@ def downloads_dir() -> Path:
     return Path(os.path.expandvars(r"%USERPROFILE%")) / "Downloads"
 
 
-def newest_candidate(folder: Path) -> Path | None:
-    """Newest .xlsx in `folder` that plausibly came from a Salesforce report export."""
+#: What Salesforce names a report export, e.g.
+#: "Forecasting Medical Pipeline Report-2026-09-17-14-15-36.xlsx".
+SF_EXPORT_RE = re.compile(
+    r"^(?P<report>.+?)-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.xlsx$", re.IGNORECASE
+)
+
+
+def newest_candidate(folder: Path, bu: str | None = None) -> Path | None:
+    """Best download in `folder` for this BU.
+
+    Preference order, narrowest first:
+
+    1. A Salesforce export whose report name carries this BU's token. Exporting all
+       three BUs and then filing them is the normal shape of a cycle, and "newest
+       .xlsx" alone would hand every run the last file exported.
+    2. Any Salesforce export.
+    3. Any .xlsx, as a last resort for a hand-renamed file.
+
+    Learned the hard way on 2026-09-17: the first live run picked the right file
+    only because it happened to be the newest thing in Downloads.
+    """
     if not folder.is_dir():
         return None
-    cands = [
+    files = [
         p for p in folder.glob("*.xlsx")
         if p.is_file() and not p.name.startswith("~$")
     ]
-    if not cands:
+    if not files:
         return None
-    return max(cands, key=lambda p: p.stat().st_mtime)
+
+    sf_exports = [p for p in files if SF_EXPORT_RE.match(p.name)]
+    token = pef.BU_TOKENS.get(bu or "", None)
+
+    if token:
+        mine = [p for p in sf_exports if token.casefold() in p.name.casefold()]
+        if mine:
+            return max(mine, key=lambda p: p.stat().st_mtime)
+    if sf_exports:
+        return max(sf_exports, key=lambda p: p.stat().st_mtime)
+    return max(files, key=lambda p: p.stat().st_mtime)
 
 
 def current_period() -> str:
@@ -94,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.src:
         src = Path(args.src)
     else:
-        src = newest_candidate(downloads_dir())
+        src = newest_candidate(downloads_dir(), args.bu)
         if src is None:
             print(f"FAIL: no .xlsx found in {downloads_dir()}. Export the report first, "
                   f"or pass --src.")
