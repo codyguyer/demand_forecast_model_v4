@@ -96,6 +96,95 @@ def newest_candidate(folder: Path, bu: str | None = None) -> Path | None:
     return max(files, key=lambda p: p.stat().st_mtime)
 
 
+#: Subject Salesforce puts on a report-subscription email.
+MAIL_SUBJECT_LIKE = "Forecasting"
+
+
+def newest_from_mail(bu: str, since_days: int = 7, out_dir: Path | None = None) -> Path | None:
+    """Save this BU's newest "Forecasting <BU> Pipeline" subscription attachment.
+
+    Since 2026-09-18 the three reports are emailed as .xlsx every morning at 06:00,
+    which removes the browser entirely: no interactive export, so no Salesforce
+    identity challenge, and no Chrome download to confirm. The attachment is the
+    same rendering the manual export produced - verified identical sheet name,
+    header row and column list against the 2026-09-17 browser export.
+
+    Requires CLASSIC Outlook, open and synced. The new Outlook does not feed this
+    API and reports unsynced folders as EMPTY rather than erroring, which caused a
+    wrong "data is lost" call on 2026-09-17. Hence: never skip a folder because
+    Items.Count says 0.
+    """
+    import win32com.client  # lazy: only --from-mail needs Outlook
+
+    token = pef.BU_TOKENS.get(bu)
+    if token is None:
+        return None
+
+    out_dir = out_dir or Path(os.path.expandvars(r"%TEMP%")) / "pipeline_export_mail"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cutoff = dt.date.today() - dt.timedelta(days=since_days)
+
+    ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+    folders: list = []
+
+    def walk(folder, depth=0):
+        if depth > 8:
+            return
+        try:
+            folders.append(folder)
+            subs = folder.Folders
+            for i in range(1, subs.Count + 1):
+                try:
+                    walk(subs.Item(i), depth + 1)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    for i in range(1, ns.Stores.Count + 1):
+        try:
+            walk(ns.Stores.Item(i).GetRootFolder())
+        except Exception:
+            continue
+
+    query = f"@SQL=\"urn:schemas:httpmail:subject\" LIKE '%{MAIL_SUBJECT_LIKE}%'"
+    best = None  # (received_datetime, attachment, filename)
+    for f in folders:
+        # Never skip on Items.Count == 0; see the docstring.
+        try:
+            found = f.Items.Restrict(query)
+            count = found.Count
+        except Exception:
+            continue
+        if not count:
+            continue
+        for item in found:
+            try:
+                if item.Class != 43:
+                    continue
+                rt = item.ReceivedTime
+                if dt.date(rt.year, rt.month, rt.day) < cutoff:
+                    continue
+                for att in item.Attachments:
+                    fname = att.FileName or ""
+                    report = pef.report_name_from_filename(fname)
+                    if not report or pef.check_sheet_name(report):
+                        continue
+                    if token.casefold() not in report.casefold():
+                        continue
+                    key = (rt.year, rt.month, rt.day, rt.hour, rt.minute, rt.second)
+                    if best is None or key > best[0]:
+                        best = (key, att, fname)
+            except Exception:
+                continue
+
+    if best is None:
+        return None
+    dest = out_dir / best[2]
+    best[1].SaveAsFile(str(dest))
+    return dest
+
+
 def current_period() -> str:
     """YYMM for today. The cycle month is the month you are exporting in."""
     today = dt.date.today()
@@ -112,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bu", required=True, choices=sorted(BU_TARGETS))
     ap.add_argument("--src", help="downloaded file; default = newest .xlsx in Downloads")
+    ap.add_argument("--from-mail", action="store_true",
+                    help="take this BU's newest 06:00 subscription attachment from Outlook")
+    ap.add_argument("--mail-days", type=int, default=7,
+                    help="--from-mail: how many days back to look (default 7)")
     ap.add_argument("--period", help="YYMM; default = current month")
     ap.add_argument("--root", help="override data/raw/salesforce")
     ap.add_argument("--dry-run", action="store_true", help="check and report, file nothing")
@@ -125,6 +218,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.src:
         src = Path(args.src)
+    elif args.from_mail:
+        try:
+            src = newest_from_mail(args.bu, args.mail_days)
+        except ImportError:
+            print("FAIL: pywin32 not available, so Outlook cannot be read.")
+            return 2
+        except Exception as exc:
+            print(f"FAIL: could not read Outlook: {exc!r}")
+            return 2
+        if src is None:
+            print(f"FAIL: no 'Forecasting {args.bu} Pipeline' subscription attachment in the "
+                  f"last {args.mail_days} days.")
+            print("  Open CLASSIC Outlook and let it sync; the new Outlook does not feed this")
+            print("  API and reports unsynced folders as empty rather than erroring.")
+            return 2
+        print("from    : Outlook subscription attachment")
     else:
         src = newest_candidate(downloads_dir(), args.bu)
         if src is None:
