@@ -77,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--month", help="YYMM prefix, e.g. 2609")
     ap.add_argument("--all", action="store_true",
                     help="check every file in the history, not just the newest")
+    ap.add_argument("--policy", choices=["warn", "fail"], default="fail",
+                    help="fail (default) exits 1 on a bad file; warn reports and exits 0")
     args = ap.parse_args(argv)
 
     bus = args.bu or sorted(BU_FOLDERS)
@@ -111,11 +113,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"==== TOTAL ==== {len(paths) - len(failures)} pass / {len(failures)} fail")
 
     if failures:
+        verdict = "FAIL" if args.policy == "fail" else "WARN"
         print()
-        print(f"[GATE] pipeline_export_format FAIL ({len(failures)} not the Forecasting report)")
+        print(f"[GATE] pipeline_export_format {verdict} "
+              f"({len(failures)} not the Forecasting report)")
         for check in failures:
             for line in pef.remediation(check):
                 print(line)
+        if args.policy == "warn":
+            print("    Policy is 'warn', so the run continues. Pass --policy fail to stop it.")
+            return 0
         return 1
 
     print()

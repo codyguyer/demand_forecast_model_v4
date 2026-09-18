@@ -93,6 +93,21 @@ def parse_args() -> argparse.Namespace:
         help="Essbase coverage screen policy: 'fail' blocks the run before any SQL load on a failing check; 'warn' prints [GATE] lines and continues.",
     )
     ap.add_argument(
+        "--skip-pipeline-format-check",
+        action="store_true",
+        help="Skip the Salesforce pipeline report-identity screen (input_pipeline_format).",
+    )
+    ap.add_argument(
+        "--pipeline-format-policy",
+        choices=["warn", "fail"],
+        default="warn",
+        help=(
+            "input_pipeline_format policy. 'warn' (default) reports a wrong report and "
+            "continues; 'fail' stops the run before the Salesforce load. Flip to 'fail' "
+            "once a cycle has run clean."
+        ),
+    )
+    ap.add_argument(
         "--coverage-config",
         default=None,
         help="Override config/essbase_coverage.yaml for the coverage screen.",
@@ -613,6 +628,15 @@ def main() -> int:
     def _coverage_screen() -> None:
         _run(_build_coverage_screen_cmd(args, sql_args, run_id, "pre_load", "input_coverage_screen"))
 
+    def _pipeline_format_screen() -> None:
+        _run([
+            sys.executable,
+            "-m",
+            "scripts.preflight.check_pipeline_export_format",
+            "--policy",
+            args.pipeline_format_policy,
+        ])
+
     def _coverage_sql() -> None:
         _run(_build_coverage_screen_cmd(args, sql_args, run_id, "post_load", "input_coverage_sql"))
 
@@ -889,6 +913,15 @@ def main() -> int:
                     runtime_seconds=time.time() - t0,
                     row_counts={"fact_forecast_input_monthly": forecasts_row_count},
                 )
+            if not args.skip_pipeline_format_check:
+                # Confirm the monthly pipeline files really are the "Forecasting <BU>
+                # Pipeline" report before the loader reads them. The similar-looking
+                # "Sales Ops_Open Pipe" report shares 11 column names but is missing
+                # every demand-planning field, and loading it is silently wrong rather
+                # than an error. /dpc-phase3 has guarded the X: copies since 2026-08-06.
+                _run_stage(args, run_id, "input_pipeline_format", _pipeline_format_screen,
+                           subset_key_count=subset_count)
+                stage_run_dirs["input_pipeline_format"] = BASE / "outputs" / f"{run_id}_input_pipeline_format"
             if not args.skip_salesforce_refresh:
                 t0 = time.time()
                 _run_stage(args, run_id, "input_refresh_salesforce", _refresh_salesforce, subset_key_count=subset_count)
