@@ -27,3 +27,5 @@ diagnostics/*/data/*.parquet
 
 # Essbase coverage allowlist is config, not data: track it despite *.csv
 !config/essbase_coverage_allowlist.csv
+# Monthly Salesforce closed-opportunity exports: saved fresh each month, not versioned
+data/raw/salesforce/Closed Opportunities/*.xls
