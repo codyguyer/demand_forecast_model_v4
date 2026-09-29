@@ -42,7 +42,15 @@ class TestNormalizeProbabilityFraction(unittest.TestCase):
         values = pd.Series([0.1, 0.25, 0.35, 0.5, 0.9, 1.09] + [0.25] * 200)
         result = normalize_probability_fraction(values)
         self.assertEqual(result.iloc[0], 0.1)
-        self.assertEqual(result.iloc[5], 1.09)
+        # the stray 109% is capped to 100%, not rescaled with its month
+        self.assertEqual(result.iloc[5], 1.0)
+
+    def test_stray_values_are_capped_to_the_valid_range(self) -> None:
+        """Real 2026 cases: a line keyed at 170% (4-000-0550 D100) and one at 251%."""
+        values = pd.Series([1.7, 2.51, -0.2] + [0.25] * 200)
+        result = normalize_probability_fraction(values)
+        self.assertEqual(list(result.iloc[:3]), [1.0, 1.0, 0.0])
+        self.assertEqual(result.iloc[3], 0.25)
 
     def test_scale_is_decided_per_group(self) -> None:
         """The June 2026 D100 case: one snapshot month on percent, its neighbours on fraction."""
@@ -84,6 +92,7 @@ class TestAuditProbabilityScale(unittest.TestCase):
         self.assertTrue(report.ok)
         self.assertEqual(report.rows_affected, 0)
         self.assertIn("PASS", report.gate_lines()[0])
+        self.assertFalse(any(line.startswith("[GATE]") for line in report.gate_lines()))
 
     def test_percent_scale_is_flagged(self) -> None:
         report = ps.audit_probability_scale(_frame([10.0, 35.0, 0.5]))
@@ -100,6 +109,17 @@ class TestAuditProbabilityScale(unittest.TestCase):
         self.assertEqual(report.advisories[0].kind, "stray_out_of_range")
         self.assertEqual(report.advisories[0].rows_off_scale, 2)
         self.assertIn("ADVISORY", "\n".join(report.gate_lines()))
+        # a pass with advisories must not mark a run as a gate breach
+        self.assertFalse(any(line.startswith("[GATE]") for line in report.gate_lines()))
+        quiet = report.gate_lines(verbose=False)
+        self.assertEqual(len(quiet), 1)
+        self.assertIn("advisories=1", quiet[0])
+
+    def test_blocking_finding_prints_gate_lines(self) -> None:
+        report = ps.audit_probability_scale(_frame([10.0, 35.0, 0.5]))
+        lines = report.gate_lines(verbose=False)
+        self.assertTrue(lines[0].startswith("[GATE] probability_scale FAIL"))
+        self.assertTrue(any(line.startswith("[GATE] probability_scale DETAIL") for line in lines))
 
     def test_negative_values_are_advisory(self) -> None:
         report = ps.audit_probability_scale(_frame([-0.5] + [0.25] * 200))

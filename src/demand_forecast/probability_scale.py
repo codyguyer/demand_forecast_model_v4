@@ -115,18 +115,33 @@ class ScaleReport:
             "rows_affected": self.rows_affected,
         }
 
-    def gate_lines(self) -> List[str]:
-        status = "PASS" if self.ok else "FAIL"
-        lines = [
-            f"[GATE] {GATE_NAME} {status} "
+    def gate_lines(self, verbose: bool = True) -> List[str]:
+        """Printed report lines.
+
+        Only a blocking finding prints ``[GATE]`` lines: the v4 ops wrapper
+        (scripts/ops_lib.py ``_GATE_RE``) counts every ``[GATE]`` line as a breach, so a
+        clean screen printing ``[GATE] ... PASS`` plus its advisories marked every run
+        not-OK. A pass and the stray-value advisories use ``[prob-scale]``.
+        ``verbose=False`` (inside a forecast run) folds the advisories into the summary
+        line; the standalone check prints each one.
+        """
+        summary = (
             f"groups={self.groups_checked} rows={self.rows_checked} "
             f"failed_groups={len(self.blocking)} advisories={len(self.advisories)} "
             f"rows_affected={self.rows_affected}"
-        ]
-        for finding in self.blocking:
-            lines.append(f"[GATE] {GATE_NAME} DETAIL {finding.describe()}")
-        for finding in self.advisories:
-            lines.append(f"[GATE] {GATE_NAME} ADVISORY {finding.describe()}")
+        )
+        if self.ok:
+            lines = [f"[prob-scale] PASS {summary}"]
+            if self.advisories and not verbose:
+                lines[0] += (
+                    " (stray values are capped to 0-1; list them with "
+                    "python -m scripts.preflight.check_probability_scale)"
+                )
+        else:
+            lines = [f"[GATE] {GATE_NAME} FAIL {summary}"]
+            lines += [f"[GATE] {GATE_NAME} DETAIL {finding.describe()}" for finding in self.blocking]
+        if verbose:
+            lines += [f"[prob-scale] ADVISORY {finding.describe()}" for finding in self.advisories]
         return lines
 
     def total_line(self) -> str:
@@ -289,7 +304,7 @@ def enforce_probability_scale(
         return ScaleReport()
 
     report = audit_probability_scale(pipeline, probability_col=probability_col)
-    for line in report.gate_lines():
+    for line in report.gate_lines(verbose=False):
         print(line)
     if report.ok:
         return report

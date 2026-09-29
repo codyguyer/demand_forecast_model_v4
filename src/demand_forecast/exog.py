@@ -122,7 +122,11 @@ def normalize_probability_fraction(
 
     Scale detection lives in :mod:`demand_forecast.probability_scale` so the run gate
     and this normalizer can never disagree about what counts as a percent-scale export.
-    Individual out-of-range values are left alone here and reported by the gate.
+
+    Individual values still outside 0-1 after that (a line keyed at 170% or 251% in
+    Salesforce; the gate lists them as advisories) are capped to the valid range: a
+    probability above 100% is never real, and left as-is it counted that opportunity
+    1.7-2.5x in the stage-weighted features (e.g. 4-000-0550 D100, May-Jun 2026).
     """
     normalized = normalize_to_fraction(probability, group_by)
 
@@ -131,11 +135,12 @@ def normalize_probability_fraction(
     if not stray.empty:
         LOGGER.warning(
             "[WARN] %d Salesforce Probability value(s) are outside 0-1 after scale "
-            "normalization (min=%.4f, max=%.4f); leaving them as-is.",
+            "normalization (min=%.4f, max=%.4f); capping them to 0-1.",
             len(stray),
             float(stray.min()),
             float(stray.max()),
         )
+        normalized = normalized.clip(lower=0.0, upper=PROBABILITY_FRACTION_MAX)
 
     return normalized
 
