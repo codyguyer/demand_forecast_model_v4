@@ -45,6 +45,27 @@ class ScrapeSignalsTests(unittest.TestCase):
         self.assertEqual(len(sig["gate_breaches"]), 1)
         self.assertIn("skip_rate", sig["gate_breaches"][0])
 
+    def test_publish_outcome_flags(self):
+        plain = ops_lib.scrape_pipeline_signals(self.SAMPLE)
+        self.assertFalse(plain["publish_held"])
+        self.assertFalse(plain["not_published"])
+        held = ops_lib.scrape_pipeline_signals(
+            ["Pipeline run_id: RUN_X", "Completed pipeline run_id=RUN_X -- PUBLISH HELD for review"]
+        )
+        self.assertTrue(held["publish_held"])
+        self.assertTrue(held["completed"])
+        skipped = ops_lib.scrape_pipeline_signals(
+            ["Completed pipeline run_id=RUN_X -- NOT PUBLISHED: the spike screen did not run."]
+        )
+        self.assertTrue(skipped["not_published"])
+        self.assertFalse(skipped["publish_held"])
+        test_target = ops_lib.scrape_pipeline_signals([
+            "WARNING:root:SKIPPING export_forecast_upload_csv -- forecast target table is 'test'",
+            "Completed pipeline run_id=RUN_X",
+        ])
+        self.assertTrue(test_target["export_skipped"])
+        self.assertFalse(plain["export_skipped"])
+
     def test_incomplete_run(self):
         sig = ops_lib.scrape_pipeline_signals(["Pipeline run_id: RUN_X", "Traceback (most recent call last):"])
         self.assertEqual(sig["run_id"], "RUN_X")

@@ -173,11 +173,18 @@ _RUN_ID_RE = re.compile(r"Pipeline run_id:\s*(RUN_\S+)")
 _COMPLETED_RE = re.compile(r"Completed pipeline run_id=(RUN_\S+)")
 _CONTRACT_RE = re.compile(r"\[contract\]\s*(.+?):\s*(.+?)\s*rows for run_id=(\S+?):\s*(\d+)")
 _GATE_RE = re.compile(r"\[GATE\]\s*(.+)")
+# run_full_pipeline_sql.py suffixes its completion line when the forecast loaded but
+# was deliberately NOT published (spike-screen hold, or the screen did not run).
+_PUBLISH_HELD_RE = re.compile(r"Completed pipeline run_id=RUN_\S+ -- PUBLISH HELD")
+_NOT_PUBLISHED_RE = re.compile(r"Completed pipeline run_id=RUN_\S+ -- NOT PUBLISHED")
+# Any skipped publish (test target, spike hold, unscreened run) logs this line.
+_EXPORT_SKIPPED_RE = re.compile(r"SKIPPING export_forecast_upload_csv")
 
 
 def scrape_pipeline_signals(lines: Sequence[str]) -> dict:
-    """Extract run_id, completion, [contract] row counts, and [GATE] breaches from
-    captured pipeline output. Best-effort; missing signals return None/empty."""
+    """Extract run_id, completion, [contract] row counts, [GATE] breaches and the
+    publish outcome from captured pipeline output. Best-effort; missing signals
+    return None/empty."""
     text = "\n".join(lines)
     run_id = None
     m = _COMPLETED_RE.search(text) or _RUN_ID_RE.search(text)
@@ -189,4 +196,12 @@ def scrape_pipeline_signals(lines: Sequence[str]) -> dict:
         for (s, o, rid, n) in _CONTRACT_RE.findall(text)
     ]
     gates = [g.strip() for g in _GATE_RE.findall(text)]
-    return {"run_id": run_id, "completed": completed, "contracts": contracts, "gate_breaches": gates}
+    return {
+        "run_id": run_id,
+        "completed": completed,
+        "contracts": contracts,
+        "gate_breaches": gates,
+        "publish_held": bool(_PUBLISH_HELD_RE.search(text)),
+        "not_published": bool(_NOT_PUBLISHED_RE.search(text)),
+        "export_skipped": bool(_EXPORT_SKIPPED_RE.search(text)),
+    }

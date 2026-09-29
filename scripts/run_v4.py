@@ -17,6 +17,13 @@ Modes:
   phase1   -> order selector + SQL load (generates a run_id unless --run-id given).
   phase2   -> multi-SKU engine + SQL load (requires --run-id).
   phase3   -> forecasts + SQL load (requires --run-id + --forecast-target-table).
+  publish  -> scripts.sql.export_forecast_upload_csv (upload CSV + Stats_Model_Forecast.xlsx).
+              Pass --release-spike-hold RUN_... after reviewing a held run's review page.
+
+Publish hold: when the pipeline's forecast_spike_screen flags a watch-list product,
+`--mode full` ends with the forecast LOADED but NOT published, exits 3, and its
+OPS_STATUS_JSON carries publish_held=true + the review page + the release command.
+A person reviews the page; `--mode publish --release-spike-hold <run_id>` publishes.
 
 Guardrails (same philosophy as DPC): no outer retry loop; destructive
 `--actuals-mode replace_all` is gated by ops_lib.confirm_destructive; Excel is only
@@ -30,6 +37,7 @@ FAST TEST (no Excel, no prod write):
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +49,11 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPTS_DIR.parent
 LOG_DIR = REPO_DIR / "logs"
 OUTPUTS_DIR = REPO_DIR / "outputs"
+SPIKE_HOLD_FILE = OUTPUTS_DIR / "forecast_spike_screen" / "publish_hold.json"
+
+# Exit codes shared with the pipeline / publish step (see forecast_spike_screen).
+EXIT_PUBLISH_HELD = 3   # run_full_pipeline_sql.py: forecast loaded, publish held for review
+EXIT_EXPORT_HELD = 4    # export_forecast_upload_csv: refused, a hold is open
 
 
 def _py(*args: str) -> List[str]:
@@ -135,17 +148,93 @@ def _run_full(args: argparse.Namespace, passthrough: List[str]) -> int:
         return 0
 
     sig = ops_lib.scrape_pipeline_signals(res.tail)
+    if res.returncode == EXIT_PUBLISH_HELD or sig["publish_held"]:
+        # Not a failure: the forecast is loaded and waits for a person's review.
+        hold = _read_hold()
+        run_id = sig["run_id"] or hold.get("run_id")
+        ops_lib.emit_status({
+            "mode": "full", "ok": False, "publish_held": True, "published": False,
+            "returncode": res.returncode, "seconds": res.seconds, "run_id": run_id,
+            "products_flagged": hold.get("products_flagged", []), "hold_error": hold.get("error"),
+            "review": hold.get("review"), "release_command": _release_command(run_id),
+            "gate_breaches": sig["gate_breaches"], "contracts": sig["contracts"], "log": res.log_path,
+        })
+        _banner(
+            f"v4 FULL: forecast LOADED, PUBLISH HELD for review  run_id={run_id}\n"
+            f"Review: {hold.get('review')}\n"
+            f"After review: {_release_command(run_id)}"
+        )
+        return EXIT_PUBLISH_HELD
     ok = res.returncode == 0 and sig["completed"] and not sig["gate_breaches"]
     ops_lib.emit_status({
         "mode": "full", "ok": ok, "returncode": res.returncode, "seconds": res.seconds,
         "run_id": sig["run_id"], "completed": sig["completed"],
+        "published": (res.returncode == 0 and sig["completed"]
+                      and not sig["not_published"] and not sig["export_skipped"]),
         "gate_breaches": sig["gate_breaches"], "contracts": sig["contracts"],
         "log": res.log_path,
     })
     if not ok:
         _report_fail("full", res)
         return 1
-    _banner(f"v4 FULL complete  run_id={sig['run_id']}  ({res.seconds}s)")
+    _banner(f"v4 FULL complete  run_id={sig['run_id']}  ({res.seconds}s)"
+            + ("  NOT PUBLISHED: the spike screen did not run" if sig["not_published"] else ""))
+    return 0
+
+
+def _hold_file(passthrough: Optional[List[str]] = None) -> Path:
+    """The hold record the child actually used (a forwarded --hold-file wins)."""
+    toks = passthrough or []
+    for i, tok in enumerate(toks):
+        if tok == "--hold-file" and i + 1 < len(toks):
+            return Path(toks[i + 1])
+        if tok.startswith("--hold-file="):
+            return Path(tok.split("=", 1)[1])
+    return SPIKE_HOLD_FILE
+
+
+def _read_hold(passthrough: Optional[List[str]] = None) -> dict:
+    try:
+        return json.loads(_hold_file(passthrough).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _release_command(run_id: Optional[str]) -> str:
+    return f"python -u scripts/run_v4.py --mode publish --release-spike-hold {run_id}"
+
+
+# ------------------------------------------------------------------------ publish
+
+def _run_publish(args: argparse.Namespace, passthrough: List[str]) -> int:
+    """Upload CSV + Stats_Model_Forecast.xlsx. Refused by the publish step itself while a
+    spike-screen hold is open, unless --release-spike-hold names the held run."""
+    cmd = _py("-m", "scripts.sql.export_forecast_upload_csv", *passthrough)
+    if args.release_spike_hold:
+        cmd += ["--release-spike-hold", args.release_spike_hold]
+    _banner("v4 PUBLISH" + (f"  releasing hold for {args.release_spike_hold}" if args.release_spike_hold else ""))
+    res = _run_stage(cmd, "v4_publish", args.dry_run)
+    if res is None:
+        ops_lib.emit_status({"mode": "publish", "dry_run": True})
+        return 0
+    if res.returncode == EXIT_EXPORT_HELD:
+        hold = _read_hold(passthrough)
+        ops_lib.emit_status({
+            "mode": "publish", "ok": False, "publish_held": True, "published": False,
+            "run_id": hold.get("run_id"), "review": hold.get("review"),
+            "release_command": _release_command(hold.get("run_id")), "log": res.log_path,
+        })
+        print(f"\nPUBLISH HELD: nothing was published. Review {hold.get('review')}, then run "
+              f"{_release_command(hold.get('run_id'))}", file=sys.stderr)
+        return EXIT_EXPORT_HELD
+    ok = res.returncode == 0
+    ops_lib.emit_status({"mode": "publish", "ok": ok, "published": ok, "returncode": res.returncode,
+                         "released_hold": args.release_spike_hold if ok else None,
+                         "seconds": res.seconds, "log": res.log_path})
+    if not ok:
+        _report_fail("publish", res)
+        return 1
+    _banner("v4 PUBLISH complete")
     return 0
 
 
@@ -374,7 +463,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run the v4 forecast pipeline (full / inputs / phase1-3) with streaming + status.",
     )
     p.add_argument("--mode", required=True,
-                   choices=["full", "inputs", "phase1", "phase2", "phase3"])
+                   choices=["full", "inputs", "phase1", "phase2", "phase3", "publish"])
+    p.add_argument("--release-spike-hold", metavar="RUN_ID",
+                   help="publish: release the spike-screen hold for this run after reviewing its review page.")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the exact subprocess commands without executing.")
     p.add_argument("--yes", action="store_true",
@@ -415,6 +506,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if args.mode == "full":
             return _run_full(args, passthrough)
+        if args.mode == "publish":
+            return _run_publish(args, passthrough)
         if args.mode == "inputs":
             if passthrough:
                 print(f"ERROR: --mode inputs takes no passthrough flags; got {passthrough}. "

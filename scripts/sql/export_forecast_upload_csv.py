@@ -29,6 +29,13 @@ Run standalone:
 The full pipeline (scripts/run_full_pipeline_sql.py) runs this automatically
 as a final stage after the stage-3 forecast load when the forecast target
 table is 'prod'.
+
+Spike-screen hold: when the pipeline's forecast_spike_screen flags a watch-list
+product it records a hold in outputs/forecast_spike_screen/publish_hold.json.
+While that hold is open this script publishes NOTHING (neither the CSV nor the
+workbook) and exits 4, until it is run with ``--release-spike-hold <run_id>`` for
+the held run after the review page has been checked. The release is recorded in
+the hold file with who and when.
 """
 
 from __future__ import annotations
@@ -51,8 +58,11 @@ BASE = Path(__file__).resolve().parents[2]
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
+from src.demand_forecast import forecast_spike_screen as spike_screen  # noqa: E402
 from src.demand_forecast.config import load_sql_defaults  # noqa: E402
 from src.demand_forecast.sql import connect_sql  # noqa: E402
+
+SPIKE_HOLD_FILE = BASE / "outputs" / "forecast_spike_screen" / "publish_hold.json"
 
 SQL_DEFAULTS = load_sql_defaults()
 DEFAULT_OUTPUT = BASE / "data" / "processed" / "forecast_upload_monthly.csv"
@@ -171,6 +181,26 @@ def _replace_atomic(
                 ) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+NEWER_RUNS_SQL = """
+SELECT run_id, MIN(load_dtm) AS first_loaded
+FROM dbo.fact_forecast_monthly
+GROUP BY run_id
+HAVING MIN(load_dtm) > (SELECT MIN(load_dtm) FROM dbo.fact_forecast_monthly WHERE run_id = ?)
+ORDER BY first_loaded
+"""
+
+
+def runs_loaded_after(run_id: str, *, server: str, database: str, driver: str) -> list[str]:
+    """Prod runs whose load started after ``run_id``'s. A /forecast-spike-fix reload
+    patches rows under the SAME run_id, so it never counts as a newer run."""
+    conn = connect_sql(server, database, driver)
+    try:
+        df = pd.read_sql_query(NEWER_RUNS_SQL, conn, params=[run_id])
+    finally:
+        conn.close()
+    return [str(r) for r in df["run_id"]]
 
 
 def fetch_upload_view(*, server: str, database: str, driver: str) -> pd.DataFrame:
@@ -465,11 +495,51 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Write the CSV only; never touch Stats_Model_Forecast.xlsx.",
     )
+    parser.add_argument(
+        "--release-spike-hold",
+        default=None,
+        metavar="RUN_ID",
+        help=(
+            "Release the forecast_spike_screen hold for this run after reviewing its review page, "
+            "then publish. Required while a hold is open."
+        ),
+    )
+    parser.add_argument(
+        "--hold-file",
+        default=str(SPIKE_HOLD_FILE),
+        help=argparse.SUPPRESS,
+    )
     return parser.parse_args()
+
+
+EXIT_PUBLISH_HELD = 4
 
 
 def main() -> int:
     args = _parse_args()
+    hold_file = Path(args.hold_file)
+    try:
+        held = spike_screen.check_publish_allowed(hold_file, args.release_spike_hold)
+    except spike_screen.PublishHeldError as exc:
+        print(str(exc))
+        print("Nothing was published.")
+        return EXIT_PUBLISH_HELD
+    if held:
+        # The export publishes whatever the upload view holds NOW. If another run was
+        # loaded after the reviewed one, that is not what Cody reviewed: refuse.
+        newer = runs_loaded_after(held["run_id"], server=args.server, database=args.database, driver=args.driver)
+        if newer:
+            print(
+                f"PUBLISH HELD: run(s) {', '.join(newer)} were loaded after the reviewed run "
+                f"{held['run_id']}, so the forecast to publish is not the one reviewed. Screen the "
+                "newest run (python -m scripts.preflight.check_forecast_spikes --run-id <it>) and "
+                "review it instead."
+            )
+            print("Nothing was published.")
+            return EXIT_PUBLISH_HELD
+        print(f"Releasing the reviewed spike-screen hold for {held['run_id']}; publishing.")
+    elif args.release_spike_hold:
+        print(f"No open spike-screen hold (asked to release {args.release_spike_hold}); publishing.")
     export_forecast_upload_csv(
         server=args.server,
         database=args.database,
@@ -480,6 +550,14 @@ def main() -> int:
             args.publish_xlsx, disabled=args.no_publish_xlsx
         ),
     )
+    if held:
+        # Only now: a publish that failed above leaves the hold open.
+        released = spike_screen.mark_released(hold_file, held["run_id"])
+        if released:
+            print(
+                f"Spike-screen hold for {released['run_id']} released by {released['released_by']} "
+                f"at {released['released_at']}."
+            )
     return 0
 
 

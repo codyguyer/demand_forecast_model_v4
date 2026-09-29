@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import subprocess
 import unittest
 from argparse import Namespace
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -62,6 +64,14 @@ def _args(**overrides) -> Namespace:
         "salesforce_skip_merge": False,
         "salesforce_skip_summary": False,
         "salesforce_skip_closed_opps_combine": False,
+        # The stage-order tests above predate input_pipeline_format (248f9ce added the
+        # stage but not these attributes, so the suite errored on origin/main); keep
+        # that stage off by default so their expected sequences still hold.
+        "skip_pipeline_format_check": True,
+        "pipeline_format_policy": "warn",
+        "skip_spike_screen": False,
+        "spike_policy": "hold",
+        "spike_watchlist": None,
     }
     base.update(overrides)
     return Namespace(**base)
@@ -596,6 +606,134 @@ class TestUploadExportCommand(unittest.TestCase):
                                 ):
                                     pipeline.main()
         self.assertNotIn("export_forecast_upload_csv", stage_calls)
+
+
+def _run_main(args: Namespace, *, run_stage_side_effect) -> list[list[str]]:
+    commands: list[list[str]] = []
+    with patch.object(pipeline, "parse_args", return_value=args):
+        with patch.object(pipeline, "_run", side_effect=lambda cmd: commands.append(cmd)):
+            with patch.object(pipeline, "_run_stage", side_effect=run_stage_side_effect):
+                with patch.object(pipeline, "_assert_contract_rows", lambda *a, **k: None):
+                    with patch.object(pipeline, "parse_sku_pairs_count", return_value=0):
+                        with patch.object(pipeline, "_query_row_count", return_value=1):
+                            with patch.object(
+                                pipeline,
+                                "write_pipeline_health",
+                                return_value=(Path("h.json"), Path("h.csv")),
+                            ):
+                                pipeline.main()
+    return commands
+
+
+class TestForecastSpikeScreenStage(unittest.TestCase):
+    """The watch-list spike screen sits between the forecast load and the publish."""
+
+    def _stages(self, **overrides) -> tuple[list[str], list[list[str]]]:
+        stage_calls: list[str] = []
+
+        def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            stage_calls.append(stage_name)
+            if stage_name == "forecast_spike_screen":
+                stage_cmd()
+
+        args = _args(skip_input_refresh=True, skip_coverage_screen=True, **overrides)
+        commands = _run_main(args, run_stage_side_effect=fake_run_stage)
+        return stage_calls, commands
+
+    def test_runs_after_forecasts_and_before_export(self) -> None:
+        stages, _ = self._stages(forecast_target_table="prod", skip_upload_csv_export=False)
+        self.assertEqual(
+            stages[-3:], ["run_forecasts", "forecast_spike_screen", "export_forecast_upload_csv"]
+        )
+
+    def test_prod_command_forwards_policy_watchlist_and_output_dir(self) -> None:
+        _, commands = self._stages(
+            forecast_target_table="prod",
+            spike_policy="hold",
+            spike_watchlist="C:/tmp/watch.yaml",
+        )
+        (cmd,) = [c for c in commands if "scripts.preflight.check_forecast_spikes" in c]
+        joined = " ".join(cmd)
+        self.assertIn("--run-id RUN_TEST_001", joined)
+        self.assertIn("--forecast-table prod", joined)
+        self.assertIn("--policy hold", joined)
+        self.assertIn("--watchlist C:/tmp/watch.yaml", joined)
+        self.assertTrue(cmd[cmd.index("--output-dir") + 1].endswith("RUN_TEST_001_forecast_spike_screen"))
+
+    def test_test_target_reads_test_table_and_never_fails(self) -> None:
+        _, commands = self._stages(forecast_target_table="test", spike_policy="hold")
+        (cmd,) = [c for c in commands if "scripts.preflight.check_forecast_spikes" in c]
+        joined = " ".join(cmd)
+        self.assertIn("--forecast-table test", joined)
+        self.assertIn("--policy warn", joined)
+
+    def test_skipping_the_screen_also_skips_the_automatic_publish(self) -> None:
+        # An unscreened prod forecast is never published automatically.
+        stages, _ = self._stages(skip_spike_screen=True, forecast_target_table="prod", skip_upload_csv_export=False)
+        self.assertNotIn("forecast_spike_screen", stages)
+        self.assertNotIn("export_forecast_upload_csv", stages)
+
+    def test_prod_skip_upload_export_says_it_skipped(self) -> None:
+        with self.assertLogs(level="WARNING") as logs:
+            stages, _ = self._stages(forecast_target_table="prod", skip_upload_csv_export=True)
+        self.assertNotIn("export_forecast_upload_csv", stages)
+        self.assertTrue(any("--skip-upload-csv-export is set" in m for m in logs.output))
+
+    def test_excel_data_source_skips_stage(self) -> None:
+        stages, _ = self._stages(data_source="excel")
+        self.assertNotIn("forecast_spike_screen", stages)
+
+    def _run_with_screen_exit(self, returncode: int):
+        stage_calls: list[str] = []
+
+        def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            stage_calls.append(stage_name)
+            if stage_name in ("forecast_spike_screen", "export_forecast_upload_csv"):
+                stage_cmd()
+
+        def fake_run(cmd):
+            if "scripts.preflight.check_forecast_spikes" in cmd and returncode:
+                raise subprocess.CalledProcessError(returncode, cmd)
+
+        args = _args(
+            skip_input_refresh=True,
+            skip_coverage_screen=True,
+            forecast_target_table="prod",
+            skip_upload_csv_export=False,
+        )
+        out = io.StringIO()
+        patches = [
+            patch.object(pipeline, "parse_args", return_value=args),
+            patch.object(pipeline, "_run", side_effect=fake_run),
+            patch.object(pipeline, "_run_stage", side_effect=fake_run_stage),
+            patch.object(pipeline, "_assert_contract_rows", lambda *a, **k: None),
+            patch.object(pipeline, "parse_sku_pairs_count", return_value=0),
+            patch.object(pipeline, "_query_row_count", return_value=1),
+            patch.object(pipeline, "_publish_held_banner", return_value="PUBLISH HELD BANNER"),
+            patch.object(pipeline, "write_pipeline_health", return_value=(Path("h.json"), Path("h.csv"))),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        with redirect_stdout(out):
+            result = pipeline.main()
+        return result, stage_calls, out.getvalue()
+
+    def test_held_screen_skips_publish_and_ends_with_banner(self) -> None:
+        result, stages, text = self._run_with_screen_exit(3)
+        self.assertEqual(result, 3)
+        self.assertNotIn("export_forecast_upload_csv", stages)
+        self.assertTrue(text.rstrip().endswith("PUBLISH HELD for review"))
+        self.assertIn("PUBLISH HELD BANNER", text)
+
+    def test_clean_screen_publishes(self) -> None:
+        result, stages, _ = self._run_with_screen_exit(0)
+        self.assertEqual(result, 0)
+        self.assertEqual(stages[-2:], ["forecast_spike_screen", "export_forecast_upload_csv"])
+
+    def test_screen_crash_other_than_hold_stops_before_export(self) -> None:
+        with self.assertRaises(subprocess.CalledProcessError):
+            self._run_with_screen_exit(1)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from src.demand_forecast.observability import (
 )
 from src.demand_forecast.sql import connect_sql, parse_sku_pairs_count, record_stage_run
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast import forecast_spike_screen as spike_screen
 
 
 BASE = REPO_ROOT
@@ -106,6 +107,29 @@ def parse_args() -> argparse.Namespace:
             "continues; 'fail' stops the run before the Salesforce load. Flip to 'fail' "
             "once a cycle has run clean."
         ),
+    )
+    ap.add_argument(
+        "--skip-spike-screen",
+        action="store_true",
+        help="Skip the pre-publish watch-list spike screen (forecast_spike_screen).",
+    )
+    ap.add_argument(
+        "--spike-policy",
+        choices=["hold", "warn"],
+        default="hold",
+        help=(
+            "forecast_spike_screen policy. 'hold' (default): when a watch-list product is flagged "
+            "the run skips export_forecast_upload_csv, ends with a PUBLISH HELD banner and the "
+            "review page, and nothing publishes until the hold is released with "
+            "'python -m scripts.sql.export_forecast_upload_csv --release-spike-hold <run_id>'. "
+            "'warn' prints the findings and publishes anyway. Test-target runs never publish, "
+            "so they always screen as 'warn'."
+        ),
+    )
+    ap.add_argument(
+        "--spike-watchlist",
+        default=None,
+        help="Override config/forecast_watchlist.yaml for the spike screen.",
     )
     ap.add_argument(
         "--coverage-config",
@@ -414,6 +438,41 @@ def _resolved_shipments_snapshot_month(args: argparse.Namespace) -> str:
     return f"{now.year:04d}-{now.month:02d}-01"
 
 
+def _build_spike_screen_cmd(args: argparse.Namespace, run_id: str) -> list[str]:
+    """Pre-publish watch-list spike screen (read-only). Runs after the forecast load
+    and before export_forecast_upload_csv, so --spike-policy hold keeps a flagged
+    forecast from publishing until it is reviewed. Test-target runs never publish,
+    so their screen is always advisory ('warn')."""
+    is_prod = args.forecast_target_table == "prod"
+    cmd = [
+        sys.executable,
+        "-m",
+        "scripts.preflight.check_forecast_spikes",
+        "--run-id",
+        run_id,
+        "--forecast-table",
+        "prod" if is_prod else "test",
+        "--policy",
+        args.spike_policy if is_prod else "warn",
+        "--output-dir",
+        str(BASE / "outputs" / f"{run_id}_forecast_spike_screen"),
+    ]
+    if args.spike_watchlist:
+        cmd += ["--watchlist", args.spike_watchlist]
+    return cmd
+
+
+def _publish_held_banner(run_id: str) -> str:
+    hold_file = BASE / "outputs" / "forecast_spike_screen" / "publish_hold.json"
+    hold = spike_screen.read_hold(hold_file) or {"run_id": run_id, "products_flagged": []}
+    review = Path(str(hold.get("review") or BASE / "outputs" / f"{run_id}_forecast_spike_screen" / "review.md"))
+    try:
+        text = review.read_text(encoding="utf-8")
+    except OSError:
+        text = f"(review page not readable: {review})"
+    return spike_screen.hold_banner(hold, text)
+
+
 def _build_upload_export_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
     """Final stage: upload-view CSV + Stats_Model_Forecast.xlsx publish (prod target only)."""
     cmd = [
@@ -651,6 +710,19 @@ def main() -> int:
 
     def _refresh_salesforce() -> None:
         _run(_build_salesforce_refresh_cmd(args, sql_args))
+
+    publish_held = False
+    publish_unscreened = False
+
+    def _spike_screen() -> None:
+        nonlocal publish_held
+        try:
+            _run(_build_spike_screen_cmd(args, run_id))
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != spike_screen.EXIT_HELD:
+                raise
+            # Not a failure: the forecast is loaded and waits for a reviewed release.
+            publish_held = True
 
     def _export_upload_csv() -> None:
         _run(_build_upload_export_cmd(args, sql_args))
@@ -1048,7 +1120,30 @@ def main() -> int:
         _run_stage(args, run_id, "order_selector", _stage1, subset_key_count=subset_count)
         _run_stage(args, run_id, "multi_sku_engine", _stage2, subset_key_count=subset_count)
         _run_stage(args, run_id, "run_forecasts", _stage3, subset_key_count=subset_count)
-        if args.forecast_target_table == "prod" and not args.skip_upload_csv_export:
+        spike_screened = False
+        if not args.skip_spike_screen and args.data_source in {"sql", "auto"}:
+            # Watch-list spike screen on the loaded forecast, before anything is
+            # published to marketing. Read-only; under --spike-policy hold a flagged
+            # run skips the Stats_Model_Forecast.xlsx publish below and waits for a
+            # reviewed release.
+            _run_stage(args, run_id, "forecast_spike_screen", _spike_screen, subset_key_count=subset_count)
+            stage_run_dirs["forecast_spike_screen"] = BASE / "outputs" / f"{run_id}_forecast_spike_screen"
+            spike_screened = True
+        publishing = args.forecast_target_table == "prod" and not args.skip_upload_csv_export
+        if publish_held:
+            logging.warning(
+                "SKIPPING export_forecast_upload_csv -- the spike screen is holding the publish for review"
+            )
+        elif publishing and not spike_screened:
+            # An unscreened forecast is never published automatically; a person checks
+            # it and publishes by hand.
+            publish_unscreened = True
+            logging.warning(
+                "SKIPPING export_forecast_upload_csv -- the spike screen did not run "
+                "(--skip-spike-screen or --data-source excel). Check the forecast, then publish with "
+                "'python -m scripts.sql.export_forecast_upload_csv'."
+            )
+        elif publishing:
             _run_stage(
                 args,
                 run_id,
@@ -1062,6 +1157,8 @@ def main() -> int:
                 "'%s', so the upload view has no new rows for this run",
                 args.forecast_target_table,
             )
+        else:
+            logging.warning("SKIPPING export_forecast_upload_csv -- --skip-upload-csv-export is set")
     except Exception as exc:
         stage_error = exc
     stage_rows = []
@@ -1116,6 +1213,17 @@ def main() -> int:
 
     if stage_error is not None:
         raise stage_error
+    if publish_held:
+        # Last thing on screen, so the hold cannot scroll past unnoticed.
+        print(_publish_held_banner(run_id))
+        print(f"Completed pipeline run_id={run_id} -- PUBLISH HELD for review")
+        return spike_screen.EXIT_HELD
+    if publish_unscreened:
+        print(
+            f"Completed pipeline run_id={run_id} -- NOT PUBLISHED: the spike screen did not run. "
+            "Check the forecast, then run 'python -m scripts.sql.export_forecast_upload_csv'."
+        )
+        return 0
     print(f"Completed pipeline run_id={run_id}")
     return 0
 

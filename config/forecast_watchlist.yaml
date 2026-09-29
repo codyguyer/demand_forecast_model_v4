@@ -1,0 +1,73 @@
+# Forecast watch list: the products the pre-publish spike screen checks.
+#
+# Read by scripts/preflight/check_forecast_spikes.py (the forecast_spike_screen stage of
+# scripts/run_full_pipeline_sql.py). Detection only: nothing here changes a forecast.
+#
+# Built 2026-09-28 from Jan-Aug 2026: the top 20% of 230 forecast products ranked by the
+# stats model's absolute error in dollars (units x one standard price; dollar-planned
+# families as-is). These 46 carried 80% of the stats dollar error and 76% of marketing's.
+# Refresh by hand each quarter (or when a product is launched/retired); keep product_code
+# equal to fact_forecast_monthly.product_code (the catalog group key). unit_price_usd = Jan-Aug
+# 2026 actual dollars / units (1.0 for dollar-planned); it only sizes and ranks flags.
+
+defaults:
+  horizon_months: 12          # months of the published path screened for spikes/dips
+  run_over_run_horizon_months: 6  # run-over-run only on the months marketing acts on next
+  run_over_run_pct: 0.50      # same month vs the previous published run
+  neighbour_high_ratio: 2.0   # month vs the mean of its neighbouring months
+  neighbour_low_ratio: 0.5
+  level_months: 3             # first N months vs the same months last year
+  level_high_ratio: 1.6
+  level_low_ratio: 0.6
+  materiality_share: 0.25     # a flag must also move >= 25% of the product's average month
+  min_impact_usd: 100000.0    # ... and >= this many dollars (units x unit_price_usd)
+  min_monthly_base_quantity: 1.0
+  min_monthly_base_dollars: 1000.0
+
+products:
+  - {product_code: "626", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 7292.98, rank: 1, reason: "Medical; 8.3% of Jan-Aug 2026 stats $ error; stats WAPE 40%"}
+  - {product_code: "224", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 4584.98, rank: 2, reason: "Medical; 6.9% of Jan-Aug 2026 stats $ error; stats WAPE 27%"}
+  - {product_code: "M11-050", bu_code: D200, family: "Sterilizers", planned_in: quantity, unit_price_usd: 2889.97, rank: 3, reason: "Dental; 5.1% of Jan-Aug 2026 stats $ error; stats WAPE 29%"}
+  - {product_code: "626_S_WD", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 9369.87, rank: 4, reason: "Medical; 4.7% of Jan-Aug 2026 stats $ error; stats WAPE 38%"}
+  - {product_code: "225", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 6171.91, rank: 5, reason: "Medical; 4.0% of Jan-Aug 2026 stats $ error; stats WAPE 27%"}
+  - {product_code: "Preva", bu_code: D200, family: "Imaging", planned_in: quantity, unit_price_usd: 3781.51, rank: 6, reason: "Dental; 3.2% of Jan-Aug 2026 stats $ error; stats WAPE 43%"}
+  - {product_code: "Casework", bu_code: D300, family: "Cabinetry", planned_in: dollars, unit_price_usd: 1.00, rank: 7, reason: "Animal Health; 2.8% of Jan-Aug 2026 stats $ error; stats WAPE 57%"}
+  - {product_code: "626_S_WS", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 9571.87, rank: 8, reason: "Medical; 2.7% of Jan-Aug 2026 stats $ error; stats WAPE 40%"}
+  - {product_code: "Sani-Kennels", bu_code: D300, family: "Kennel Runs", planned_in: dollars, unit_price_usd: 1.00, rank: 9, reason: "Animal Health; 2.6% of Jan-Aug 2026 stats $ error; stats WAPE 36%"}
+  - {product_code: "Casework", bu_code: D100, family: "Cabinetry", planned_in: dollars, unit_price_usd: 1.00, rank: 10, reason: "Medical; 2.5% of Jan-Aug 2026 stats $ error; stats WAPE 20%"}
+  - {product_code: "Stainless Steel Kennels", bu_code: D300, family: "Kennel Runs", planned_in: dollars, unit_price_usd: 1.00, rank: 11, reason: "Animal Health; 2.3% of Jan-Aug 2026 stats $ error; stats WAPE 78%"}
+  - {product_code: "630", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 11381.50, rank: 12, reason: "Medical; 2.2% of Jan-Aug 2026 stats $ error; stats WAPE 35%"}
+  - {product_code: "M11-053", bu_code: D300, family: "Sterilizers", planned_in: quantity, unit_price_usd: 6550.04, rank: 13, reason: "Animal Health; 2.0% of Jan-Aug 2026 stats $ error; stats WAPE 47%"}
+  - {product_code: "641", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 13534.00, rank: 14, reason: "Medical; 1.8% of Jan-Aug 2026 stats $ error; stats WAPE 33%"}
+  - {product_code: "Synthesis Casework", bu_code: D200, family: "Cabinetry", planned_in: dollars, unit_price_usd: 1.00, rank: 15, reason: "Dental; 1.8% of Jan-Aug 2026 stats $ error; stats WAPE 58%"}
+  - {product_code: "Mobile Workstations", bu_code: D100, family: "Workstations", planned_in: quantity, unit_price_usd: 1440.68, rank: 16, reason: "Medical; 1.5% of Jan-Aug 2026 stats $ error; stats WAPE 31%"}
+  - {product_code: "204", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 1346.21, rank: 17, reason: "Medical; 1.5% of Jan-Aug 2026 stats $ error; stats WAPE 10%"}
+  - {product_code: "T-Kennels", bu_code: D300, family: "Kennel Runs", planned_in: dollars, unit_price_usd: 1.00, rank: 18, reason: "Animal Health; 1.5% of Jan-Aug 2026 stats $ error; stats WAPE 56%"}
+  - {product_code: "Grooming Tables", bu_code: D300, family: "Grooming Tables", planned_in: quantity, unit_price_usd: 12574.29, rank: 19, reason: "Animal Health; 1.4% of Jan-Aug 2026 stats $ error; stats WAPE 39%"}
+  - {product_code: "Stainless Steel Cages", bu_code: D300, family: "Cages", planned_in: dollars, unit_price_usd: 1.00, rank: 20, reason: "Animal Health; 1.4% of Jan-Aug 2026 stats $ error; stats WAPE 16%"}
+  - {product_code: "5926", bu_code: D300, family: "Monitors", planned_in: quantity, unit_price_usd: 6181.39, rank: 21, reason: "Animal Health; 1.3% of Jan-Aug 2026 stats $ error; stats WAPE 48%"}
+  - {product_code: "230", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 11585.44, rank: 22, reason: "Medical; 1.1% of Jan-Aug 2026 stats $ error; stats WAPE 14%"}
+  - {product_code: "ULTRACHAIR-XXX", bu_code: D200, family: "Chairs", planned_in: quantity, unit_price_usd: 6349.96, rank: 23, reason: "Dental; 1.1% of Jan-Aug 2026 stats $ error; stats WAPE 52%"}
+  - {product_code: "M11-050", bu_code: D100, family: "Sterilizers", planned_in: quantity, unit_price_usd: 2889.97, rank: 24, reason: "Medical; 1.1% of Jan-Aug 2026 stats $ error; stats WAPE 26%"}
+  - {product_code: "253", bu_code: D100, family: "Lights", planned_in: quantity, unit_price_usd: 1050.29, rank: 25, reason: "Medical; 1.1% of Jan-Aug 2026 stats $ error; stats WAPE 38%"}
+  - {product_code: "647", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 9183.82, rank: 26, reason: "Medical; 1.1% of Jan-Aug 2026 stats $ error; stats WAPE 27%"}
+  - {product_code: "Midmark Complete", bu_code: D300, family: "Imaging", planned_in: quantity, unit_price_usd: 15548.88, rank: 27, reason: "Animal Health; 1.0% of Jan-Aug 2026 stats $ error; stats WAPE 37%"}
+  - {product_code: "Artizan Casework", bu_code: D200, family: "Cabinetry", planned_in: dollars, unit_price_usd: 1.00, rank: 28, reason: "Dental; 0.9% of Jan-Aug 2026 stats $ error; stats WAPE 28%"}
+  - {product_code: "Procenter", bu_code: D200, family: "Delivery Units", planned_in: quantity, unit_price_usd: 5964.26, rank: 29, reason: "Dental; 0.9% of Jan-Aug 2026 stats $ error; stats WAPE 55%"}
+  - {product_code: "Synthesis Fixed Height Tables", bu_code: D300, family: "Treatment Tables", planned_in: quantity, unit_price_usd: 3289.65, rank: 30, reason: "Animal Health; 0.9% of Jan-Aug 2026 stats $ error; stats WAPE 37%"}
+  - {product_code: "AH9000-001", bu_code: D300, family: "Dental", planned_in: quantity, unit_price_usd: 8451.17, rank: 31, reason: "Animal Health; 0.7% of Jan-Aug 2026 stats $ error; stats WAPE 65%"}
+  - {product_code: "P72", bu_code: D200, family: "Air/Vac", planned_in: quantity, unit_price_usd: 9432.66, rank: 32, reason: "Dental; 0.7% of Jan-Aug 2026 stats $ error; stats WAPE 78%"}
+  - {product_code: "Comfort Suites", bu_code: D300, family: "Feline Housing", planned_in: dollars, unit_price_usd: 1.00, rank: 33, reason: "Animal Health; 0.7% of Jan-Aug 2026 stats $ error; stats WAPE 52%"}
+  - {product_code: "631", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 5627.80, rank: 34, reason: "Medical; 0.7% of Jan-Aug 2026 stats $ error; stats WAPE 24%"}
+  - {product_code: "M9-050", bu_code: D100, family: "Sterilizers", planned_in: quantity, unit_price_usd: 2766.08, rank: 35, reason: "Medical; 0.7% of Jan-Aug 2026 stats $ error; stats WAPE 36%"}
+  - {product_code: "244", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 10258.80, rank: 36, reason: "Medical; 0.6% of Jan-Aug 2026 stats $ error; stats WAPE 51%"}
+  - {product_code: "153810-XXX", bu_code: D200, family: "Chairs", planned_in: quantity, unit_price_usd: 8214.00, rank: 37, reason: "Dental; 0.6% of Jan-Aug 2026 stats $ error; stats WAPE 80%"}
+  - {product_code: "4-000-0550", bu_code: D100, family: "Diagnostics", planned_in: quantity, unit_price_usd: 3463.00, rank: 38, reason: "Medical; 0.6% of Jan-Aug 2026 stats $ error; stats WAPE 31%"}
+  - {product_code: "255", bu_code: D300, family: "Lights", planned_in: quantity, unit_price_usd: 3230.66, rank: 39, reason: "Animal Health; 0.6% of Jan-Aug 2026 stats $ error; stats WAPE 119%"}
+  - {product_code: "Mobile Lift Tables", bu_code: D300, family: "Exam Tables", planned_in: quantity, unit_price_usd: 4349.03, rank: 40, reason: "Animal Health; 0.5% of Jan-Aug 2026 stats $ error; stats WAPE 30%"}
+  - {product_code: "996_S", bu_code: D100, family: "Seating", planned_in: quantity, unit_price_usd: 338.99, rank: 41, reason: "Medical; 0.5% of Jan-Aug 2026 stats $ error; stats WAPE 23%"}
+  - {product_code: "C-STAT5", bu_code: D300, family: "Monitors", planned_in: quantity, unit_price_usd: 1730.40, rank: 42, reason: "Animal Health; 0.5% of Jan-Aug 2026 stats $ error; stats WAPE 46%"}
+  - {product_code: "996_A", bu_code: D100, family: "Seating", planned_in: quantity, unit_price_usd: 238.96, rank: 43, reason: "Medical; 0.5% of Jan-Aug 2026 stats $ error; stats WAPE 10%"}
+  - {product_code: "V-Top Surgery Table", bu_code: D300, family: "Surgery Tables", planned_in: quantity, unit_price_usd: 3257.10, rank: 44, reason: "Animal Health; 0.5% of Jan-Aug 2026 stats $ error; stats WAPE 24%"}
+  - {product_code: "P32", bu_code: D200, family: "Air/Vac", planned_in: quantity, unit_price_usd: 5905.01, rank: 45, reason: "Dental; 0.5% of Jan-Aug 2026 stats $ error; stats WAPE 65%"}
+  - {product_code: "Asepsis 21 - Traditional", bu_code: D200, family: "Delivery Units", planned_in: quantity, unit_price_usd: 4460.71, rank: 46, reason: "Dental; 0.5% of Jan-Aug 2026 stats $ error; stats WAPE 119%"}
