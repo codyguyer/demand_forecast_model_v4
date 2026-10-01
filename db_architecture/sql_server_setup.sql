@@ -1165,13 +1165,28 @@ BEGIN
         source_ref NVARCHAR(64) NULL,
         load_batch_id UNIQUEIDENTIFIER NULL,
         load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_forecast_fva_monthly_load_dtm DEFAULT (SYSUTCDATETIME()),
+        measure NVARCHAR(8) NOT NULL CONSTRAINT DF_fact_forecast_fva_monthly_measure DEFAULT (N'units'),
         CONSTRAINT PK_fact_forecast_fva_monthly PRIMARY KEY (target_month, product_code, bu_code, lag_months, forecaster),
         CONSTRAINT CK_fact_forecast_fva_monthly_forecaster
-            CHECK (forecaster IN (N'stats', N'marketing', N'naive'))
+            CHECK (forecaster IN (N'stats', N'marketing', N'naive')),
+        CONSTRAINT CK_fact_forecast_fva_monthly_measure
+            CHECK (measure IN (N'units', N'dollars'))
     );
 
     CREATE NONCLUSTERED INDEX IX_fact_forecast_fva_monthly_bu
         ON dbo.fact_forecast_fva_monthly (bu_code, forecaster, lag_months, target_month);
+END
+GO
+
+-- 2026-10-01: measure ('units' | 'dollars') so dollar-mode SKUs can be graded without
+-- being added to unit totals. Existing tables get it here; existing rows are units.
+-- Postgres twin: db_architecture/sql_migrations/20261001_fva_measure.sql
+IF COL_LENGTH(N'dbo.fact_forecast_fva_monthly', N'measure') IS NULL
+BEGIN
+    ALTER TABLE dbo.fact_forecast_fva_monthly
+        ADD measure NVARCHAR(8) NOT NULL
+            CONSTRAINT DF_fact_forecast_fva_monthly_measure DEFAULT (N'units')
+            CONSTRAINT CK_fact_forecast_fva_monthly_measure CHECK (measure IN (N'units', N'dollars'));
 END
 GO
 

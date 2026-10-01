@@ -1,7 +1,18 @@
 """Build dbo.fact_forecast_fva_monthly - the Forecast Value Added (FVA) grading table.
 
 For each SKU x closed target month x lag, grades three forecasters against actuals
-(units, per-SKU native measure - dollar-mode SKUs are excluded in v1):
+in the SKU's native measure, recorded per row in ``measure``:
+
+* ``units``   - quantity-mode SKUs (and SKUs with no catalog mode).
+* ``dollars`` - dollar-mode SKUs (dim_product_bu_attributes.salesforce_feature_mode =
+                'dollars': casework, kennels, ...). Their stats forecast and
+                fact_actuals_monthly.actuals are both already in dollars, and the
+                marketing forecast is read from forecast_dollars (forecast_quantity is
+                0 for them). Graded since 2026-10-01; v1 excluded them.
+
+Never add abs_error/actual across rows with different ``measure`` values: a BU
+total would add dollars to units. Readers that aggregate across SKUs filter
+``measure = 'units'`` (or group by it).
 
 * ``stats``     - the published stats forecast: recommended_model rows from
                   dbo.fact_forecast_monthly, from the latest production run whose run
@@ -89,7 +100,9 @@ BEGIN
         source_ref NVARCHAR(64) NULL,
         load_batch_id UNIQUEIDENTIFIER NULL,
         load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_forecast_fva_monthly_load_dtm DEFAULT (SYSUTCDATETIME()),
-        CONSTRAINT PK_fact_forecast_fva_monthly PRIMARY KEY (target_month, product_code, bu_code, lag_months, forecaster)
+        measure NVARCHAR(8) NOT NULL CONSTRAINT DF_fact_forecast_fva_monthly_measure DEFAULT (N'units'),
+        CONSTRAINT PK_fact_forecast_fva_monthly PRIMARY KEY (target_month, product_code, bu_code, lag_months, forecaster),
+        CONSTRAINT CK_fact_forecast_fva_monthly_measure CHECK (measure IN (N'units', N'dollars'))
     );
     CREATE INDEX IX_fact_forecast_fva_monthly_bu
         ON dbo.fact_forecast_fva_monthly (bu_code, forecaster, lag_months, target_month);
@@ -111,7 +124,9 @@ CREATE TABLE IF NOT EXISTS fact_forecast_fva_monthly (
     source_ref varchar(64) NULL,
     load_batch_id uuid NULL,
     load_dtm timestamp NOT NULL DEFAULT (now() at time zone 'utc'),
-    CONSTRAINT pk_fact_forecast_fva_monthly PRIMARY KEY (target_month, product_code, bu_code, lag_months, forecaster)
+    measure varchar(8) NOT NULL DEFAULT 'units',
+    CONSTRAINT pk_fact_forecast_fva_monthly PRIMARY KEY (target_month, product_code, bu_code, lag_months, forecaster),
+    CONSTRAINT ck_fact_forecast_fva_monthly_measure CHECK (measure IN ('units', 'dollars'))
 )
 """
 
@@ -239,6 +254,11 @@ def select_run(candidates: list[tuple[str, date]], cutoff_month: date) -> Option
     return pool[0][0]
 
 
+def measure_for(key: tuple[str, str], uom_map: dict[tuple[str, str], str]) -> str:
+    """'dollars' for dollar-mode SKUs, else 'units' (unknown mode = quantity)."""
+    return "dollars" if uom_map.get(key, "") == "dollars" else "units"
+
+
 def _error_fields(forecast: Optional[float], actual: Optional[float]) -> tuple[Optional[float], Optional[float]]:
     if forecast is None or actual is None:
         return None, None
@@ -254,11 +274,13 @@ def assemble_fva_rows(
     actual_map: dict[tuple[str, str], Optional[float]],
     naive_map: dict[tuple[str, str], Optional[float]],
     marketing_snapshot: date,
+    measure_map: Optional[dict[tuple[str, str], str]] = None,
 ) -> pd.DataFrame:
     """Assemble the 3-forecaster row block for one (target_month, lag).
 
     Universe = union of SKUs present in the stats and marketing sources for the month.
     Missing side -> row with NULL forecast (real scope gap, never substituted).
+    ``measure_map`` gives each SKU's measure ('units' when absent).
     """
     universe = sorted(set(stats_map) | set(marketing_map))
     snapshot_ref = marketing_snapshot.strftime("%Y-%m")
@@ -293,6 +315,7 @@ def assemble_fva_rows(
                     "abs_error": abs_err,
                     "fva_vs_naive": fva,
                     "source_ref": source_ref,
+                    "measure": (measure_map or {}).get(key, "units"),
                 }
             )
     columns = [
@@ -307,6 +330,7 @@ def assemble_fva_rows(
         "abs_error",
         "fva_vs_naive",
         "source_ref",
+        "measure",
     ]
     return pd.DataFrame(records, columns=columns)
 
@@ -327,6 +351,11 @@ def summarize(df: pd.DataFrame, label_map: Optional[dict[tuple[str, str], str]] 
     else:
         work["group"] = [
             label_map.get((p, b), b) for p, b in zip(work["product_code"], work["bu_code"], strict=True)
+        ]
+    # Dollars and units are never pooled: dollar-mode SKUs get their own group.
+    if "measure" in work.columns:
+        work["group"] = [
+            f"{g} ($)" if m == "dollars" else g for g, m in zip(work["group"], work["measure"], strict=True)
         ]
     out: list[dict] = []
     for (group, lag, forecaster), block in work.groupby(["group", "lag_months", "forecaster"], sort=True):
@@ -615,6 +644,18 @@ def ensure_fva_table(cur, backend: str) -> None:
         cur.execute(POSTGRES_INDEX_DDL)
     else:
         cur.execute(SQLSERVER_DDL)
+    cur.execute(
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE lower(table_name) = lower(?) AND lower(column_name) = 'measure'",
+        TABLE_NAME,
+    )
+    if cur.fetchone() is None:
+        raise RuntimeError(
+            f"dbo.{TABLE_NAME} has no 'measure' column. Apply "
+            "db_architecture/sql_migrations/20261001_fva_measure.sql (Postgres) or the "
+            "sql_server_setup.sql ALTER (SQL Server) first, so dollar-graded rows can be "
+            "told apart from unit rows."
+        )
 
 
 def existing_pair_counts(cur, months: list[date], lags: list[int]) -> dict[tuple[date, int], int]:
@@ -654,6 +695,7 @@ def insert_rows(cur, df: pd.DataFrame, batch_id: str) -> None:
             None if pd.isna(row.fva_vs_naive) else float(row.fva_vs_naive),
             None if row.source_ref is None or pd.isna(row.source_ref) else str(row.source_ref),
             batch_id,
+            str(row.measure),
         )
         for row in df.itertuples(index=False)
     ]
@@ -663,8 +705,8 @@ def insert_rows(cur, df: pd.DataFrame, batch_id: str) -> None:
         f"""
         INSERT INTO dbo.{TABLE_NAME}
         (target_month,product_code,bu_code,lag_months,forecaster,forecast_value,actual,
-         signed_error,abs_error,fva_vs_naive,source_ref,load_batch_id)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+         signed_error,abs_error,fva_vs_naive,source_ref,load_batch_id,measure)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         rows,
     )
@@ -713,19 +755,28 @@ def build_month_lag(
     actual_map = fetch_actuals_map(cur, target_month, canon_map)
     naive_map = fetch_actuals_map(cur, add_months(target_month, -12), canon_map)
 
-    # v1 is UNITS ONLY: exclude dollar-mode SKUs (denomination varies per SKU; dollars
-    # is a documented follow-up). Unknown-mode SKUs are kept (treated as quantity).
-    def is_units(key: tuple[str, str]) -> bool:
-        return uom_map.get(key, "quantity") in ("quantity", "")
-
-    excluded_dollar = sorted(
-        {k for k in (set(stats_map) | set(marketing_map)) if not is_units(k)}
-    )
-    stats_map = {k: v for k, v in stats_map.items() if is_units(k)}
-    marketing_map = {k: v for k, v in marketing_map.items() if is_units(k)}
+    # Dollar-mode SKUs are graded in dollars: stats forecast and actuals are already
+    # dollars; marketing comes from forecast_dollars (forecast_quantity is 0 for them).
+    universe = set(stats_map) | set(marketing_map)
+    measure_map = {k: measure_for(k, uom_map) for k in universe}
+    dollar_keys = {k for k, m in measure_map.items() if m == "dollars"}
+    if dollar_keys:
+        dollars_map = fetch_marketing_dollars_map(
+            cur, target_month, cutoff_month, alias_map, canon_map
+        )
+        marketing_map = {k: v for k, v in marketing_map.items() if k not in dollar_keys}
+        for k in dollar_keys:
+            if k in dollars_map:
+                marketing_map[k] = dollars_map[k]
+        for k in set(dollars_map) - universe:
+            if measure_for(k, uom_map) == "dollars":
+                marketing_map[k] = dollars_map[k]
+                measure_map[k] = "dollars"
+                dollar_keys.add(k)
 
     df = assemble_fva_rows(
-        target_month, lag, stats_map, marketing_map, actual_map, naive_map, cutoff_month
+        target_month, lag, stats_map, marketing_map, actual_map, naive_map, cutoff_month,
+        measure_map=measure_map,
     )
     stats_rows = df[df["forecaster"] == "stats"] if not df.empty else df
     stats_graded = int(stats_rows.dropna(subset=["actual", "abs_error"]).shape[0]) if not df.empty else 0
@@ -741,7 +792,7 @@ def build_month_lag(
         "universe_skus": len(set(stats_map) | set(marketing_map)),
         "marketing_rows_mapped": marketing_coverage["mapped_rows"],
         "marketing_rows_unmapped": marketing_coverage["unmapped_rows"],
-        "dollar_mode_skus_excluded": len(excluded_dollar),
+        "dollar_mode_skus_graded": len(dollar_keys),
         "rows": int(len(df)),
     }
     return df, coverage

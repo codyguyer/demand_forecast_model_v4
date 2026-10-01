@@ -285,3 +285,58 @@ class TestExistingPairCountsGradedOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDollarModeGrading(unittest.TestCase):
+    """Dollar-mode SKUs (casework, kennels) are graded in dollars since 2026-10-01:
+    marketing comes from forecast_dollars, and every row carries measure='dollars'
+    so readers never add dollars to units."""
+
+    ART = ("Artizan Casework", "D200")
+    TABLE = ("224", "D100")
+
+    def _build(self, dollars_map):
+        from unittest import mock
+
+        uom = {self.ART: "dollars", self.TABLE: "quantity"}
+        patches = {
+            "fetch_stats_rows": mock.Mock(return_value=[]),
+            "build_stats_map": mock.Mock(
+                return_value={self.ART: (900_000.0, "RUN_A"), self.TABLE: (40.0, "RUN_A")}
+            ),
+            # quantity map reads dollar SKUs as 0 (forecast_quantity is 0 for them)
+            "fetch_marketing_map": mock.Mock(
+                return_value=({self.ART: 0.0, self.TABLE: 35.0}, {"mapped_rows": 2, "unmapped_rows": 0})
+            ),
+            "fetch_actuals_map": mock.Mock(return_value={self.ART: 1_000_000.0, self.TABLE: 50.0}),
+            "fetch_marketing_dollars_map": mock.Mock(return_value=dollars_map),
+        }
+        with mock.patch.multiple(fva, **patches):
+            return fva.build_month_lag(None, date(2026, 9, 1), 1, {}, {}, {}, uom)
+
+    def test_dollar_sku_uses_marketing_dollars_and_is_tagged(self):
+        df, cov = self._build({self.ART: 1_100_000.0})
+        art = df[df["product_code"] == "Artizan Casework"].set_index("forecaster")
+        self.assertEqual(set(art["measure"]), {"dollars"})
+        self.assertEqual(art.loc["marketing", "forecast_value"], 1_100_000.0)
+        self.assertEqual(art.loc["stats", "abs_error"], 100_000.0)
+        table = df[df["product_code"] == "224"]
+        self.assertEqual(set(table["measure"]), {"units"})
+        self.assertEqual(table.set_index("forecaster").loc["marketing", "forecast_value"], 35.0)
+        self.assertEqual(cov["dollar_mode_skus_graded"], 1)
+
+    def test_missing_marketing_dollars_is_a_null_row_not_zero(self):
+        df, _ = self._build({})
+        art = df[df["product_code"] == "Artizan Casework"].set_index("forecaster")
+        self.assertTrue(art.loc["marketing", "forecast_value"] != art.loc["marketing", "forecast_value"])  # NaN
+
+    def test_summarize_never_pools_dollars_with_units(self):
+        df, _ = self._build({self.ART: 1_100_000.0})
+        groups = set(fva.summarize(df)["group"])
+        self.assertIn("D200 ($)", groups)
+        self.assertIn("D100", groups)
+        self.assertNotIn("D200", groups)
+
+    def test_measure_for_defaults_to_units(self):
+        self.assertEqual(fva.measure_for(("X", "D100"), {}), "units")
+        self.assertEqual(fva.measure_for(("X", "D100"), {("X", "D100"): "dollars"}), "dollars")
