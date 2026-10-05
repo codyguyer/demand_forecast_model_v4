@@ -55,7 +55,7 @@ python scripts/run_full_pipeline_sql.py
 - `input_refresh_essbase` refreshes the five Smart View grids (`scripts/ingest/refresh_essbase_inputs`, driver `--verify`: an empty retrieve is re-refreshed once, then fails without saving)
 - `input_coverage_screen` (`scripts.preflight.check_essbase_coverage --phase pre_load`) diffs the active product catalog against every grid: missing members, incomplete fiscal years, an empty last complete month (silent no-op), duplicate member rows, unmapped members with value. The member list inside a grid is frozen in the workbook, so this is the only place a catalog product that was never typed into the grid becomes visible -- downstream it would simply produce no forecast
 - Input loads follow (`input_refresh_actuals` .. `input_refresh_salesforce`), then `input_coverage_sql` (`--phase post_load`) confirms every active `dim_product` pair landed in the fact tables
-- Both coverage stages obey `--coverage-policy warn|fail` (default `warn`: `[GATE] essbase_coverage ...` lines, run continues; `fail`: stop before any SQL load). Artifacts: `outputs/<run_id>_input_coverage_screen/remediation.md`
+- Both coverage stages obey `--coverage-policy warn|fail` (default `warn`: `[GATE] essbase_coverage ...` lines, run continues; `fail`: stop before any SQL load). **Exception (2026-10-05):** `member_present` on the actuals and bookings grids carries `hard_fail_missing_share: 0.5` -- if half or more of the roster has no grid member (a shifted/broken grid, as on 2026-10-01), it is a hard fail that `warn` and the allowlist cannot soften, and the run stops before any SQL load. The combined-actuals builder also refuses to write when a grid sheet has no member rows, a blank product column or no parseable month, and missing Bookings load as NULL, not 0. Artifacts: `outputs/<run_id>_input_coverage_screen/remediation.md`
 
 2. Stage 1: order selection (`run_order_selector`)
 - Reads actuals and Salesforce summary inputs, SQL-first by default
@@ -123,7 +123,7 @@ python scripts/run_full_pipeline_sql.py
 - `--data-source sql`
 - `--fallback-policy never`
 - `--write-mode db`
-- `--coverage-policy warn` (Essbase coverage screens report but do not block; flip to `fail` once the known grid gaps are remediated -- see `config/essbase_coverage.yaml`)
+- `--coverage-policy warn` (Essbase coverage screens report but do not block, except the actuals/bookings `hard_fail_missing_share` hard fail; flip to `fail` once the known grid gaps are remediated -- see `config/essbase_coverage.yaml`)
 
 ## Optional Operational Checks
 

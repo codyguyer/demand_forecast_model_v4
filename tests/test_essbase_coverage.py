@@ -593,5 +593,94 @@ class TestCodexReviewFixes(_Base):
             cov._sql_params(cov.SqlTableSpec("s", "sql", "shipments_snapshot_month"), cov.build_context(AS_OF, cov.FyRule(kind="current_fy_only")))
 
 
+# --------------------------------------------------------------------------- #
+# hard fail on a near-total roster loss (2026-10-01 Bookings grid shift)
+# --------------------------------------------------------------------------- #
+
+
+class TestHardFailMissingShare(_Base):
+    def _target(self, qty_rows, params):
+        path = self.dir / "Bookings.xlsx"
+        _write_row_grid(path, {"Essbase_raw_data_qty": qty_rows})
+        return _target(path, [("Essbase_raw_data_qty", {"skiprows": 5}, "quantity")], [("member_present", "fail", params)])
+
+    def test_most_of_roster_missing_survives_policy_warn(self) -> None:
+        # roster = 3 pairs; only Prod_204 present -> 2/3 missing
+        results, _, _ = self.screen(self._target(_rows_for("Prod_204", "D100"), {"hard_fail_missing_share": 0.5}))
+        r = self.by_name(results, "member_present")
+        self.assertTrue(r.policy_exempt)
+        self.assertEqual(r.summary["missing_share"], round(2 / 3, 4))
+        cov.apply_policy(results, "warn")
+        self.assertEqual(r.status, "fail")
+        self.assertFalse(r.downgraded)
+        self.assertIn("policy=warn and the allowlist do not apply", r.message)
+        report = cov.CoverageReport(run_id="R", as_of=AS_OF, policy="warn", last_complete_month=cov.last_complete_month(AS_OF), results=results)
+        self.assertEqual(report.exit_code, 1)
+        self.assertTrue(r.to_dict()["policy_exempt"])
+
+    def test_small_gap_still_downgrades_under_warn(self) -> None:
+        rows = _rows_for("Prod_204", "D100") + _rows_for("ST-COMFORT", "D100")
+        results, _, _ = self.screen(self._target(rows, {"hard_fail_missing_share": 0.5}))
+        r = self.by_name(results, "member_present")
+        self.assertEqual(r.status, "fail")
+        self.assertFalse(r.policy_exempt)
+        cov.apply_policy(results, "warn")
+        self.assertEqual(r.status, "warn")
+        self.assertTrue(r.downgraded)
+
+    def test_without_the_param_behaviour_is_unchanged(self) -> None:
+        results, _, _ = self.screen(self._target(_rows_for("Prod_204", "D100"), {}))
+        r = self.by_name(results, "member_present")
+        self.assertFalse(r.policy_exempt)
+        cov.apply_policy(results, "warn")
+        self.assertEqual(r.status, "warn")
+
+    def test_exact_threshold_is_a_hard_fail(self) -> None:
+        rows = _rows_for("Prod_204", "D100") + _rows_for("ST-COMFORT", "D100")
+        results, _, _ = self.screen(self._target(rows, {"hard_fail_missing_share": 1 / 3}))
+        self.assertTrue(self.by_name(results, "member_present").policy_exempt)
+
+    def test_invalid_threshold_raises(self) -> None:
+        for bad in (0, 1.5, float("nan"), -0.1):
+            with self.assertRaises(ValueError):
+                self.screen(self._target(_rows_for("Prod_204", "D100"), {"hard_fail_missing_share": bad}))
+
+    def test_undersized_roster_stays_fatal_when_threshold_is_set(self) -> None:
+        results, _, _ = self.screen(self._target(_rows_for("Prod_204", "D100"), {"hard_fail_missing_share": 0.5, "min_roster_pairs": 99}))
+        r = self.by_name(results, "member_present")
+        self.assertTrue(r.policy_exempt)
+        cov.apply_policy(results, "warn")
+        self.assertEqual(r.status, "fail")
+
+    def test_allowlist_cannot_turn_a_hard_fail_into_a_pass(self) -> None:
+        results, _, _ = self.screen(self._target(_rows_for("Prod_204", "D100"), {"hard_fail_missing_share": 0.5}))
+        r = self.by_name(results, "member_present")
+        rules = [cov.AllowRule(check="member_present", target="*", group_key="*", bu="*", reason="test", expires=None)]
+        cov.apply_allowlist_to_result(r, rules, AS_OF)
+        self.assertFalse(r.findings)
+        self.assertEqual(r.status, "fail")
+
+    def test_allowlist_still_passes_an_ordinary_fail(self) -> None:
+        rows = _rows_for("Prod_204", "D100") + _rows_for("ST-COMFORT", "D100")
+        results, _, _ = self.screen(self._target(rows, {"hard_fail_missing_share": 0.5}))
+        r = self.by_name(results, "member_present")
+        rules = [cov.AllowRule(check="member_present", target="*", group_key="*", bu="*", reason="test", expires=None)]
+        cov.apply_allowlist_to_result(r, rules, AS_OF)
+        self.assertEqual(r.status, "pass")
+
+    def test_repo_config_sets_the_share_on_actuals_and_bookings(self) -> None:
+        cfg = cov.load_coverage_config(cov.REPO_ROOT / "config" / "essbase_coverage.yaml")
+        for key in ("actuals", "bookings"):
+            t = next(t for t in cfg.targets if t.key == key)
+            mp = next(c for c in t.checks if c.name == "member_present")
+            self.assertEqual(float(mp.params["hard_fail_missing_share"]), 0.5, key)
+
+    def test_repo_config_sets_the_share_on_bookings(self) -> None:
+        cfg = cov.load_coverage_config(cov.REPO_ROOT / "config" / "essbase_coverage.yaml")
+        bookings = next(t for t in cfg.targets if t.key == "bookings")
+        mp = next(c for c in bookings.checks if c.name == "member_present")
+        self.assertEqual(float(mp.params["hard_fail_missing_share"]), 0.5)
+
+
 if __name__ == "__main__":
     unittest.main()

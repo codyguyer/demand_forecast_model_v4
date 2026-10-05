@@ -9,6 +9,10 @@
 #
 # policy_default: warn  -> findings print [GATE] lines and the run continues.
 # policy_default: fail  -> any fail-severity finding blocks the run (exit 1).
+# member_present.hard_fail_missing_share (actuals, bookings): when that share of the
+#   roster has no grid member, the result is a HARD fail that neither policy=warn nor
+#   the allowlist can soften (a shifted/broken grid, 2026-10-01), so the run stops
+#   before any SQL load.
 # Flip to fail once today's known gaps are remediated (see remediation.md).
 #
 # Fiscal year == calendar year (FY26 -> 2026). last_complete_month = the month
@@ -36,7 +40,9 @@ targets:
     roster: {source: catalog}
     fy_rule: {kind: last_n_fy, n: 5}
     checks:
-      member_present: {severity: fail}
+      # >= half the roster missing = a broken grid, not a known gap: hard fail even
+      # under policy_default warn (same failure mode as the 2026-10-01 Bookings shift).
+      member_present: {severity: fail, hard_fail_missing_share: 0.5}
       fy_complete: {severity: fail, fys: required}
       value_presence: {severity: fail, scope: last_complete_month, min_nonzero_rows: 1}
       duplicate_member_rows: {severity: fail}
@@ -54,7 +60,9 @@ targets:
     roster: {source: catalog}
     fy_rule: {kind: last_n_fy, n: 5}
     checks:
-      member_present: {severity: fail}
+      # >= half the roster missing = a broken grid (the 2026-10-01 column shift left
+      # 274/276 uncovered): hard fail even under policy_default warn.
+      member_present: {severity: fail, hard_fail_missing_share: 0.5}
       fy_complete: {severity: fail, fys: required}
       value_presence: {severity: fail, scope: last_complete_month, min_nonzero_rows: 1}
       duplicate_member_rows: {severity: fail}

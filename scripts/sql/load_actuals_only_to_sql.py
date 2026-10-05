@@ -156,7 +156,11 @@ def prep_rows(df: pd.DataFrame, source_file: str, load_batch_id: str, canon_map:
     data = data.dropna(subset=["Product", "Division", "Month"])
     grouped = (
         data.groupby(["Product", "Division", "Month"], as_index=False)
-        .agg({"Actuals": "sum", "Bookings": "sum"})
+        # Bookings keeps missing as NULL (min_count=1): a plain sum turns an
+        # all-NaN group into 0, which is how the 2026-10-01 grid shift wrote
+        # Bookings = 0 over all history. Actuals stays a plain sum because the
+        # planning sheets read COALESCE(actuals, bookings, 0).
+        .agg({"Actuals": "sum", "Bookings": lambda s: s.sum(min_count=1)})
         .sort_values(["Product", "Division", "Month"])
     )
 

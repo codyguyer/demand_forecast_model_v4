@@ -27,6 +27,7 @@ import csv
 import fnmatch
 import inspect
 import json
+import math
 import numbers
 import re
 import sys
@@ -935,11 +936,15 @@ class CheckResult:
     summary: dict[str, Any] = field(default_factory=dict)
     message: str = ""
     downgraded: bool = False
+    # A result so severe that neither policy=warn nor the allowlist may soften it
+    # (e.g. most of a grid's roster vanished at once). See hard_fail_missing_share.
+    policy_exempt: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "target": self.target, "check": self.check, "severity": self.severity,
-            "status": self.status, "downgraded": self.downgraded, "message": self.message,
+            "status": self.status, "downgraded": self.downgraded, "policy_exempt": self.policy_exempt,
+            "message": self.message,
             "finding_count": len(self.findings), "suppressed_count": len(self.suppressed),
             "summary": self.summary,
             "findings": [f.to_dict() for f in self.findings],
@@ -1034,6 +1039,15 @@ def apply_allowlist(findings: list[Finding], rules: Sequence[AllowRule], as_of: 
     return kept, suppressed
 
 
+def apply_allowlist_to_result(result: "CheckResult", rules: Sequence[AllowRule], as_of: date) -> None:
+    """Suppress allowlisted findings; a result left with none passes, unless it is a
+    policy-exempt hard fail (a broken grid can never be allowlisted away)."""
+    result.findings, result.suppressed = apply_allowlist(result.findings, rules, as_of)
+    if not result.findings and result.status in {"warn", "fail"} and not result.policy_exempt:
+        result.status = "pass"
+        result.message = (result.message + "; " if result.message else "") + f"{len(result.suppressed)} finding(s) suppressed by allowlist"
+
+
 def expired_allowlist_result(rules: Sequence[AllowRule], as_of: date) -> Optional[CheckResult]:
     expired = [r for r in rules if r.is_expired(as_of)]
     if not expired:
@@ -1098,13 +1112,19 @@ def check_member_present(frame: pd.DataFrame, roster: Roster, target: CoverageTa
     if not frame.empty:
         covered = {(g, b) for g, b in zip(frame["group_norm"], frame["bu_norm"], strict=False) if g}
     findings: list[Finding] = []
+    hard_share = spec.params.get("hard_fail_missing_share")
+    if hard_share is not None:
+        hard_share = float(hard_share)
+        if not (math.isfinite(hard_share) and 0.0 < hard_share <= 1.0):
+            raise ValueError(f"{target.key}.member_present hard_fail_missing_share must be in (0, 1], got {hard_share!r}")
     min_roster = int(spec.params.get("min_roster_pairs", 1))
     if len(roster.entries) < min_roster:
         # An empty/tiny authoritative roster is exactly when the gate must fail closed.
         findings.append(Finding(check="member_present", target=target.key,
                                 detail=f"roster '{roster.source}' has {len(roster.entries)} active pair(s) (< {min_roster}); refusing to treat an empty roster as full coverage"))
         return CheckResult(target=target.key, check="member_present", severity=spec.severity, status="fail", findings=findings,
-                           summary={"roster_pairs": len(roster.entries), "covered_pairs": 0, "missing_pairs": 0})
+                           summary={"roster_pairs": len(roster.entries), "covered_pairs": 0, "missing_pairs": 0},
+                           policy_exempt=hard_share is not None)
     min_member_rows = spec.params.get("min_member_rows")
     if min_member_rows is not None and not frame.empty:
         # Grids where the same label legitimately appears on several rows (BF
@@ -1141,11 +1161,27 @@ def check_member_present(frame: pd.DataFrame, roster: Roster, target: CoverageTa
                        "feature_mode": entry.feature_mode, "required_fys": list(ctx.required_fys)},
             )
         )
-    return CheckResult(
+    missing_pairs = len(roster.pairs() - covered)
+    result = CheckResult(
         target=target.key, check="member_present", severity=spec.severity, status=_status_for(findings, spec.severity),
         findings=findings,
         summary={"roster_pairs": len(roster.entries), "covered_pairs": len(covered & roster.pairs()), "missing_pairs": len(findings)},
     )
+    if hard_share is not None and roster.entries:
+        share = missing_pairs / len(roster.pairs())
+        if share >= hard_share:
+            # A near-total loss is a broken grid (2026-10-01: a shifted Bookings grid left
+            # 274/276 pairs uncovered and policy=warn let the run publish), never a known gap.
+            result.status = "fail"
+            result.policy_exempt = True
+            result.summary["missing_share"] = round(share, 4)
+            result.summary["hard_fail_missing_share"] = hard_share
+            result.message = (
+                f"{missing_pairs}/{len(roster.pairs())} roster pairs ({share:.0%}) have no grid member "
+                f"(>= {hard_share:.0%}): the grid layout is broken. Hard fail; policy=warn and the "
+                "allowlist do not apply."
+            )
+    return result
 
 
 def check_fy_complete(frame: pd.DataFrame, roster: Roster, target: CoverageTarget, ctx: CheckContext, spec: CheckSpec) -> CheckResult:
@@ -1379,7 +1415,7 @@ def apply_policy(results: list[CheckResult], policy: str) -> None:
     if policy != "warn":
         raise ValueError(f"Unknown policy {policy!r}")
     for r in results:
-        if r.status == "fail":
+        if r.status == "fail" and not r.policy_exempt:
             r.status = "warn"
             r.downgraded = True
             r.message = (r.message + "; " if r.message else "") + "policy=warn downgraded fail->warn"

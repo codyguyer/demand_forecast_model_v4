@@ -156,6 +156,30 @@ def map_group_key(
     return None
 
 
+class GridLayoutError(RuntimeError):
+    """A raw grid sheet cannot be parsed; the combined file must not be rebuilt."""
+
+
+def check_grid_layout(df: pd.DataFrame, path: Path, sheet_name: str, value_name: str) -> None:
+    """Fail closed when a grid's member column is empty but the sheet has data.
+
+    The parser reads columns A-E positionally. On 2026-10-01 a stray typed cell
+    shifted the Bookings grid one column right (product in B, value in F): every
+    row then lost its product, was dropped without an error, and the loader
+    wrote Bookings = 0 for all history. A sheet with content but a blank
+    column A is that failure, not data.
+    """
+    content = df.dropna(how="all")
+    if content.empty:
+        raise GridLayoutError(f"{path.name}:{sheet_name} has no data rows below the header.")
+    if content["raw_product"].isna().all() and content["Division"].notna().any():
+        raise GridLayoutError(
+            f"{path.name}:{sheet_name} has {len(content)} data row(s) but column A (product) is "
+            "blank in every one: the grid looks shifted right. Clear any stray typed cells, put the "
+            "members back in column A, refresh and save in Smart View, then rebuild."
+        )
+
+
 def load_raw_sheet(
     path: Path,
     sheet_name: str,
@@ -170,12 +194,28 @@ def load_raw_sheet(
         skiprows=skiprows,
         usecols=[0, 1, 2, 3, 4],
     )
+    if df.shape[1] != 5:
+        raise GridLayoutError(
+            f"{path.name}:{sheet_name} has {df.shape[1]} readable column(s) in A-E below the header; "
+            "expected 5 (product, BU, month, FY, value)."
+        )
     df.columns = ["raw_product", "Division", "raw_month", "raw_fy", value_name]
+    check_grid_layout(df, path, sheet_name, value_name)
     df = df.dropna(subset=["raw_product", "Division", "raw_month", "raw_fy"], how="any")
+    if df.empty:
+        raise GridLayoutError(
+            f"{path.name}:{sheet_name} produced zero member rows. Every row is missing a product, "
+            "BU, month or FY in columns A-D. Check the grid in Smart View before rebuilding."
+        )
     df[value_name] = pd.to_numeric(df[value_name], errors="coerce")
     df["Month"] = [
         parse_month_year(m, fy) for m, fy in zip(df["raw_month"], df["raw_fy"])
     ]
+    if df["Month"].notna().sum() == 0:
+        raise GridLayoutError(
+            f"{path.name}:{sheet_name} has {len(df)} member row(s) but no parseable month/FY in "
+            "columns C-D: the grid layout is wrong."
+        )
 
     # Exact-duplicate grid rows -- the same member block typed into the sheet
     # twice -- would be silently doubled by the groupby in main(). Collapse them
@@ -257,15 +297,27 @@ def main() -> None:
         BOOKINGS_RAW_PATH, BOOKINGS_SHEETS, "Bookings", catalog_maps
     )
 
+    for label, frame in (("Actuals", actuals_df), ("Bookings", bookings_df)):
+        if frame.empty:
+            raise GridLayoutError(
+                f"No {label} rows mapped to a catalog product; refusing to overwrite {OUTPUT_PATH.name}."
+            )
+        # Checked BEFORE aggregation: the Actuals groupby sum turns all-NaN into 0.
+        if frame[label].notna().sum() == 0:
+            raise GridLayoutError(
+                f"Every mapped {label} value is blank; refusing to overwrite {OUTPUT_PATH.name}."
+            )
+
     if not actuals_df.empty:
         actuals_df = (
             actuals_df.groupby(["Product", "Division", "Month"], as_index=False)["Actuals"]
             .sum()
         )
     if not bookings_df.empty:
+        # min_count=1: a group whose Bookings cells are all blank stays missing, not 0.
         bookings_df = (
             bookings_df.groupby(["Product", "Division", "Month"], as_index=False)["Bookings"]
-            .sum()
+            .sum(min_count=1)
         )
 
     combined = pd.merge(
@@ -285,6 +337,11 @@ def main() -> None:
         )
         combined = combined.sort_values(["Product", "Division", "Month"])
 
+    if combined.empty or combined["Bookings"].notna().sum() == 0 or combined["Actuals"].notna().sum() == 0:
+        raise GridLayoutError(
+            f"Combined actuals/bookings frame has no usable Actuals or no usable Bookings; "
+            f"refusing to overwrite {OUTPUT_PATH.name}."
+        )
     combined.to_excel(OUTPUT_PATH, index=False)
 
     if not actuals_invalid.empty or not bookings_invalid.empty:

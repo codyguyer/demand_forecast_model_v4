@@ -3,7 +3,8 @@
 Screens the saved Smart View grids (and, post-load, the fact tables) against the
 expected product roster and prints the DPC-compatible ``==== TOTAL ==== `` line
 plus ``[GATE] essbase_coverage ...`` lines. Exit 0 = no failing check, 1 = at
-least one failing check (under ``--policy fail``), 2 = config / IO / SQL error.
+least one failing check (under ``--policy fail``, or a policy-exempt hard fail such as
+``member_present.hard_fail_missing_share`` under ANY policy), 2 = config / IO / SQL error.
 
 Run from the repo root::
 
@@ -234,10 +235,7 @@ def run(args: argparse.Namespace) -> cov.CoverageReport:
                     tinfo["rows"] = int(len(frame))
                     results = cov.run_workbook_checks(frame, roster, t, ctx)
                 for r in results:
-                    r.findings, r.suppressed = cov.apply_allowlist(r.findings, rules, as_of)
-                    if not r.findings and r.status in {"warn", "fail"}:
-                        r.status = "pass"
-                        r.message = (r.message + "; " if r.message else "") + f"{len(r.suppressed)} finding(s) suppressed by allowlist"
+                    cov.apply_allowlist_to_result(r, rules, as_of)
                 report.results.extend(results)
             except Exception as exc:  # noqa: BLE001 - one broken target must not hide the others
                 report.errors.append(f"{t.key}: {type(exc).__name__}: {exc}")
