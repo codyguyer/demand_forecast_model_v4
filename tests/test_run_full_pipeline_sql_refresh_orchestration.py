@@ -69,6 +69,10 @@ def _args(**overrides) -> Namespace:
         # that stage off by default so their expected sequences still hold.
         "skip_pipeline_format_check": True,
         "pipeline_format_policy": "warn",
+        # Same reasoning for input_closed_opps_freshness (2026-10-02); its own tests
+        # below switch it on.
+        "skip_closed_opps_check": True,
+        "closed_opps_policy": "fail",
         "skip_spike_screen": False,
         "spike_policy": "hold",
         "spike_watchlist": None,
@@ -734,6 +738,61 @@ class TestForecastSpikeScreenStage(unittest.TestCase):
     def test_screen_crash_other_than_hold_stops_before_export(self) -> None:
         with self.assertRaises(subprocess.CalledProcessError):
             self._run_with_screen_exit(1)
+
+
+
+class TestClosedOppsFreshnessStage(unittest.TestCase):
+    """input_closed_opps_freshness runs right before the Salesforce load and can stop it."""
+
+    def _run(self, args: Namespace, fail_gate: bool = False) -> tuple[list[str], list[list[str]]]:
+        stage_calls: list[str] = []
+        commands: list[list[str]] = []
+
+        def fake_run(cmd: list[str]) -> None:
+            commands.append(cmd)
+            if fail_gate and "scripts.preflight.check_closed_opps_freshness" in cmd:
+                raise subprocess.CalledProcessError(1, cmd)
+
+        def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
+            stage_calls.append(stage_name)
+            if stage_name.startswith("input_"):
+                stage_cmd()
+
+        with patch.object(pipeline, "parse_args", return_value=args),                 patch.object(pipeline, "_run", side_effect=fake_run),                 patch.object(pipeline, "_run_stage", side_effect=fake_run_stage),                 patch.object(pipeline, "_assert_contract_rows", return_value=None),                 patch.object(pipeline, "parse_sku_pairs_count", return_value=0),                 patch.object(pipeline, "_query_row_count", return_value=1),                 patch.object(pipeline, "write_pipeline_health",
+                             return_value=(Path("h.json"), Path("h.csv"))):
+            if fail_gate:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    pipeline.main()
+            else:
+                pipeline.main()
+        return stage_calls, commands
+
+    def test_runs_immediately_before_salesforce_with_fail_policy(self) -> None:
+        stages, commands = self._run(_args(skip_closed_opps_check=False))
+        i = stages.index("input_closed_opps_freshness")
+        self.assertEqual(stages[i + 1], "input_refresh_salesforce")
+        gate_cmd = next(c for c in commands if "scripts.preflight.check_closed_opps_freshness" in c)
+        self.assertEqual(gate_cmd[-2:], ["--policy", "fail"])
+
+    def test_gate_failure_stops_before_salesforce_load_and_stage1(self) -> None:
+        stages, commands = self._run(_args(skip_closed_opps_check=False), fail_gate=True)
+        self.assertEqual(stages[-1], "input_closed_opps_freshness")
+        self.assertNotIn("input_refresh_salesforce", stages)
+        self.assertFalse(any("scripts.sql.refresh_salesforce_pipeline_to_sql" in " ".join(c) for c in commands))
+
+    def test_still_runs_when_a_resume_skips_the_salesforce_load(self) -> None:
+        stages, _ = self._run(_args(skip_closed_opps_check=False, skip_salesforce_refresh=True))
+        self.assertIn("input_closed_opps_freshness", stages)
+        self.assertNotIn("input_refresh_salesforce", stages)
+
+    def test_explicit_skip_flag_removes_it(self) -> None:
+        stages, _ = self._run(_args(skip_closed_opps_check=True))
+        self.assertNotIn("input_closed_opps_freshness", stages)
+
+    def test_warn_policy_is_forwarded(self) -> None:
+        _, commands = self._run(_args(skip_closed_opps_check=False, closed_opps_policy="warn"))
+        gate_cmd = next(c for c in commands if "scripts.preflight.check_closed_opps_freshness" in c)
+        self.assertEqual(gate_cmd[-2:], ["--policy", "warn"])
 
 
 if __name__ == "__main__":

@@ -13,6 +13,9 @@ from src.demand_forecast.paths import REPO_ROOT
 DEFAULT_INPUT_DIR = REPO_ROOT / "data" / "raw" / "salesforce" / "Closed Opportunities"
 DEFAULT_OUTPUT_FILE = REPO_ROOT / "data" / "raw" / "salesforce" / "closed_opportunities_allBUs.xlsx"
 EXPECTED_BUSINESS_UNITS = ("dental", "medical", "vet")
+#: .csv = the "Sales Ops_Closed Deals_<BU>" report subscription (Details Only), filed
+#: by place_closed_opps_export since 2026-10-02; .xls = the classic hand export.
+SUPPORTED_SUFFIXES = (".xls", ".xlsx", ".xlsm", ".csv")
 
 REQUIRED_COLUMNS = ("Stage", "Created Date", "Close Date")
 PRODUCT_KEY_COLUMNS = ("Product Code", "Product Family", "Product Sub Family", "Product Category")
@@ -85,7 +88,34 @@ def _read_html_xls(path: Path) -> pd.DataFrame:
     return pd.DataFrame(body, columns=header)
 
 
+def _read_csv(path: Path) -> pd.DataFrame:
+    """Read a subscription CSV as text, the way the HTML .xls path yields it.
+
+    Every column stays a string (no "204" -> 204, no NaN for blanks) so the two
+    sources load identically. Salesforce writes 18-character Opportunity IDs here
+    and 15-character ones in the HTML export; the first 15 ARE the ID (the last 3
+    are a case-safe checksum), so trim to keep fact_salesforce_closed_opportunities_raw
+    consistent with its history.
+    """
+    last_exc: Exception | None = None
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            df = pd.read_csv(path, dtype=str, keep_default_na=False, encoding=encoding)
+            break
+        except UnicodeDecodeError as exc:
+            last_exc = exc
+    else:
+        raise ValueError(f"Could not decode {path.name}: {last_exc}")
+    df = df.rename(columns=lambda col: col.strip() if isinstance(col, str) else col)
+    if "Opportunity ID" in df.columns:
+        ids = df["Opportunity ID"].str.strip()
+        df["Opportunity ID"] = ids.where(ids.str.len() != 18, ids.str[:15])
+    return df
+
+
 def read_closed_file(path: Path) -> pd.DataFrame:
+    if path.suffix.lower() == ".csv":
+        return _read_csv(path)
     if path.suffix.lower() in {".xlsx", ".xlsm"}:
         return pd.read_excel(path, sheet_name=0)
     if path.suffix.lower() == ".xls":
@@ -147,7 +177,7 @@ def discover_input_files(input_dir: Path) -> List[Path]:
         [
             path
             for path in input_dir.glob("*")
-            if path.is_file() and path.suffix.lower() in {".xls", ".xlsx", ".xlsm"}
+            if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
         ]
     )
     return files

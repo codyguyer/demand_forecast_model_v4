@@ -10,7 +10,7 @@ from typing import Tuple
 
 import pandas as pd
 
-from scripts.salesforce.combine_closed_opportunities import read_closed_file
+from scripts.salesforce.combine_closed_opportunities import SUPPORTED_SUFFIXES, read_closed_file
 from src.demand_forecast.paths import REPO_ROOT
 
 LOGGER = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ def load_closed_opportunities_dir(input_dir: Path | str) -> pd.DataFrame:
     if not root.exists():
         raise FileNotFoundError(f"Closed opportunities folder not found: {root}")
     files = sorted(
-        path for path in root.glob("*") if path.is_file() and path.suffix.lower() in {".xls", ".xlsx", ".xlsm"}
+        path for path in root.glob("*") if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
     )
     frames: list[pd.DataFrame] = []
     for path in files:

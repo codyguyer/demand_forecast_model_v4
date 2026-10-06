@@ -109,6 +109,21 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     ap.add_argument(
+        "--skip-closed-opps-check",
+        action="store_true",
+        help="Skip the closed-opportunity freshness/completeness screen (input_closed_opps_freshness).",
+    )
+    ap.add_argument(
+        "--closed-opps-policy",
+        choices=["warn", "fail"],
+        default="fail",
+        help=(
+            "input_closed_opps_freshness policy. 'fail' (default) stops the run before the "
+            "Salesforce load when a BU's Closed Opportunities export is missing, truncated, "
+            "another BU's, or not current through last month; 'warn' reports and continues."
+        ),
+    )
+    ap.add_argument(
         "--skip-spike-screen",
         action="store_true",
         help="Skip the pre-publish watch-list spike screen (forecast_spike_screen).",
@@ -696,6 +711,15 @@ def main() -> int:
             args.pipeline_format_policy,
         ])
 
+    def _closed_opps_screen() -> None:
+        _run([
+            sys.executable,
+            "-m",
+            "scripts.preflight.check_closed_opps_freshness",
+            "--policy",
+            args.closed_opps_policy,
+        ])
+
     def _coverage_sql() -> None:
         _run(_build_coverage_screen_cmd(args, sql_args, run_id, "post_load", "input_coverage_sql"))
 
@@ -994,6 +1018,18 @@ def main() -> int:
                 _run_stage(args, run_id, "input_pipeline_format", _pipeline_format_screen,
                            subset_key_count=subset_count)
                 stage_run_dirs["input_pipeline_format"] = BASE / "outputs" / f"{run_id}_input_pipeline_format"
+            if not args.skip_closed_opps_check:
+                # The closed-opps files feed the 24-month closed-window features for every
+                # training month, so they must be the full history and current through last
+                # month. A stale, 15,000-row-capped (formatted/subscription) or mislabeled
+                # export loads without error and is silently wrong. Added 2026-10-02.
+                # Deliberately NOT tied to --skip-salesforce-refresh: a resume that skips the
+                # load must not be the way a stale month slips through.
+                _run_stage(args, run_id, "input_closed_opps_freshness", _closed_opps_screen,
+                           subset_key_count=subset_count)
+                stage_run_dirs["input_closed_opps_freshness"] = (
+                    BASE / "outputs" / f"{run_id}_input_closed_opps_freshness"
+                )
             if not args.skip_salesforce_refresh:
                 t0 = time.time()
                 _run_stage(args, run_id, "input_refresh_salesforce", _refresh_salesforce, subset_key_count=subset_count)
