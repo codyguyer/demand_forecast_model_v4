@@ -149,7 +149,7 @@ class RunPhaseTests(unittest.TestCase):
         rc, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod",
                                 "--as-of-month", "2026-09"])
         self.assertNotEqual(rc, 0)
-        self.assertEqual(len(calls), 1)                      # only the check; no engine, no prod load
+        self.assertEqual(calls, [])                          # refused before check, engine or load
 
     def test_replay_in_phase2_blocks_later_prod_phase3(self):
         self._prod_phase1_record()
@@ -157,6 +157,28 @@ class RunPhaseTests(unittest.TestCase):
         rc3, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod"])
         self.assertNotEqual(rc3, 0)
         self.assertFalse(any("--target-table" in c for c in calls))
+
+    def test_failed_normal_phase2_retry_does_not_clear_taint(self):
+        self._prod_phase1_record()
+        self._main(["--mode", "phase2", "--run-id", "RUN_T", "--as-of-month", "2026-09"])
+        self._main(["--mode", "phase2", "--run-id", "RUN_T"])          # retry (engine outcome irrelevant)
+        rc3, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod"])
+        self.assertNotEqual(rc3, 0)
+        self.assertFalse(any("--target-table" in c for c in calls))
+
+    def test_phase1_rerun_does_not_clear_taint(self):
+        self._prod_phase1_record()
+        self._main(["--mode", "phase2", "--run-id", "RUN_T", "--as-of-month", "2026-09"])
+        self._main(["--mode", "phase1", "--run-id", "RUN_T", "--forecast-target-table", "prod"])
+        rc3, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod"])
+        self.assertNotEqual(rc3, 0)
+        self.assertFalse(any("--target-table" in c for c in calls))
+
+    def test_tainted_run_can_still_load_test_target(self):
+        self._prod_phase1_record()
+        self._main(["--mode", "phase2", "--run-id", "RUN_T", "--as-of-month", "2026-09"])
+        rc3, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "test"])
+        self.assertTrue(any("test" in c and "--target-table" in c for c in calls))
 
     def test_normal_prod_phases_pass(self):
         self._prod_phase1_record()

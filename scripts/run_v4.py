@@ -155,6 +155,21 @@ def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool, target: Optio
         return 0
     replay = _is_replay(passthrough)
     recorded = _phase_state_file(run_id)
+    taint_file = OUTPUTS_DIR / f"{run_id}_replay_taint.json"
+    tainted = taint_file.exists()
+    if replay and not tainted:
+        # sticky for this run_id: nothing ever clears it (not a phase1 rerun, not a failed retry), so
+        # replay artifacts can never feed a production load; production needs a fresh run_id
+        try:
+            taint_file.write_text(json.dumps({"run_id": run_id, "first_replay_phase": mode}), encoding="utf-8")
+        except OSError as exc:
+            print(f"STOP: cannot record replay taint ({exc}).", file=sys.stderr)
+            return 1
+        tainted = True
+    if mode == "phase3" and target == "prod" and tainted:
+        print(f"STOP: run {run_id} included a replay phase ({taint_file.name}); its artifacts cannot be "
+              "loaded to production. Start a fresh run_id with normal phases.", file=sys.stderr)
+        return 1
     if mode == "phase1":
         apply = target == "prod" and not replay
         res = _run_stage(_py("-m", "scripts.ops.apply_scheduled_changes", "--apply" if apply else "--check",
@@ -194,18 +209,9 @@ def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool, target: Optio
         print(f"STOP: scheduled changes applied since this run's phase1 ({rec.get('applied')} -> {after}); "
               "its phase1 artifacts predate the change. Re-run from phase1.", file=sys.stderr)
         return 1
-    phases = dict(rec.get("phase_replay") or {})
-    phases["phase1"] = (rec.get("intent") or {}).get("replay", True)
-    phases[mode] = replay
-    if mode == "phase3" and target == "prod" and any(phases.values()):
-        print(f"STOP: production loading needs every phase of this run to be a normal (non-replay) run "
-              f"with this code; replay by phase: {phases}.", file=sys.stderr)
-        return 1
-    try:
-        rec["phase_replay"] = {k: v for k, v in phases.items() if k != "phase1"}
-        recorded.write_text(json.dumps(rec, indent=2), encoding="utf-8")
-    except OSError as exc:
-        print(f"STOP: cannot record scheduled-change state ({exc}).", file=sys.stderr)
+    if mode == "phase3" and target == "prod" and (rec.get("intent") or {}).get("replay", True):
+        print("STOP: a production phase3 needs a phase1 that was a normal (non-replay) run with this code.",
+              file=sys.stderr)
         return 1
     return 0
 
