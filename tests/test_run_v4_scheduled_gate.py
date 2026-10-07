@@ -116,7 +116,8 @@ class RunPhaseTests(unittest.TestCase):
                 return ops_lib.ProcResult(gate_rc, [], None, 0.1)
             return ops_lib.ProcResult(0, [], None, 0.1)
 
-        (self.out / "x_run_order_selector").mkdir(exist_ok=True)
+        for suffix in ("_run_order_selector", "_run_multi_sku_engine", "_run_forecasts"):
+            (self.out / f"x{suffix}").mkdir(exist_ok=True)
         with patch.object(run_v4, "_run_stage", side_effect=fake_run_stage):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 rc = run_v4.main(argv)
@@ -133,6 +134,35 @@ class RunPhaseTests(unittest.TestCase):
         rc, calls = self._main(["--mode", "phase1", "--run-id", "RUN_T", "--forecast-target-table", "prod",
                                 "--as-of-month", "2026-12"])
         self.assertNotIn("--apply", calls[0])
+
+    def test_abbreviated_replay_flag_does_not_apply(self):
+        rc, calls = self._main(["--mode", "phase1", "--run-id", "RUN_T", "--forecast-target-table", "prod",
+                                "--as-of", "2026-09"])
+        self.assertNotIn("--apply", calls[0])
+
+    def _prod_phase1_record(self):
+        run_v4._phase_state_file("RUN_T").write_text(json.dumps(
+            dict(SIG_A, intent={"target": "prod", "replay": False, "applied_by_phase1": True})))
+
+    def test_replay_in_phase3_cannot_load_prod(self):
+        self._prod_phase1_record()
+        rc, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod",
+                                "--as-of-month", "2026-09"])
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(calls), 1)                      # only the check; no engine, no prod load
+
+    def test_replay_in_phase2_blocks_later_prod_phase3(self):
+        self._prod_phase1_record()
+        rc2, _ = self._main(["--mode", "phase2", "--run-id", "RUN_T", "--as-of-month", "2026-09"])
+        rc3, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod"])
+        self.assertNotEqual(rc3, 0)
+        self.assertFalse(any("--target-table" in c for c in calls))
+
+    def test_normal_prod_phases_pass(self):
+        self._prod_phase1_record()
+        rc2, _ = self._main(["--mode", "phase2", "--run-id", "RUN_T"])
+        rc3, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod"])
+        self.assertTrue(any("--target-table" in c for c in calls))
 
     def test_phase1_gate_failure_stops_before_engine(self):
         rc, calls = self._main(["--mode", "phase1", "--run-id", "RUN_T"], gate_rc=3)

@@ -131,7 +131,13 @@ REPLAY_FLAGS = ("--as-of-month", "--simulate-scheduled-change")
 
 
 def _is_replay(passthrough) -> bool:
-    return any(tok == f or tok.startswith(f + "=") for tok in passthrough or () for f in REPLAY_FLAGS)
+    """True if any forwarded token is (or argparse could expand to) a replay flag, e.g. --as-of.
+    Deliberately conservative: any '--' prefix of a replay flag counts (worst case = check-only)."""
+    for tok in passthrough or ():
+        name = str(tok).split("=", 1)[0]
+        if name.startswith("--") and len(name) > 2 and any(f.startswith(name) for f in REPLAY_FLAGS):
+            return True
+    return False
 
 
 def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool, target: Optional[str] = None,
@@ -188,9 +194,18 @@ def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool, target: Optio
         print(f"STOP: scheduled changes applied since this run's phase1 ({rec.get('applied')} -> {after}); "
               "its phase1 artifacts predate the change. Re-run from phase1.", file=sys.stderr)
         return 1
-    if mode == "phase3" and target == "prod" and (rec.get("intent") or {}).get("replay", True):
-        print("STOP: a production phase3 needs a phase1 that was a normal (non-replay) run with this code.",
-              file=sys.stderr)
+    phases = dict(rec.get("phase_replay") or {})
+    phases["phase1"] = (rec.get("intent") or {}).get("replay", True)
+    phases[mode] = replay
+    if mode == "phase3" and target == "prod" and any(phases.values()):
+        print(f"STOP: production loading needs every phase of this run to be a normal (non-replay) run "
+              f"with this code; replay by phase: {phases}.", file=sys.stderr)
+        return 1
+    try:
+        rec["phase_replay"] = {k: v for k, v in phases.items() if k != "phase1"}
+        recorded.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    except OSError as exc:
+        print(f"STOP: cannot record scheduled-change state ({exc}).", file=sys.stderr)
         return 1
     return 0
 
