@@ -140,6 +140,77 @@ class TestAdvisories(unittest.TestCase):
         self.assertEqual([f.product_code for f in report.advisories], ["A"])
 
 
+class TestReferenceCodes(unittest.TestCase):
+    """A replacement (228) screened against its legacy product's (224) history."""
+
+    def _frames(self, new_value, legacy_prior, new_prior=None, legacy_run="RUN_NOV", new_run="RUN_DEC",
+                new_months=3, new_source="transition_blended_history"):
+        current = pd.DataFrame({"product_code": "228", "bu_code": "D100", "forecast_month": MONTHS,
+                                "forecast_value": float(new_value)})
+        prior_rows = [{"product_code": "224", "bu_code": "D100", "forecast_month": m, "forecast_value": legacy_prior,
+                       "run_id": legacy_run} for m in MONTHS]
+        if new_prior is not None:
+            prior_rows += [{"product_code": "228", "bu_code": "D100", "forecast_month": m, "forecast_value": new_prior,
+                            "run_id": new_run, "training_history_source": new_source} for m in MONTHS[:new_months]]
+        actuals = pd.DataFrame(
+            [{"product_code": "224", "bu_code": "D100", "month_start": m, "actuals": 800.0} for m in HISTORY]
+            + [{"product_code": "228", "bu_code": "D100", "month_start": m, "actuals": 0.0} for m in HISTORY])
+        return current, pd.DataFrame(prior_rows), actuals
+
+    def test_reference_codes_load_from_yaml(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "w.yaml"
+            f.write_text('products:\n  - {product_code: "228", bu_code: D100, reference_codes: ["224"]}\n',
+                         encoding="utf-8")
+            w = fss.load_watchlist(f)
+        self.assertEqual(w.products[0].reference_codes, ("224",))
+        self.assertIn(("224", "D100"), w.all_keys())
+        self.assertNotIn(("224", "D100"), w.keys())
+
+    def test_run_over_run_uses_legacy_prior_when_new_product_has_none(self) -> None:
+        watch = fss.Watchlist(fss.Thresholds(), (_product(product_code="228", reference_codes=("224",)),))
+        cur, pri, act = self._frames(new_value=2400.0, legacy_prior=800.0)
+        report = fss.screen("RUN", watch, cur, pri, act)
+        self.assertIn(fss.CHECK_RUN_OVER_RUN, {f.check for f in report.findings})
+        # without the reference the same jump is invisible (no prior path, last year = 0)
+        plain = fss.Watchlist(fss.Thresholds(), (_product(product_code="228"),))
+        self.assertNotIn(fss.CHECK_RUN_OVER_RUN, {f.check for f in fss.screen("RUN", plain, cur, pri, act).findings})
+
+    def test_family_level_forecast_is_clean(self) -> None:
+        watch = fss.Watchlist(fss.Thresholds(), (_product(product_code="228", reference_codes=("224",)),))
+        cur, pri, act = self._frames(new_value=850.0, legacy_prior=800.0)
+        self.assertEqual(fss.screen("RUN", watch, cur, pri, act).findings, [])
+
+    def test_own_prior_path_wins_over_reference(self) -> None:
+        watch = fss.Watchlist(fss.Thresholds(), (_product(product_code="228", reference_codes=("224",)),))
+        # own prior (850) for the first 3 months: no run-over-run flag there even though 224's old path was 100
+        cur, pri, act = self._frames(new_value=850.0, legacy_prior=100.0, new_prior=850.0)
+        flagged = {f.forecast_month for f in fss.screen("RUN", watch, cur, pri, act).findings
+                   if f.check == fss.CHECK_RUN_OVER_RUN}
+        self.assertTrue(all(m not in flagged for m in MONTHS[:3]))
+        self.assertTrue(any(m in flagged for m in MONTHS[3:6]))
+
+
+class TestReferenceProvenance(unittest.TestCase):
+    def test_pre_cutover_same_run_priors_are_summed(self) -> None:
+        # Nov run forecast 224=700 and 228=150 separately; the family (850) is unchanged -> no flags
+        watch = fss.Watchlist(fss.Thresholds(), (_product(product_code="228", reference_codes=("224",)),))
+        cur, pri, act = TestReferenceCodes()._frames(new_value=850.0, legacy_prior=700.0, new_prior=150.0,
+                                                    legacy_run="RUN_NOV", new_run="RUN_NOV", new_months=12,
+                                                    new_source="own_history")
+        self.assertEqual([f.check for f in fss.screen("RUN", watch, cur, pri, act).findings
+                          if f.check == fss.CHECK_RUN_OVER_RUN], [])
+
+    def test_pre_cutover_scoped_rerun_with_different_run_ids_still_sums(self) -> None:
+        # Codex probe: legacy 700 and successor 150 from DIFFERENT runs, both own-history -> still summed
+        watch = fss.Watchlist(fss.Thresholds(), (_product(product_code="228", reference_codes=("224",)),))
+        cur, pri, act = TestReferenceCodes()._frames(new_value=850.0, legacy_prior=700.0, new_prior=150.0,
+                                                    legacy_run="RUN_NOV", new_run="RUN_NOV_RERUN", new_months=12,
+                                                    new_source="own_history")
+        self.assertEqual([f.check for f in fss.screen("RUN", watch, cur, pri, act).findings
+                          if f.check == fss.CHECK_RUN_OVER_RUN], [])
+
+
 class TestPublishedPath(unittest.TestCase):
     def test_blend_wins_over_recommended(self) -> None:
         rows = pd.DataFrame(

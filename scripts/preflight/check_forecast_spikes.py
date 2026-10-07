@@ -52,7 +52,8 @@ FORECAST_TABLES = {"prod": "dbo.fact_forecast_monthly", "test": "dbo.fact_foreca
 # Prior published runs are looked up this far back; older runs are not "the last publish".
 PRIOR_LOOKBACK_DAYS = 75
 
-_FORECAST_COLS = "product_code, bu_code, forecast_month, model_type, recommended_model, forecast_value, run_id, load_dtm"
+_FORECAST_COLS = ("product_code, bu_code, forecast_month, model_type, recommended_model, forecast_value, run_id, load_dtm, "
+                  "training_history_source")
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
@@ -91,8 +92,9 @@ def load_frames(run_id: str, forecast_table: str, watchlist: fss.Watchlist):
     """Return (current, prior, actuals, confidence) frames for the watch-list products."""
     from src.demand_forecast.sql import connect as connect_sql
 
-    products = sorted({p.product_code for p in watchlist.products})
-    keys = watchlist.keys()
+    products = sorted({p.product_code for p in watchlist.products}
+                      | {c for p in watchlist.products for c in p.reference_codes})
+    keys = watchlist.all_keys()
     table = FORECAST_TABLES[forecast_table]
     conn = connect_sql()
     # pandas warns on every read through the psycopg2 wrapper (not SQLAlchemy); harmless here.
@@ -168,7 +170,17 @@ def latest_prior_path(prior_rows: pd.DataFrame) -> pd.DataFrame:
     )
     chosen = set(zip(run_loaded["_key"], run_loaded["run_id"], strict=True))
     picked = rows[[(k, r) in chosen for k, r in zip(rows["_key"], rows["run_id"], strict=True)]]
-    return fss.published_path(picked.drop(columns=["_key"]))[cols]
+    out = fss.published_path(picked.drop(columns=["_key"]))[cols]
+    # keep each product's run and training provenance (the screen needs it for reference_codes)
+    run_of = {k: r for k, r in chosen}
+    out["run_id"] = [run_of.get((str(p).upper(), str(b).upper())) for p, b in zip(out["product_code"], out["bu_code"])]
+    if "training_history_source" in picked.columns:
+        src = (picked.assign(_k=list(zip(picked["product_code"].astype(str).str.upper(),
+                                        picked["bu_code"].astype(str).str.upper(), strict=True)))
+               .groupby("_k")["training_history_source"].agg(lambda v: next((x for x in v if pd.notna(x)), None)))
+        out["training_history_source"] = [src.get((str(p).upper(), str(b).upper()))
+                                          for p, b in zip(out["product_code"], out["bu_code"])]
+    return out
 
 
 def run_screen(args: argparse.Namespace, loader=load_frames) -> tuple[int, Optional[fss.ScreenReport]]:

@@ -121,6 +121,56 @@ def _run_stage(cmd: List[str], workflow: str, dry_run: bool) -> Optional[ops_lib
     return ops_lib.run_and_tee(cmd, LOG_DIR, workflow, cwd=REPO_DIR)
 
 
+# --------------------------------------------------------------------------- scheduled changes
+
+def _phase_state_file(run_id: str) -> Path:
+    return OUTPUTS_DIR / f"{run_id}_scheduled_changes_state.json"
+
+
+def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool) -> int:
+    """Dated catalog changes (config/scheduled_changes.yaml) for the phase-by-phase path.
+
+    phase1 applies every due change FIRST (same as a full run) and then records the applied-state
+    signature for this run_id. phase2/3 re-read the signature and refuse unless it matches what this
+    run's phase1 recorded, so no run can mix pre- and post-cutover artifacts. Any check error refuses.
+    Returns 0 to continue, nonzero to stop.
+    """
+    if dry_run:
+        print("[SCHEDULED] dry run: scheduled-change gate not executed", flush=True)
+        return 0
+    if mode == "phase1":
+        cmd = _py("-m", "scripts.ops.apply_scheduled_changes", "--apply",
+                  "--state-json", str(_phase_state_file(run_id)))
+        res = _run_stage(cmd, "v4_scheduled_changes", dry_run)
+        if res is None or res.returncode != 0:
+            print("STOP: scheduled-change reconciliation failed before phase1; see the log above.", file=sys.stderr)
+            return 1
+        return 0
+    recorded = _phase_state_file(run_id)
+    if not recorded.exists():
+        print(f"STOP: {recorded.name} is missing: this run's phase1 did not record its scheduled-change "
+              "state (run phase1 again with the current code).", file=sys.stderr)
+        return 1
+    now_file = OUTPUTS_DIR / f"{run_id}_scheduled_changes_state.{mode}.json"
+    res = _run_stage(_py("-m", "scripts.ops.apply_scheduled_changes", "--check", "--state-json", str(now_file)),
+                     "v4_scheduled_changes", dry_run)
+    if res is None or res.returncode != 0:
+        print(f"STOP: scheduled-change check failed (exit {None if res is None else res.returncode}); "
+              "a due change is unapplied or the check errored. Re-run phase1.", file=sys.stderr)
+        return 1
+    try:
+        before = json.loads(recorded.read_text(encoding="utf-8")).get("applied")
+        after = json.loads(now_file.read_text(encoding="utf-8")).get("applied")
+    except (OSError, ValueError) as exc:
+        print(f"STOP: cannot read scheduled-change state ({exc}).", file=sys.stderr)
+        return 1
+    if before != after:
+        print(f"STOP: scheduled changes applied since this run's phase1 ({before} -> {after}); "
+              "its phase1 artifacts predate the change. Re-run from phase1.", file=sys.stderr)
+        return 1
+    return 0
+
+
 # --------------------------------------------------------------------------- full
 
 def _run_full(args: argparse.Namespace, passthrough: List[str]) -> int:
@@ -397,6 +447,11 @@ def _run_phase(mode: str, args: argparse.Namespace, passthrough: List[str]) -> i
         return 2
 
     _banner(f"v4 {mode.upper()}: {spec['label']}  run_id={run_id}")
+
+    gate = _scheduled_changes_gate(mode, run_id, args.dry_run)
+    if gate != 0:
+        ops_lib.emit_status({"mode": mode, "stage": "scheduled_changes", "ok": False, "run_id": run_id})
+        return gate
 
     # Stage A: the forecast engine. Forecast-only phases never touch Excel.
     engine = _py("-m", spec["script"], "--data-source", "sql", "--fallback-policy", "never",

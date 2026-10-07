@@ -99,6 +99,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -122,6 +124,27 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
                                 ):
                                     pipeline.main()
         return stage_calls, commands
+
+    def test_scheduled_changes_stage_runs_first(self) -> None:
+        seen: list[str] = []
+
+        def record(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
+            seen.append(stage_name)
+
+        with patch.object(pipeline, "parse_args", return_value=_args()):
+            with patch.object(pipeline, "_run", return_value=None):
+                with patch.object(pipeline, "_run_stage", side_effect=record):
+                    with patch.object(pipeline, "_assert_contract_rows", return_value=None):
+                        with patch.object(pipeline, "parse_sku_pairs_count", return_value=0):
+                            with patch.object(pipeline, "_query_row_count", return_value=1):
+                                with patch.object(
+                                    pipeline,
+                                    "write_pipeline_health",
+                                    return_value=(Path("health_summary.json"), Path("health_stage_table.csv")),
+                                ):
+                                    pipeline.main()
+        self.assertEqual(seen[0], "scheduled_changes")
+        self.assertLess(seen.index("scheduled_changes"), seen.index("input_refresh_essbase"))
 
     def test_default_run_executes_refresh_stages_before_stage1(self) -> None:
         stage_calls, commands = self._run_main_with_fakes(_args())
@@ -247,6 +270,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -276,6 +301,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -305,6 +332,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -334,6 +363,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -363,6 +394,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -395,6 +428,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -429,6 +464,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -459,6 +496,8 @@ class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()
@@ -504,6 +543,8 @@ class TestFvaRefreshStage(unittest.TestCase):
         stage_calls: list[str] = []
 
         def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
 
         args = _args(**overrides)
@@ -563,6 +604,8 @@ class TestUploadExportCommand(unittest.TestCase):
         stage_calls: list[str] = []
 
         def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name == "export_forecast_upload_csv":
                 stage_cmd()
@@ -594,6 +637,8 @@ class TestUploadExportCommand(unittest.TestCase):
         stage_calls: list[str] = []
 
         def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
 
         args = _args(skip_input_refresh=True, forecast_target_table="test", skip_upload_csv_export=False)
@@ -636,6 +681,8 @@ class TestForecastSpikeScreenStage(unittest.TestCase):
         stage_calls: list[str] = []
 
         def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name == "forecast_spike_screen":
                 stage_cmd()
@@ -691,6 +738,8 @@ class TestForecastSpikeScreenStage(unittest.TestCase):
         stage_calls: list[str] = []
 
         def fake_run_stage(_a, _r, stage_name, stage_cmd, subset_key_count=0):
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name in ("forecast_spike_screen", "export_forecast_upload_csv"):
                 stage_cmd()
@@ -754,6 +803,8 @@ class TestClosedOppsFreshnessStage(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, cmd)
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
+            if stage_name == "scheduled_changes":
+                return  # ordering covered by test_scheduled_changes_stage_runs_first
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()

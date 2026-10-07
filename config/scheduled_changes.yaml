@@ -1,0 +1,26 @@
+# Dated catalog changes applied automatically by the first PRODUCTION-target pipeline run on or
+# after effective_on (America/New_York date). See src/demand_forecast/scheduled_changes.py and
+# docs/plans/2026-12_228_229_cutover.md. Test-target runs, dry runs and replays never apply them.
+#
+# Check status any time (read-only):   python -m scripts.ops.apply_scheduled_changes --check
+# Rehearse (DB rolled back, files edited in a scratch copy):
+#                                      python -m scripts.ops.apply_scheduled_changes --rehearse --today 2026-12-01
+
+changes:
+  - id: 2026-12_228_229_cutover
+    effective_on: 2026-12-01
+    description: >-
+      224/225 (D100 Medical Tables) can be ordered until 2026-11-30, then only backlog ships.
+      From the first prod run on/after 2026-12-01, 228/229 carry the family forecast on blended
+      224+228 / 225+229 history and 224/225 stop being forecast separately (Cody, Option B, 2026-10-06).
+    transitions:
+      - {legacy_product_code: Prod_224, legacy_bu_code: D100, new_product_code: Prod_228, new_bu_code: D100,
+         relationship_type: replacement, blend_weight: 1, notes: "228 replaces 224 (orders close 2026-11-30)"}
+      - {legacy_product_code: Prod_225, legacy_bu_code: D100, new_product_code: Prod_229, new_bu_code: D100,
+         relationship_type: replacement, blend_weight: 1, notes: "229 replaces 225 (orders close 2026-11-30)"}
+    archive:
+      - {group_key: "224", bu_code: D100}
+      - {group_key: "225", bu_code: D100}
+    watchlist_swaps:
+      - {old_product_code: "224", bu_code: D100, new_product_code: "228"}
+      - {old_product_code: "225", bu_code: D100, new_product_code: "229"}

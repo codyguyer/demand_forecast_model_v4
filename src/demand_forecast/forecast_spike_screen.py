@@ -58,6 +58,7 @@ CHECK_RUN_OVER_RUN = "run_over_run"
 CHECK_SPIKE = "isolated_spike"
 CHECK_DIP = "isolated_dip"
 CHECK_LEVEL = "level_vs_last_year"
+TRANSITION_BLENDED = "transition_blended_history"  # fact_forecast_monthly.training_history_source
 CHECK_LOW_CONFIDENCE = "low_confidence"
 
 LOW_CONFIDENCE_TIERS = ("Low", "Very low")
@@ -104,10 +105,18 @@ class WatchProduct:
     unit_price_usd: float = 1.0
     reason: str = ""
     rank: Optional[int] = None
+    # Codes whose history stands in for this product's (a replacement that took over a legacy
+    # product, e.g. 228 <- 224): their actuals are added to this product's, and their last
+    # published path fills prior-run months this product has no path for yet.
+    reference_codes: tuple = ()
 
     @property
     def key(self) -> tuple[str, str]:
         return (self.product_code.strip().upper(), self.bu_code.strip().upper())
+
+    @property
+    def reference_keys(self) -> tuple:
+        return tuple((c.strip().upper(), self.bu_code.strip().upper()) for c in self.reference_codes)
 
     def to_usd(self, amount: float) -> float:
         return amount if self.planned_in == "dollars" else amount * self.unit_price_usd
@@ -120,6 +129,10 @@ class Watchlist:
 
     def keys(self) -> set[tuple[str, str]]:
         return {p.key for p in self.products}
+
+    def all_keys(self) -> set[tuple[str, str]]:
+        """Watch-list keys plus every reference key (rows the screen needs to read)."""
+        return self.keys() | {k for p in self.products for k in p.reference_keys}
 
 
 def load_watchlist(path: Path) -> Watchlist:
@@ -146,6 +159,7 @@ def load_watchlist(path: Path) -> Watchlist:
                 unit_price_usd=unit_price,
                 reason=str(item.get("reason", "")),
                 rank=item.get("rank"),
+                reference_codes=tuple(str(c).strip() for c in (item.get("reference_codes") or [])),
             )
         )
     if not products:
@@ -494,7 +508,24 @@ def screen(
             p.set_index(pd.to_datetime(p["forecast_month"]))["forecast_value"].astype(float)
             if not p.empty else pd.Series(dtype=float)
         )
-        a = act[act["_key"] == key] if not act.empty else act
+        refs = set(product.reference_keys)
+        if refs and not pri.empty:
+            rp = pri[pri["_key"].isin(refs)]
+            if not rp.empty:
+                ref_path = rp.groupby(pd.to_datetime(rp["forecast_month"]))["forecast_value"].sum().astype(float)
+                own_src = (set(p["training_history_source"].dropna().astype(str))
+                           if "training_history_source" in p.columns and not p.empty else set())
+                if TRANSITION_BLENDED in own_src:
+                    # the successor's own path was trained on blended legacy+successor history, so it
+                    # already IS the family forecast; the legacy's last path only fills months the
+                    # successor has never been forecast for
+                    fill = ref_path[~ref_path.index.isin(prior_path.index)]
+                    prior_path = pd.concat([prior_path, fill]).sort_index()
+                else:
+                    # separate legacy and successor forecasts (before the cutover, whatever their run
+                    # ids): the family's prior is their SUM
+                    prior_path = prior_path.add(ref_path, fill_value=0.0).sort_index()
+        a = act[act["_key"].isin({key} | refs)] if not act.empty else act
         act_series = (
             a.groupby(pd.to_datetime(a["month_start"]))["actuals"].sum().astype(float)
             if not a.empty else pd.Series(dtype=float)

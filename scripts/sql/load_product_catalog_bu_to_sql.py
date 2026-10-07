@@ -106,6 +106,23 @@ def main() -> int:
 
     raw = pd.read_excel(path, sheet_name=args.sheet_name)
     catalog = normalize(raw)
+    # A scheduled archive that is due (config/scheduled_changes.yaml) wins over a stale workbook,
+    # whichever catalog file this reload reads (v4 or Reporting).
+    from src.demand_forecast.scheduled_changes import catalog_reload_guard
+    from src.demand_forecast.data_prep import normalize_code as _nc
+    gconn = connect(args.server, args.database, args.driver)
+    try:
+        forced = catalog_reload_guard(gconn, BASE)  # refuses while a due change is unapplied
+    finally:
+        gconn.close()
+    if forced:
+        hit = [(_nc(g), _nc(b)) in forced and str(st).strip().lower() != "archived"
+               for g, b, st in zip(catalog["group_key"], catalog["business_unit_code"], catalog["forecast_status"])]
+        for (_, r), h in zip(catalog.iterrows(), hit):
+            if h:
+                print(f"[SCHEDULED] keeping {r['group_key']}/{r['business_unit_code']} archived "
+                      f"(scheduled change applied; workbook says {r['forecast_status']!r})")
+        catalog.loc[hit, "forecast_status"] = "archived"
     batch_id = str(uuid.uuid4())
     rows = [
         (

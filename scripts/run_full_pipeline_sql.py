@@ -899,7 +899,24 @@ def main() -> int:
             sql=f"SELECT COUNT(*) FROM {forecast_table} WHERE run_id = ?",
             params=[run_id],
         )
+    def _scheduled_changes() -> None:
+        # Dated catalog changes (config/scheduled_changes.yaml), e.g. the 2026-12-01 224/225 -> 228/229
+        # cutover. Only a PRODUCTION-target run applies a due change; a test-target run only reports.
+        # A due change that cannot be applied raises here and stops the run before any forecast.
+        from src.demand_forecast import scheduled_changes as sched
+        from src.demand_forecast.sql import connect as _connect
+        mode = "apply" if args.forecast_target_table == "prod" else "check"
+        reports = sched.run_scheduled_changes(BASE, _connect, mode=mode)
+        for rep in reports:
+            print(f"[SCHEDULED] {rep.change_id} effective {rep.effective_on}: due={rep.due} "
+                  f"applied_before={rep.db_applied_before and rep.files_applied_before} applied_now={rep.applied}")
+            for action in rep.actions:
+                print(f"[SCHEDULED]   - {action}")
+        if mode == "check" and sched.unapplied_due(reports):
+            print("[SCHEDULED] NOTE: a due change is not applied yet; this test-target run does not apply it.")
+
     try:
+        _run_stage(args, run_id, "scheduled_changes", _scheduled_changes, subset_key_count=subset_count)
         if not args.skip_input_refresh and not args.skip_essbase_refresh:
             t0 = time.time()
             _run_stage(args, run_id, "input_refresh_essbase", _refresh_essbase, subset_key_count=subset_count)

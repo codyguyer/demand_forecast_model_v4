@@ -32,6 +32,8 @@ class TestCoverageHardFailUnderWarn(unittest.TestCase):
 
         def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
             _ = subset_key_count
+            if stage_name == "scheduled_changes":
+                return  # covered by test_run_full_pipeline_sql_refresh_orchestration
             stage_calls.append(stage_name)
             if stage_name.startswith("input_"):
                 stage_cmd()

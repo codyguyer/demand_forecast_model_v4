@@ -334,12 +334,22 @@ def load_dimensions(cur, data):
                 True,
             )
 
+    # A scheduled archive that is due (config/scheduled_changes.yaml) wins over a stale workbook:
+    # a later catalog reload must never reactivate e.g. 224/225 after the 2026-12-01 cutover.
+    from src.demand_forecast.scheduled_changes import catalog_reload_guard
+    from src.demand_forecast.data_prep import normalize_code as _nc
+    forced = catalog_reload_guard(cur, BASE)  # refuses while a due change is unapplied
     prod_rows = []
     for _, r in cat.drop_duplicates(subset=["group_key"]).iterrows():
         p = s(r["group_key"])
         if not p:
             continue
-        is_active = s(r.get("forecast_status")) != "archived"  # BIT/boolean
+        status = s(r.get("forecast_status"))
+        if (_nc(p), _nc(s(r["business_unit_code"]))) in forced and status != "archived":
+            print(f"[SCHEDULED] keeping {p}/{s(r['business_unit_code'])} archived (scheduled change applied; "
+                  f"workbook says {status!r})")
+            status = "archived"
+        is_active = status != "archived"  # BIT/boolean
         prod_rows.append(
             (
                 p,
@@ -348,7 +358,7 @@ def load_dimensions(cur, data):
                 s(r["marketing_manager"]),
                 s(r["salesforce_feature_mode"]),
                 s(r["sku_list"]),
-                s(r.get("forecast_status")),
+                status,
                 is_active,
                 now,
             )

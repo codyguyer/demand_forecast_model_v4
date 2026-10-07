@@ -333,12 +333,15 @@ def _build_sku_to_group_key_map(conn) -> Dict[Tuple[str, str], str]:
     return sku_map
 
 
-def load_transition_map(conn) -> pd.DataFrame:
+def load_transition_map(conn, extra_rows: Optional[List[dict]] = None) -> pd.DataFrame:
     """Load active blending records from dbo.product_transition_map.
 
     Resolves ``new_product_code`` (a SKU) to a display-level group_key
     via ``dim_product.sku_list`` so that downstream matching against the
     pipeline DataFrame (which uses group_keys) works correctly.
+
+    ``extra_rows`` (replay/test only): transitions added IN MEMORY on top of the table, e.g. a
+    scheduled change being rehearsed; rows whose 4-code key is already in the table are ignored.
     """
     cur = conn.cursor()
     if not _table_exists(cur, "product_transition_map"):
@@ -348,9 +351,26 @@ def load_transition_map(conn) -> pd.DataFrame:
     cur.execute(LOAD_ACTIVE_TRANSITIONS_SQL)
     columns = [desc[0] for desc in cur.description]
     rows = cur.fetchall()
-    if not rows:
-        return pd.DataFrame(columns=columns)
     df = pd.DataFrame.from_records([tuple(r) for r in rows], columns=columns)
+    if extra_rows:
+        have = {tuple(normalize_code(v) for v in k)
+                for k in zip(df["legacy_product_code"], df["legacy_bu_code"], df["new_product_code"], df["new_bu_code"])}
+        add = []
+        for i, r in enumerate(extra_rows, start=1):
+            key = tuple(normalize_code(r[c]) for c in ("legacy_product_code", "legacy_bu_code",
+                                                         "new_product_code", "new_bu_code"))
+            if key in have:
+                continue
+            add.append({"transition_id": -i, "legacy_product_code": r["legacy_product_code"],
+                        "legacy_bu_code": r["legacy_bu_code"], "new_product_code": r["new_product_code"],
+                        "new_bu_code": r["new_bu_code"], "relationship_type": r.get("relationship_type", "replacement"),
+                        "blend_weight": float(r.get("blend_weight", 1.0)), "blend_start_date": None,
+                        "transition_status": "blending"})
+        if add:
+            logger.info("Adding %d in-memory (simulated) transition(s).", len(add))
+            df = pd.concat([df, pd.DataFrame(add)], ignore_index=True)
+    if df.empty:
+        return pd.DataFrame(columns=columns)
     # Normalize codes for matching
     df["legacy_product_norm"] = df["legacy_product_code"].apply(normalize_code)
     df["legacy_bu_norm"] = df["legacy_bu_code"].apply(normalize_code)
@@ -951,8 +971,13 @@ def apply_product_transitions(
     evaluate_cutover_flag: bool = True,
     config_dir: Optional[Path] = None,
     essbase_dir: Optional[Path] = None,
+    extra_transitions: Optional[List[dict]] = None,
+    read_only: bool = False,
 ) -> Tuple[pd.DataFrame, List[dict]]:
     """Top-level orchestrator: load map -> evaluate cutover -> blend -> audit.
+
+    ``extra_transitions`` / ``read_only`` are for replays: simulated transitions are added in
+    memory and NOTHING is written (no cutover evaluation, so no audit rows and no graduation).
 
     Cutover evaluation happens BEFORE blending so that the evaluation uses
     the new product's actual own history, not the blended version.
@@ -963,7 +988,9 @@ def apply_product_transitions(
 
     Returns (modified_df, transition_report).
     """
-    transitions = load_transition_map(conn)
+    if read_only:
+        evaluate_cutover_flag = False  # the evaluation is what writes audit/graduation rows
+    transitions = load_transition_map(conn, extra_transitions)
     if transitions.empty:
         logger.info("No active product transitions found.")
         return df, _empty_transition_report()

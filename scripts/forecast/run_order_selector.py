@@ -164,6 +164,13 @@ def _parse_args() -> argparse.Namespace:
         help="Point-in-time cutoff YYYY-MM: only input rows with Month strictly before this month are used.",
     )
     parser.add_argument(
+        "--simulate-scheduled-change",
+        default=None,
+        metavar="CHANGE_ID",
+        help="REPLAY ONLY: add the transitions of this config/scheduled_changes.yaml entry in memory and write "
+             "nothing transition-related. Refused unless --data-source sql --write-mode excel --as-of-month.",
+    )
+    parser.add_argument(
         "--fit-maxiter",
         type=int,
         default=DEFAULT_FIT_MAXITER,
@@ -212,7 +219,21 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--ic-filter-quantile", type=float, default=IC_FILTER_QUANTILE)
     parser.add_argument("--holdout-veto-threshold-pct", type=float, default=HOLDOUT_VETO_THRESHOLD_PCT)
     parser.add_argument("--holdout-veto-min-abs-mae", type=float, default=HOLDOUT_VETO_MIN_ABS_MAE)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.simulate_scheduled_change and not (
+        args.data_source == "sql" and args.write_mode == "excel" and args.as_of_month
+    ):
+        parser.error("--simulate-scheduled-change is a replay option: it needs --data-source sql "
+                     "--write-mode excel --as-of-month YYYY-MM (it must never touch a production run)")
+    return args
+
+
+def _simulated_transitions(change_id: str) -> list:
+    from src.demand_forecast.scheduled_changes import load_changes, DEFAULT_CONFIG
+    for ch in load_changes(BASE_DIR / DEFAULT_CONFIG):
+        if ch.change_id == change_id:
+            return [t.__dict__ for t in ch.transitions]
+    raise SystemExit(f"--simulate-scheduled-change: no change {change_id!r} in {DEFAULT_CONFIG}")
 
 
 def _selector_config_from_args(args: argparse.Namespace) -> Dict[str, object]:
@@ -1267,7 +1288,12 @@ def main() -> int:
         trans_conn = None
         try:
             trans_conn = _connect_sql(args.server, args.database, args.driver)
-            df_all, transition_report = apply_product_transitions(df_all, trans_conn, order_run_id)
+            if args.simulate_scheduled_change:
+                df_all, transition_report = apply_product_transitions(
+                    df_all, trans_conn, order_run_id,
+                    extra_transitions=_simulated_transitions(args.simulate_scheduled_change), read_only=True)
+            else:
+                df_all, transition_report = apply_product_transitions(df_all, trans_conn, order_run_id)
             transition_metrics = {k: v for k, v in transition_report.items() if k != "blend_log"}
         finally:
             if trans_conn is not None:
