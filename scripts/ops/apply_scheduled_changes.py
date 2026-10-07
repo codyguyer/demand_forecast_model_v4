@@ -66,15 +66,19 @@ def main(argv=None) -> int:
         print(f"[SCHEDULED] rehearsal file edits left for inspection in {scratch}", flush=True)
     print("SCHEDULED_CHANGES_JSON=" + json.dumps([r.as_dict() for r in reports]), flush=True)
     if args.state_json:
+        conns = []
+
+        def _factory():
+            conns.append(connect())
+            return conns[-1]
         try:
-            conn = connect()
-            try:
-                sig = sc.applied_signature(conn, BASE, config_path=args.config)
-            finally:
-                conn.close()
+            sig = sc.applied_signature(_factory, BASE, config_path=args.config, today=today)
         except Exception as ex:  # noqa: BLE001
             print(f"[SCHEDULED] FAIL could not read applied state: {type(ex).__name__}: {ex}", flush=True)
             return 2
+        finally:
+            for c in conns:
+                c.close()
         args.state_json.parent.mkdir(parents=True, exist_ok=True)
         args.state_json.write_text(json.dumps({"applied": sig}, indent=2), encoding="utf-8")
         print(f"[SCHEDULED] applied-state signature written to {args.state_json}", flush=True)

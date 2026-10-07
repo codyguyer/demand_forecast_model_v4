@@ -108,13 +108,15 @@ def main() -> int:
     catalog = normalize(raw)
     # A scheduled archive that is due (config/scheduled_changes.yaml) wins over a stale workbook,
     # whichever catalog file this reload reads (v4 or Reporting).
-    from src.demand_forecast.scheduled_changes import catalog_reload_guard
+    from src.demand_forecast.scheduled_changes import catalog_reload_guard, due_changes
     from src.demand_forecast.data_prep import normalize_code as _nc
-    gconn = connect(args.server, args.database, args.driver)
-    try:
-        forced = catalog_reload_guard(gconn, BASE)  # refuses while a due change is unapplied
-    finally:
-        gconn.close()
+    forced = set()
+    if due_changes(BASE):  # nothing due -> no extra connection, no DB read
+        gconn = connect(args.server, args.database, args.driver)
+        try:
+            forced = catalog_reload_guard(gconn, BASE)  # refuses while a due change is unapplied
+        finally:
+            gconn.close()
     if forced:
         hit = [(_nc(g), _nc(b)) in forced and str(st).strip().lower() != "archived"
                for g, b, st in zip(catalog["group_key"], catalog["business_unit_code"], catalog["forecast_status"])]

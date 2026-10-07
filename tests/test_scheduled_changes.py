@@ -252,6 +252,29 @@ class ScheduledChangeTests(unittest.TestCase):
         self.assertTrue(rep.applied)
         self.assertEqual(len(db.transitions), 1)
 
+    def test_nothing_due_touches_no_db_and_no_files(self):
+        def boom():
+            raise AssertionError("connection opened before the change is due")
+        (self.tmp / sc.CATALOG_PATH).unlink()   # a broken catalog must not matter in November
+        reps = sc.run_scheduled_changes(self.tmp, boom, today=date(2026, 11, 1), mode="apply")
+        self.assertEqual([r.due for r in reps], [False])
+        self.assertEqual(sc.catalog_reload_guard(object(), self.tmp, today=date(2026, 11, 1)), set())
+        self.assertEqual(sc.applied_signature(boom, self.tmp, today=date(2026, 11, 1)), [])
+
+    def test_marker_alone_does_not_make_graduated_legal(self):
+        db = FakeDB(); self._seed(db, "graduated", notes="[scheduled:test_cutover] forged")
+        with self.assertRaises(sc.ScheduledChangeError):
+            self.run_mode(db, "apply", date(2026, 12, 1))
+        self.assertTrue(db.dim.get(("224", "D100"), [True])[0])   # 224 NOT archived
+
+    def test_applied_graduated_row_still_reconciles_archive_drift(self):
+        db = FakeDB()
+        self.run_mode(db, "apply", date(2026, 12, 1))
+        db.transitions[0][4] = "graduated"; db.transitions[0][8] = ""      # notes wiped by a CSV reload
+        db.dim[("224", "D100")] = [True, "active"]; db.bu[("224", "D100")] = "active"   # drift
+        self.run_mode(db, "apply", date(2026, 12, 2))
+        self.assertEqual(db.dim[("224", "D100")][0], False)
+
     def test_graduated_is_ok_only_once_applied(self):
         # applied (record exists) + graduated + notes wiped by a CSV reload -> still applied
         ours = FakeDB()
@@ -302,14 +325,14 @@ class ScheduledChangeTests(unittest.TestCase):
 
     def test_applied_signature_and_record(self):
         db = FakeDB()
-        self.assertEqual(sc.applied_signature(db, self.tmp), [])
+        self.assertEqual(sc.applied_signature(db, self.tmp, today=date(2026, 12, 2)), [])
         self.run_mode(db, "apply", date(2026, 12, 1))
-        sig = sc.applied_signature(db, self.tmp)
+        sig = sc.applied_signature(db, self.tmp, today=date(2026, 12, 2))
         self.assertEqual([r["change_id"] for r in sig], ["test_cutover"])
         self.assertEqual(sig[0]["spec_hash"], sc.spec_hash(sc.load_changes(self.tmp / sc.DEFAULT_CONFIG)[0]))
         self.assertEqual(len(db.audit), 1)
         self.run_mode(db, "apply", date(2026, 12, 2))           # reconcile again: no new record
-        self.assertEqual(sc.applied_signature(db, self.tmp), sig)
+        self.assertEqual(sc.applied_signature(db, self.tmp, today=date(2026, 12, 2)), sig)
         self.assertEqual(len(db.audit), 1)
 
     def test_receipt_written_once(self):

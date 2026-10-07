@@ -127,26 +127,46 @@ def _phase_state_file(run_id: str) -> Path:
     return OUTPUTS_DIR / f"{run_id}_scheduled_changes_state.json"
 
 
-def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool) -> int:
+REPLAY_FLAGS = ("--as-of-month", "--simulate-scheduled-change")
+
+
+def _is_replay(passthrough) -> bool:
+    return any(tok == f or tok.startswith(f + "=") for tok in passthrough or () for f in REPLAY_FLAGS)
+
+
+def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool, target: Optional[str] = None,
+                            passthrough: Optional[List[str]] = None) -> int:
     """Dated catalog changes (config/scheduled_changes.yaml) for the phase-by-phase path.
 
-    phase1 applies every due change FIRST (same as a full run) and then records the applied-state
-    signature for this run_id. phase2/3 re-read the signature and refuse unless it matches what this
-    run's phase1 recorded, so no run can mix pre- and post-cutover artifacts. Any check error refuses.
-    Returns 0 to continue, nonzero to stop.
+    phase1 APPLIES due changes only for an explicit production run (--forecast-target-table prod, no
+    replay flags); any other phase1 only checks and stops if a due change is unapplied. It then records
+    the applied-state signature and the run's intent for this run_id. phase2/3 re-read the signature
+    and refuse unless it matches; a prod phase3 refuses a run whose phase1 was a replay. Any check
+    error refuses. Returns 0 to continue, nonzero to stop.
     """
     if dry_run:
         print("[SCHEDULED] dry run: scheduled-change gate not executed", flush=True)
         return 0
+    replay = _is_replay(passthrough)
+    recorded = _phase_state_file(run_id)
     if mode == "phase1":
-        cmd = _py("-m", "scripts.ops.apply_scheduled_changes", "--apply",
-                  "--state-json", str(_phase_state_file(run_id)))
-        res = _run_stage(cmd, "v4_scheduled_changes", dry_run)
+        apply = target == "prod" and not replay
+        res = _run_stage(_py("-m", "scripts.ops.apply_scheduled_changes", "--apply" if apply else "--check",
+                             "--state-json", str(recorded)), "v4_scheduled_changes", dry_run)
         if res is None or res.returncode != 0:
-            print("STOP: scheduled-change reconciliation failed before phase1; see the log above.", file=sys.stderr)
+            why = ("a scheduled change is due but not applied; run phase1 with --forecast-target-table prod "
+                   "(no replay flags) first" if res is not None and res.returncode == 3 and not apply
+                   else "scheduled-change reconciliation failed; see the log above")
+            print(f"STOP: {why}.", file=sys.stderr)
+            return 1
+        try:
+            state = json.loads(recorded.read_text(encoding="utf-8"))
+            state["intent"] = {"target": target, "replay": replay, "applied_by_phase1": apply}
+            recorded.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            print(f"STOP: cannot record scheduled-change state ({exc}).", file=sys.stderr)
             return 1
         return 0
-    recorded = _phase_state_file(run_id)
     if not recorded.exists():
         print(f"STOP: {recorded.name} is missing: this run's phase1 did not record its scheduled-change "
               "state (run phase1 again with the current code).", file=sys.stderr)
@@ -159,14 +179,18 @@ def _scheduled_changes_gate(mode: str, run_id: str, dry_run: bool) -> int:
               "a due change is unapplied or the check errored. Re-run phase1.", file=sys.stderr)
         return 1
     try:
-        before = json.loads(recorded.read_text(encoding="utf-8")).get("applied")
+        rec = json.loads(recorded.read_text(encoding="utf-8"))
         after = json.loads(now_file.read_text(encoding="utf-8")).get("applied")
     except (OSError, ValueError) as exc:
         print(f"STOP: cannot read scheduled-change state ({exc}).", file=sys.stderr)
         return 1
-    if before != after:
-        print(f"STOP: scheduled changes applied since this run's phase1 ({before} -> {after}); "
+    if rec.get("applied") != after:
+        print(f"STOP: scheduled changes applied since this run's phase1 ({rec.get('applied')} -> {after}); "
               "its phase1 artifacts predate the change. Re-run from phase1.", file=sys.stderr)
+        return 1
+    if mode == "phase3" and target == "prod" and (rec.get("intent") or {}).get("replay", True):
+        print("STOP: a production phase3 needs a phase1 that was a normal (non-replay) run with this code.",
+              file=sys.stderr)
         return 1
     return 0
 
@@ -448,7 +472,7 @@ def _run_phase(mode: str, args: argparse.Namespace, passthrough: List[str]) -> i
 
     _banner(f"v4 {mode.upper()}: {spec['label']}  run_id={run_id}")
 
-    gate = _scheduled_changes_gate(mode, run_id, args.dry_run)
+    gate = _scheduled_changes_gate(mode, run_id, args.dry_run, args.forecast_target_table, passthrough)
     if gate != 0:
         ops_lib.emit_status({"mode": mode, "stage": "scheduled_changes", "ok": False, "run_id": run_id})
         return gate
@@ -528,7 +552,8 @@ def build_parser() -> argparse.ArgumentParser:
     # phase / passthrough knobs
     p.add_argument("--run-id", help="Explicit run_id (phase2/3 require it; phase1 generates one).")
     p.add_argument("--forecast-target-table", choices=["prod", "test"],
-                   help="phase3 only: forecast load target (test -> fact_forecast_monthly_test).")
+                   help="phase3: forecast load target (test -> fact_forecast_monthly_test). phase1: pass prod "
+                        "to let it apply a due scheduled change (config/scheduled_changes.yaml).")
     # inputs knobs
     p.add_argument("--skip-essbase", action="store_true", help="inputs: skip the Essbase refresh stage.")
     p.add_argument("--skip-coverage", action="store_true",

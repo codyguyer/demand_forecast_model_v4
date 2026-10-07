@@ -190,14 +190,13 @@ def classify_transition_row(change: ScheduledChange, t: Transition, row, applied
     """
     status, rel, weight, start, notes = (row + (None,) * 5)[:5]
     status = str(status or "").strip().lower()
-    ours = marker(change) in str(notes or "")
     try:
         weight_ok = abs(float(weight) - float(t.blend_weight)) < 1e-9
     except (TypeError, ValueError):
         weight_ok = False
     if str(rel or "").strip().lower() != t.relationship_type or not weight_ok or start not in (None, ""):
         return "mismatch"
-    if status == "blending" or (status == "graduated" and (applied or ours)):
+    if status == "blending" or (status == "graduated" and applied):
         return "ok"
     return "held"
 
@@ -251,12 +250,13 @@ def apply_db(conn, change: ScheduledChange, *, rehearse: bool = False) -> List[s
                 f"{change.change_id}: {HISTORY_VIEW} is missing; archiving would erase the archived products' "
                 "historical forecasts from the accuracy reports. Apply migration 20261007_forecast_upload_history_view.sql.")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
+        already = application_record(cur, change) is not None   # read under the xact lock
         for t in change.transitions:
             existing = [tuple(r) for r in _fetch(cur, _TRANSITION_SELECT, *t.key)]
             if len(existing) > 1:
                 raise ScheduledChangeError(f"{change.change_id}: duplicate transition rows for {t.key}")
             if existing:
-                verdict = classify_transition_row(change, t, existing[0])
+                verdict = classify_transition_row(change, t, existing[0], applied=already)
                 if verdict != "ok":
                     raise ScheduledChangeError(
                         f"{change.change_id}: transition {t.key} already exists but is {verdict} "
@@ -545,6 +545,13 @@ class _FileLock:
         self.path.unlink(missing_ok=True)
 
 
+def due_changes(base: Path, *, config_path: Optional[Path] = None,
+                today: Optional[date] = None) -> List[ScheduledChange]:
+    """Changes whose effective date has arrived (America/New_York). Pure config read: no DB, no files."""
+    today = today or today_eastern()
+    return [ch for ch in load_changes(config_path or base / DEFAULT_CONFIG) if ch.is_due(today)]
+
+
 def catalog_reload_guard(conn, base: Path, *, config_path: Optional[Path] = None,
                          today: Optional[date] = None) -> set:
     """(group_key, bu) pairs a catalog loader must keep ARCHIVED, from DURABLE application state.
@@ -555,16 +562,18 @@ def catalog_reload_guard(conn, base: Path, *, config_path: Optional[Path] = None
       neither archive by date alone nor run ahead of the validated change;
     * change not due: nothing.
     """
-    today = today or today_eastern()
+    due = due_changes(base, config_path=config_path, today=today)
     out = set()
+    if not due:
+        return out                             # future changes are never read or enforced
     own = hasattr(conn, "cursor")          # a connection (own cursor) or a caller's cursor
     cur = conn.cursor() if own else conn
     try:
-        for ch in load_changes(config_path or base / DEFAULT_CONFIG):
+        for ch in due:
             rec = application_record(cur, ch)
             if rec is not None:
                 out |= {(normalize_code(g), normalize_code(b)) for g, b in ch.archive}
-            elif ch.is_due(today):
+            else:
                 raise ScheduledChangeError(
                     f"scheduled change {ch.change_id} is due but not applied; a catalog reload now could "
                     "archive or reactivate its products outside the validated change. Run the production "
@@ -575,12 +584,19 @@ def catalog_reload_guard(conn, base: Path, *, config_path: Optional[Path] = None
     return out
 
 
-def applied_signature(conn, base: Path, *, config_path: Optional[Path] = None) -> List[dict]:
-    """Immutable identity of every APPLIED change: what a run's phase 1 captures and phases 2/3 compare."""
+def applied_signature(conn, base: Path, *, config_path: Optional[Path] = None,
+                      today: Optional[date] = None) -> List[dict]:
+    """Immutable identity of every APPLIED (due) change: what a run's phase 1 captures and phases 2/3
+    compare. ``conn`` may be a zero-arg factory; it is only called when a change is due."""
+    due = due_changes(base, config_path=config_path, today=today)
+    if not due:
+        return []
+    if not hasattr(conn, "cursor"):
+        conn = conn()
     out = []
     cur = conn.cursor()
     try:
-        for ch in load_changes(config_path or base / DEFAULT_CONFIG):
+        for ch in due:
             rec = application_record(cur, ch)
             if rec is not None:
                 out.append({"change_id": ch.change_id, "load_batch_id": rec["load_batch_id"],
@@ -615,6 +631,9 @@ def run_scheduled_changes(
     reports: List[ChangeReport] = []
     if not changes:
         return reports
+    if mode != "rehearse" and not any(ch.is_due(today) for ch in changes):
+        # nothing due: no connection, no lock, no DB or file reads (a pre-cutover run is unaffected)
+        return [ChangeReport(ch.change_id, ch.effective_on.isoformat(), False, False, False) for ch in changes]
     fb = Path(file_base) if file_base else base
     lock = _FileLock(fb / LOCK_FILE) if mode != "check" else None
     conn = conn_factory()
