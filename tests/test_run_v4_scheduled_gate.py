@@ -106,7 +106,7 @@ class RunPhaseTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def _main(self, argv, gate_rc=0):
+    def _main(self, argv, gate_rc=0, engine_rc=0):
         calls = []
 
         def fake_run_stage(cmd, workflow, dry_run):
@@ -114,6 +114,8 @@ class RunPhaseTests(unittest.TestCase):
             if "--state-json" in cmd:
                 Path(cmd[cmd.index("--state-json") + 1]).write_text(json.dumps(SIG_A), encoding="utf-8")
                 return ops_lib.ProcResult(gate_rc, [], None, 0.1)
+            if workflow.endswith("_engine"):
+                return ops_lib.ProcResult(engine_rc, [], None, 0.1)
             return ops_lib.ProcResult(0, [], None, 0.1)
 
         for suffix in ("_run_order_selector", "_run_multi_sku_engine", "_run_forecasts"):
@@ -161,7 +163,8 @@ class RunPhaseTests(unittest.TestCase):
     def test_failed_normal_phase2_retry_does_not_clear_taint(self):
         self._prod_phase1_record()
         self._main(["--mode", "phase2", "--run-id", "RUN_T", "--as-of-month", "2026-09"])
-        self._main(["--mode", "phase2", "--run-id", "RUN_T"])          # retry (engine outcome irrelevant)
+        rc_retry, _ = self._main(["--mode", "phase2", "--run-id", "RUN_T"], engine_rc=1)   # retry fails
+        self.assertNotEqual(rc_retry, 0)
         rc3, calls = self._main(["--mode", "phase3", "--run-id", "RUN_T", "--forecast-target-table", "prod"])
         self.assertNotEqual(rc3, 0)
         self.assertFalse(any("--target-table" in c for c in calls))
