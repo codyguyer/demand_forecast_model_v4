@@ -83,6 +83,11 @@ def parse_args() -> argparse.Namespace:
         help="Skip pre-refresh Essbase workbook refresh step.",
     )
     ap.add_argument(
+        "--skip-catalog-sync",
+        action="store_true",
+        help="Skip publishing product_catalog_master.xlsx to dim_product_bu_attributes (input_catalog_sync).",
+    )
+    ap.add_argument(
         "--skip-coverage-screen",
         action="store_true",
         help="Skip the Essbase coverage pre-screen (input_coverage_screen) and the post-load SQL roster check (input_coverage_sql).",
@@ -696,6 +701,15 @@ def main() -> int:
     def _refresh_fva() -> None:
         _run(_build_fva_refresh_cmd(sql_args))
 
+    def _catalog_sync() -> None:
+        # Publish the prod catalog sheet to dim_product_bu_attributes, the official catalog
+        # other teams read. Same rule as scheduled_changes: only a PRODUCTION-target run
+        # writes; a test-target run prints the plan. Never deletes.
+        cmd = [sys.executable, "-m", "scripts.sql.sync_product_catalog_to_sql"]
+        if args.forecast_target_table == "prod":
+            cmd.append("--apply")
+        _run(cmd)
+
     def _refresh_essbase() -> None:
         _run(_build_essbase_refresh_cmd())
 
@@ -935,6 +949,8 @@ def main() -> int:
             _run_stage(args, run_id, "input_coverage_screen", _coverage_screen, subset_key_count=subset_count)
             stage_run_dirs["input_coverage_screen"] = BASE / "outputs" / f"{run_id}_input_coverage_screen"
         if not args.skip_input_refresh:
+            if not args.skip_catalog_sync and args.data_source in {"sql", "auto"}:
+                _run_stage(args, run_id, "input_catalog_sync", _catalog_sync, subset_key_count=subset_count)
             if not args.skip_actuals_refresh:
                 t0 = time.time()
                 _run_stage(args, run_id, "input_refresh_actuals", _refresh_actuals, subset_key_count=subset_count)

@@ -290,7 +290,7 @@ def main() -> int:
             "codes (added_codes) to the matching catalog row's sku_list. Edit "
             f"{catalog_path.name} accordingly, then rerun:\n"
             "  python -m scripts.ingest.build_actuals_bookings_from_raw --skip-refresh\n"
-            "  python scripts/sql/load_product_catalog_bu_to_sql.py\n"
+            "  python -m scripts.sql.sync_product_catalog_to_sql --apply\n"
             "and a fresh forecast pipeline pass."
         )
     return 0

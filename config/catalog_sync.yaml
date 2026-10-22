@@ -1,0 +1,35 @@
+# Catalog sync: data/raw/product_catalog_master.xlsx -> dbo.dim_product_bu_attributes
+# (scripts/sql/sync_product_catalog_to_sql.py; runs in /v4-inputs and /v4-full).
+#
+# The ODS table is the OFFICIAL catalog other teams read (IT's Essbase -> ODS job, 2026-10).
+# The prod sheet stays the place we edit; the sync publishes it. It never deletes.
+
+# The ONE checkout allowed to --apply. v4_dev, worktrees and teammate replicas (C:\SalesOps)
+# all point at the same table, so anything else only checks. Moving the repo = edit this.
+authorized_publisher: 'C:\Users\cguyer\OneDrive - Midmark Corporation\Documents\Sales Ops\Demand Planning Projects\Forecast Modeling\demand_forecast_model_v4'
+
+# Retired from reporting scope (the old load_product_catalog_bu_to_sql.py dropped it too).
+excluded_group_keys: [CHRG-SVC371]
+
+# Marketing-only aliases. Marketing still forecasts these 9 Dental products under the
+# legacy item codes, and FVA (build_fva_monthly.load_catalog_maps) finds those rows only
+# through dim_product_bu_attributes.sku_list. The sheet leaves the codes OUT on purpose:
+# the actuals ingest would double-count them next to the transition blend. So ODS keeps
+# them (sheet tokens + these tokens) and the Essbase ingest must exclude them.
+# Cody, 2026-10-22.
+preserve_ods_tokens:
+  - {group_key: "Asepsis 21 - Rear Delivery", bu: D200, tokens: [ITEM_153720-001]}
+  - {group_key: "Asepsis 21 Dr Cart", bu: D200, tokens: [ITEM_153740-002]}
+  - {group_key: "Asepsis 21 Hygienist's Cart", bu: D200, tokens: [ITEM_153740-004]}
+  - {group_key: "Asepsis 21 LR Duo Cart", bu: D200, tokens: [ITEM_153740-003]}
+  - {group_key: "Cabinet Mounted LED Light", bu: D200, tokens: [ITEM_cbml-l]}
+  - {group_key: "Ceiling Mounted LED Light", bu: D200, tokens: [ITEM_ceml-l]}
+  - {group_key: "Chair Mounted LED Light", bu: D200, tokens: [ITEM_153915-002]}
+  - {group_key: "Track Mounted LED", bu: D200, tokens: [ITEM_trml-l]}
+  - {group_key: "Wall Mounted LED Light", bu: D200, tokens: [ITEM_waml-l]}
+
+# A normal month changes a handful of rows. Anything bigger is more likely a mangled or
+# stale sheet than a real catalog change, so --apply refuses unless --allow-large.
+brake:
+  max_changes: 25        # updates + inserts
+  min_key_overlap: 0.9   # share of ODS (product, BU) pairs that must also be in the sheet

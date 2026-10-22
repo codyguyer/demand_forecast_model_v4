@@ -89,7 +89,7 @@ targets:
       unmapped_members_with_value: {severity: warn}
 
   forecasts:
-    description: Marketing Fcst_Only input by member x month x FY (values only in the current FY)
+    description: Marketing Fcst_Only input by member x month x FY (FY22 onward, same window as budget)
     workbook: data/raw/essbase/Forecasts_raw_data.xlsx
     layout: row_grid
     default: true
@@ -99,11 +99,12 @@ targets:
       - {name: "Essbase_raw_data_qty (Division)", skiprows: 4, measure: quantity}
       - {name: Essbase_raw_data_dollars, skiprows: 4, measure: dollars}
     roster: {source: catalog}
-    fy_rule: {kind: current_fy_only, next_fy_from_month: 10}
+    # Same window as budget: the grid holds FY22 onward for every member, and the
+    # ODS Essbase job pulls the same years, so a missing past FY is a real gap.
+    fy_rule: {kind: last_n_fy, n: 5, next_fy_from_month: 10}
     checks:
       member_present: {severity: fail}
-      # most members carry only the current FY; past-FY gaps are informational.
-      fy_complete: {severity: warn, fys: required}
+      fy_complete: {severity: fail, fys: required}
       value_presence: {severity: fail, scope: current_fy, min_nonzero_rows: 1}
       duplicate_member_rows: {severity: fail}
       unmapped_members_with_value: {severity: warn}

@@ -73,6 +73,9 @@ def _args(**overrides) -> Namespace:
         # below switch it on.
         "skip_closed_opps_check": True,
         "closed_opps_policy": "fail",
+        # input_catalog_sync (2026-10-22) sits before actuals; the stage-order tests
+        # above predate it, so it is off by default and TestCatalogSyncStage switches it on.
+        "skip_catalog_sync": True,
         "skip_spike_screen": False,
         "spike_policy": "hold",
         "spike_watchlist": None,
@@ -577,6 +580,46 @@ class TestFvaRefreshStage(unittest.TestCase):
     def test_skip_actuals_refresh_also_skips_fva(self) -> None:
         stages = self._stages(skip_fva_refresh=False, skip_actuals_refresh=True)
         self.assertNotIn("input_refresh_fva", stages)
+
+
+class TestCatalogSyncStage(TestRunFullPipelineSqlRefreshOrchestration):
+    """input_catalog_sync publishes the catalog sheet before actuals; only a prod target writes."""
+
+    def _sync(self, **overrides):
+        stage_calls, commands = self._run_main_with_fakes(_args(skip_catalog_sync=False, **overrides))
+        sync = [c for c in commands if "scripts.sql.sync_product_catalog_to_sql" in " ".join(c)]
+        return stage_calls, sync
+
+    def test_runs_before_actuals_and_after_coverage_screen(self) -> None:
+        stages, sync = self._sync()
+        self.assertEqual(stages.index("input_catalog_sync"), stages.index("input_coverage_screen") + 1)
+        self.assertLess(stages.index("input_catalog_sync"), stages.index("input_refresh_actuals"))
+        self.assertEqual(len(sync), 1)
+
+    def test_test_target_only_checks(self) -> None:
+        _, sync = self._sync(forecast_target_table="test")
+        self.assertNotIn("--apply", sync[0])
+
+    def test_prod_target_applies(self) -> None:
+        _, sync = self._sync(forecast_target_table="prod")
+        self.assertIn("--apply", sync[0])
+
+    def test_skip_flag_and_skip_input_refresh_both_skip_it(self) -> None:
+        for overrides in ({"skip_catalog_sync": True}, {"skip_input_refresh": True}):
+            stage_calls, commands = self._run_main_with_fakes(_args(**{"skip_catalog_sync": False, **overrides}))
+            self.assertNotIn("input_catalog_sync", stage_calls)
+            self.assertFalse([c for c in commands if "sync_product_catalog_to_sql" in " ".join(c)])
+
+    def test_failure_stops_before_actuals(self) -> None:
+        ran: list[str] = []
+
+        def fail_sync(cmd):
+            ran.append(" ".join(cmd))
+            if "scripts.sql.sync_product_catalog_to_sql" in ran[-1]:
+                raise subprocess.CalledProcessError(2, cmd)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self._run_main_with_fakes(_args(skip_catalog_sync=False), run_side_effect=fail_sync)
+        self.assertFalse(any("load_actuals_only_to_sql" in c or "build_actuals_bookings_from_raw" in c for c in ran))
 
 
 class TestUploadExportCommand(unittest.TestCase):

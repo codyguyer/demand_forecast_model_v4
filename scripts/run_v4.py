@@ -234,6 +234,8 @@ def _run_full(args: argparse.Namespace, passthrough: List[str]) -> int:
     forwarded = list(passthrough)
     if args.skip_coverage and "--skip-coverage-screen" not in forwarded:
         forwarded.append("--skip-coverage-screen")
+    if args.skip_catalog_sync and "--skip-catalog-sync" not in forwarded:
+        forwarded.append("--skip-catalog-sync")
     if "--coverage-policy" not in forwarded and not any(t.startswith("--coverage-policy=") for t in forwarded):
         forwarded += ["--coverage-policy", args.coverage_policy]
     cmd = _py("scripts/run_full_pipeline_sql.py", *forwarded)
@@ -357,6 +359,11 @@ def _run_inputs(args: argparse.Namespace) -> int:
         # stops here, before any SQL load (stop-on-first-fail below).
         stages.append(("coverage", _py("-m", "scripts.preflight.check_essbase_coverage",
                                        "--phase", "pre_load", "--policy", args.coverage_policy)))
+    if not args.skip_catalog_sync:
+        # Publish the prod catalog sheet to dim_product_bu_attributes (the official catalog
+        # other teams read) before anything maps products. Scoped, never deletes; refuses
+        # while a scheduled change is due but unapplied.
+        stages.append(("catalog_sync", _py("-m", "scripts.sql.sync_product_catalog_to_sql", "--apply")))
     actuals = _py("-m", "scripts.sql.load_actuals_only_to_sql", "--mode", args.actuals_mode, *sql_args)
     if args.actuals_as_of_date:
         actuals += ["--as-of-date", args.actuals_as_of_date]
@@ -582,6 +589,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--coverage-policy", choices=["warn", "fail"], default="warn",
                    help="inputs/full: coverage screen policy; 'fail' blocks before any SQL load on a failing check (forwarded to the pipeline in full mode).")
     p.add_argument("--skip-salesforce", action="store_true", help="inputs: skip the Salesforce refresh stage.")
+    p.add_argument("--skip-catalog-sync", action="store_true",
+                   help="inputs/full: skip publishing product_catalog_master.xlsx to dim_product_bu_attributes.")
     p.add_argument("--skip-fva", action="store_true",
                    help="inputs: skip the FVA grading stage (fact_forecast_fva_monthly for the last closed month).")
     p.add_argument("--fva-months",

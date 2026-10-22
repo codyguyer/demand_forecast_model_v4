@@ -98,8 +98,18 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+RETIRED = (
+    "load_product_catalog_bu_to_sql.py is RETIRED (2026-10-22): it deletes and reloads the whole table, "
+    "which would undo applied scheduled archives and the marketing-only sku_list aliases. "
+    "dim_product_bu_attributes is now published by: python -m scripts.sql.sync_product_catalog_to_sql "
+    "[--apply]  (runs inside /v4-inputs and /v4-full)."
+)
+
+
 def main() -> int:
-    args = parse_args()
+    print(RETIRED, file=sys.stderr)
+    return 2
+    args = parse_args()  # noqa: F841 -- unreachable; kept for reference only
     path = Path(args.catalog_file).resolve()
     if not path.exists():
         raise FileNotFoundError(f"Catalog file not found: {path}")
