@@ -340,3 +340,38 @@ class TestDollarModeGrading(unittest.TestCase):
     def test_measure_for_defaults_to_units(self):
         self.assertEqual(fva.measure_for(("X", "D100"), {}), "units")
         self.assertEqual(fva.measure_for(("X", "D100"), {("X", "D100"): "dollars"}), "dollars")
+
+
+class _RowsCursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, *args):
+        pass
+
+    def fetchall(self):
+        return list(self.rows)
+
+
+class TestLocationDuplicates(unittest.TestCase):
+    ALIAS = {("ITEM_CMWS", "D300"): "CMWS"}
+    CANON: dict = {}
+
+    def test_vet_member_under_loc_and_total_counted_once(self):
+        cur = _RowsCursor([("ITEM_CMWS", "D300", "LOC1080", 10.5), ("ITEM_CMWS", "D300", "Location", 10.5)])
+        qty, cov = fva.fetch_marketing_map(cur, date(2026, 9, 1), date(2026, 8, 1), self.ALIAS, self.CANON)
+        self.assertEqual(qty[("CMWS", "D300")], 10.5)
+        self.assertEqual(cov["mapped_rows"], 1)
+        dollars = fva.fetch_marketing_dollars_map(cur, date(2026, 9, 1), date(2026, 8, 1), self.ALIAS, self.CANON)
+        self.assertEqual(dollars[("CMWS", "D300")], 10.5)
+
+    def test_loc_only_member_kept(self):
+        rows = [("ITEM_CMWS", "D300", "LOC1080", 4.0)]
+        self.assertEqual(fva.drop_location_child_duplicates(rows), rows)
+
+    def test_casework_location_split_untouched(self):
+        rows = [("TOTAL CASEWORK", "D200", "LOC1020", 1.0), ("TOTAL CASEWORK", "D200", "LOC1080", 2.0),
+                ("TOTAL CASEWORK", "D200", "Location", 3.0)]
+        self.assertEqual(fva.drop_location_child_duplicates(rows), rows)
+        dollars = fva.fetch_marketing_dollars_map(_RowsCursor(rows), date(2026, 9, 1), date(2026, 8, 1), {}, self.CANON)
+        self.assertEqual(dollars, {("ARTIZAN CASEWORK", "D200"): 1.0, ("SYNTHESIS CASEWORK", "D200"): 2.0})

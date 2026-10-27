@@ -499,6 +499,29 @@ def build_stats_map(
     return result
 
 
+def drop_location_child_duplicates(rows: list[tuple]) -> list[tuple]:
+    """Keep only the "Location" total row when a member is also forecast under a Loc child.
+
+    ``rows`` are ``(product_code_raw, bu_code, location_code, value)`` for ONE target
+    month and snapshot. A few Vet members (ITEM_CMWS, ITEM_CMDT-60, ...) carry the
+    same forecast under both LOC1080 and the "Location" total; summing both doubled
+    their marketing forecast. D200 TOTAL CASEWORK is exempt: its LOC1020/LOC1080 rows
+    are distinct products and a "Location" casework row would not map.
+    """
+    def key(r):
+        return normalize_code(r[0]), normalize_bu(r[1])
+
+    has_total = {key(r) for r in rows if normalize_code(r[2]) == "LOCATION"}
+    kept = []
+    for r in rows:
+        raw, bu = key(r)
+        if (raw, bu) in has_total and normalize_code(r[2]) != "LOCATION" \
+                and not (bu == "D200" and raw == "TOTAL CASEWORK"):
+            continue
+        kept.append(r)
+    return kept
+
+
 def fetch_marketing_map(
     cur,
     target_month: date,
@@ -523,7 +546,7 @@ def fetch_marketing_map(
     marketing: dict[tuple[str, str], float] = {}
     mapped = 0
     unmapped = 0
-    for raw_code, bu_code, location_code, quantity in cur.fetchall():
+    for raw_code, bu_code, location_code, quantity in drop_location_child_duplicates(cur.fetchall()):
         raw = normalize_code(raw_code)
         bu = normalize_bu(bu_code)
         location = normalize_code(location_code)
@@ -607,7 +630,7 @@ def fetch_marketing_dollars_map(
         snapshot_month,
     )
     out: dict[tuple[str, str], float] = {}
-    for raw_code, bu_code, location_code, dollars in cur.fetchall():
+    for raw_code, bu_code, location_code, dollars in drop_location_child_duplicates(cur.fetchall()):
         raw = normalize_code(raw_code)
         bu = normalize_bu(bu_code)
         location = normalize_code(location_code)
