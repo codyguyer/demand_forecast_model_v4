@@ -162,11 +162,19 @@ def build_reverse_reference(reference: Dict[str, Dict[str, str]]) -> Dict[str, t
     return reverse
 
 
+# Closed opportunities carry no BU column; the Record Type is the BU (1:1 with the
+# per-BU export the row came from: Medical/Dental/Animal Health).
+RECORD_TYPE_BU = {"medical": "D100", "dental": "D200", "animal health": "D300"}
+
+
 def attach_group_keys_closed(
     df: pd.DataFrame,
     reverse_reference: Dict[str, tuple[str, str] | None],
+    reference: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> pd.DataFrame:
     def lookup(row: pd.Series) -> tuple[str, str] | None:
+        record_type = row.get("Opportunity Record Type")
+        bu = RECORD_TYPE_BU.get(str(record_type).strip().lower()) if isinstance(record_type, str) else None
         for col in ("Product Code", "Product Family", "Product Sub Family", "Product Category"):
             val = row.get(col)
             key = normalise(val)
@@ -175,6 +183,12 @@ def attach_group_keys_closed(
             match = reverse_reference.get(key)
             if match:
                 return match
+            # A code mapped in more than one BU is ambiguous by code alone; resolve it
+            # with the opportunity's own BU instead of dropping the line.
+            if match is None and key in reverse_reference and bu and reference:
+                group_key = reference.get(bu, {}).get(key)
+                if group_key:
+                    return (bu, group_key)
         return None
 
     matches = df.apply(lookup, axis=1)
@@ -270,7 +284,7 @@ def _prepare_closed_features(df: pd.DataFrame, reference: Dict[str, Dict[str, st
         )
     df = df[df["Stage"].isin([CLOSED_WON_STAGE, CLOSED_LOST_STAGE])].copy()
     reverse_reference = build_reverse_reference(reference)
-    df = attach_group_keys_closed(df, reverse_reference)
+    df = attach_group_keys_closed(df, reverse_reference, reference)
     df = df.dropna(subset=["group_key", "BU"])
     df["Created Date"] = pd.to_datetime(df.get("Created Date"), errors="coerce")
     df["Close Date"] = pd.to_datetime(df.get("Close Date"), errors="coerce")
