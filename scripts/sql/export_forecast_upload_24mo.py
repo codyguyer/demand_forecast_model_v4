@@ -1,9 +1,10 @@
 """Export dbo.vw_forecast_upload_24mo to Stats_Model_Forecast_24mo.xlsx (the 0+12 planning file source).
 
-The 2027 0+12 planning workbooks read this file through a Power Query
-(``Excel.Workbook(File.Contents("X:\\S&OP\\2027\\Support Files\\Stats_Model_Forecast_24mo.xlsx"))``,
-sheet ``vw_forecast_upload_24mo``, headers promoted) and XLOOKUP the Excel table
-``vw_forecast_upload_24mo`` on ``product_bu_forecast_month`` (``"prod|bu|Mon YY"``).
+The 2027 0+12 planning workbooks link straight to the SharePoint ``<year>\\Support Files`` copy of
+this file (external references, like the current-year sheets to Stats_Model_Forecast.xlsx):
+``XLOOKUP("prod|bu|Mon YY", '[Stats_Model_Forecast_24mo.xlsx]vw_forecast_upload_24mo'!$A:$A, ...!$H:$H)``,
+with $AF prior, $AE caption and $AD transition label -- see LINKED_COLUMN_LETTERS. Excel updates
+those values when a sheet's links are updated on open; there is no query to refresh.
 
 The 24-month forecast itself comes from a planning run:
     python -u scripts/run_full_pipeline_sql.py --forecast-target-table test --forecast-horizon 24 ...
@@ -65,6 +66,28 @@ VIEW_COLUMNS: tuple[str, ...] = (
     "horizon_months_ahead", "recommended_model", "source_file", "source_row_number",
     "load_batch_id", "load_dtm", "transition_label", "forecast_confidence_note",
 )
+
+# The 0+12 sheets link to this workbook by sheet + column LETTER, so these positions are a contract
+# (like PLANNING_LINK_COLUMNS for Stats_Model_Forecast.xlsx). Checked before anything is written.
+LINKED_COLUMN_LETTERS: dict[str, str] = {
+    "A": "product_bu_forecast_month",
+    "H": "forecast_value",
+    "AD": "transition_label",
+    "AE": "forecast_confidence_note",
+    "AF": PRIOR_COLUMN,
+}
+
+
+def assert_linked_columns(columns) -> None:
+    from openpyxl.utils import column_index_from_string
+
+    cols = [str(c) for c in columns]
+    for letter, name in LINKED_COLUMN_LETTERS.items():
+        idx = column_index_from_string(letter) - 1
+        found = cols[idx] if idx < len(cols) else None
+        if found != name:
+            raise SystemExit(f"column {letter} must be {name!r} (the 0+12 sheets link to it), found {found!r}")
+
 
 # fact_forecast_monthly_24mo has the prod/test columns minus training_history_*.
 COPY_COLUMNS: tuple[str, ...] = (
@@ -227,6 +250,7 @@ def write_workbook(df: pd.DataFrame, xlsx_path: Path) -> Path:
 
     if not xlsx_path.parent.is_dir():
         raise FileNotFoundError(f"Folder does not exist: {xlsx_path.parent} (refusing to create it).")
+    assert_linked_columns(df.columns)
     columns = [str(c) for c in df.columns]
     date_formats = {
         idx: (DATE_ONLY_FORMAT if _is_date_only(df[col]) else DATETIME_FORMAT)
