@@ -726,6 +726,25 @@ python -m scripts.sql.export_forecast_upload_csv --publish-xlsx "<path>\Stats_Mo
 - Layout contract enforced before overwrite: sheet `Forecast_Data`, Excel Table `vw_forecast_upload_monthly`, first 32 columns in `PLANNING_LINK_COLUMNS` order (drift raises), extra view columns appended after AF, real datetimes for date columns.
 - Safety: tmp + `os.replace` (OneDrive does not sync `*.tmp`), rolling backup `data/processed/Stats_Model_Forecast.prev.xlsx`, 3 retries then a clear "close it in Excel" failure, never creates the sync folder. Tests: `tests/test_export_forecast_upload_csv.py`.
 
+## 24-month planning run (Stats_Model_Forecast_24mo.xlsx for the next year's 0+12 sheets)
+Until the monthly 12-month publish reaches December of the plan year (the January run), the next year's 0+12 planning sheets read `X:\S&OP\<year>\Support Files\Stats_Model_Forecast_24mo.xlsx` (Power Query + table `vw_forecast_upload_24mo`, key `prod|bu|Mon YY`). Regenerate it with production model logic but a 24-month horizon, never touching `fact_forecast_monthly` or `Stats_Model_Forecast.xlsx`:
+```bash
+# 1) Stages 1-3 on the TEST target (a non-12 horizon is refused for --forecast-target-table prod).
+#    run_id must be <= 20 characters (dim_forecast_run.run_id is varchar(20)).
+python -u scripts/run_full_pipeline_sql.py --forecast-target-table test --forecast-horizon 24 \
+    --run-id RUN_YYYYMMDD_PLAN24 --skip-input-refresh --skip-catalog-sync --skip-fva-refresh --skip-upload-csv-export
+# 2) Copy the run into fact_forecast_monthly_24mo (read by vw_forecast_upload_24mo) and write the workbook(s).
+python -m scripts.sql.export_forecast_upload_24mo --load-run-id RUN_YYYYMMDD_PLAN24 --fill-no-history \
+    --out "X:\S&OP\<year>\Support Files\Stats_Model_Forecast_24mo.xlsx" \
+    --also-out "<SharePoint>\S&OP Demand Planning - Documents\<year>\Support Files\Stats_Model_Forecast_24mo.xlsx"
+```
+- The planning sheets do NOT refresh their `vw_forecast_upload_24mo` query on open: after writing the file, refresh every 0+12 sheet (Data > Refresh All, or Excel COM opening each with its BU password to modify, see DPC `.local/workbook_passwords.json`) and re-check the cells.
+- `--forecast-horizon N` (1-36, default 12) on `run_forecasts` carries the horizon into every spawned worker. Horizons past the production horizon (h13+) reuse each SKU's longest-horizon blend weights; falling back to the all-horizon mix stepped the level at h13. Inside h1-12 a short holdout window keeps the legacy overall-weight fallback, so production output is unchanged (`tests/test_run_forecasts_horizon.py`).
+- The workbook keeps the view's 31 columns in query order, then `prior_forecast_value` (the previous file's value for the same key; the sheets' Previous Month Forecast row). `forecast_confidence_note` is taken from the monthly upload view (trailing-3-month WAPE wording). `--fill-no-history` adds labelled 0 rows (`model_type = NO_HISTORY`) for active catalog products with zero lifetime sales; products with history that failed to forecast are NOT filled, so their sheets still show CHECK.
+- Lookup keys must be unique ignoring case (XLOOKUP is case-insensitive); the exporter refuses duplicates. Earlier runs stay in `fact_forecast_monthly_24mo` (rollback = `DELETE ... WHERE run_id = '<new run>'` and re-export); previous workbooks are copied to `data/processed/stats_model_24mo_backups/`.
+- Validate before export: months 1-12 vs the latest prod run, `python -m scripts.preflight.check_forecast_spikes --run-id <id> --forecast-table test --policy warn --hold-file <scratch>` (never the prod hold file), and the h12->h13 step.
+- First used 2026-10-28 (`RUN_20261028_PLAN24`): 264 products, Oct 2026 - Sep 2028, months 1-12 within 1% of the 10/5 prod run for 231/264 products.
+
 ## Notes
 - Exogenous candidates include lagged Salesforce signals (`New_Opportunities`, `Open_Opportunities`, `Bookings`, `Median_Months_Since_Last_Activity`, `Open_Not_Modified_90_Days`, `Pct_Open_Not_Modified_90_Days`, `Early_to_Late_Ratio`); lag logic is explicitly defined in each script.
 - Rolling-origin CV and holdout windows are configured at the top of the scripts; adjust there for different horizons or minimum history.

@@ -274,6 +274,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     ap.add_argument(
+        "--forecast-horizon",
+        type=int,
+        default=12,
+        help=(
+            "Stage-3 months forecast per SKU (passed to run_forecasts). Production is always 12; "
+            "a longer horizon (e.g. 24 for the 0+12 planning file) requires --forecast-target-table test."
+        ),
+    )
+    ap.add_argument(
         "--skip-upload-csv-export",
         action="store_true",
         help=(
@@ -298,7 +307,10 @@ def parse_args() -> argparse.Namespace:
             "(default: .local/forecast_publish.json 'stats_model_forecast_xlsx')."
         ),
     )
-    return ap.parse_args()
+    args = ap.parse_args()
+    if args.forecast_horizon != 12 and args.forecast_target_table == "prod":
+        ap.error("--forecast-horizon other than 12 is for planning runs only; pass --forecast-target-table test")
+    return args
 
 
 def _campaign_stage_flags(model_config: str, stage: str) -> list[str]:
@@ -882,6 +894,8 @@ def main() -> int:
         if args.max_workers is not None:
             cmd_fc += ["--max-workers", str(args.max_workers)]
         cmd_fc += _campaign_stage_flags(args.model_config, "run_forecasts")
+        if args.forecast_horizon != 12:
+            cmd_fc += ["--forecast-horizon", str(args.forecast_horizon)]
         _run(cmd_fc)
         forecast_run_dir = _latest_stage_run_dir("run_forecasts")
         stage_run_dirs["run_forecasts"] = forecast_run_dir

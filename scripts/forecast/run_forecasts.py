@@ -150,7 +150,12 @@ COL_OPEN_NOT_MODIFIED_90_DAYS = "Open_Not_Modified_90_Days"
 COL_PCT_OPEN_NOT_MODIFIED_90_DAYS = "Pct_Open_Not_Modified_90_Days"
 COL_EARLY_TO_LATE_RATIO = "Early_to_Late_Ratio"
 
-FORECAST_HORIZON = 12
+FORECAST_HORIZON_DEFAULT = 12
+FORECAST_HORIZON_MAX = 36
+# Months forecast per SKU. Production always runs the default; --forecast-horizon overrides it for
+# long-range planning runs (e.g. the 24-month 0+12 planning file). Spawned workers re-import this
+# module, so the value travels in each task dict and is re-applied by _apply_forecast_horizon.
+FORECAST_HORIZON = FORECAST_HORIZON_DEFAULT
 FORECAST_FLOOR = 0.0
 ETS_MAX_SCALE_MULTIPLIER = 20.0
 ETS_STABILITY_EPS = 1e-6
@@ -363,7 +368,27 @@ def _parse_args() -> argparse.Namespace:
             "(same-calendar-month trailing actuals, else trailing-12 mean). 0 = off."
         ),
     )
+    parser.add_argument(
+        "--forecast-horizon",
+        type=int,
+        default=FORECAST_HORIZON_DEFAULT,
+        help=(
+            f"Months to forecast per SKU (1-{FORECAST_HORIZON_MAX}, default {FORECAST_HORIZON_DEFAULT}). "
+            "Horizons past the holdout window reuse the SKU's longest-horizon blend weights. "
+            "Production runs use the default; longer horizons are for planning runs loaded to a non-prod table."
+        ),
+    )
     return parser.parse_args()
+
+
+def _apply_forecast_horizon(value) -> int:
+    """Validate and set the module-level FORECAST_HORIZON; returns the value in effect."""
+    global FORECAST_HORIZON
+    horizon = FORECAST_HORIZON_DEFAULT if value is None else int(value)
+    if not 1 <= horizon <= FORECAST_HORIZON_MAX:
+        raise ValueError(f"--forecast-horizon must be between 1 and {FORECAST_HORIZON_MAX}, got {horizon}")
+    FORECAST_HORIZON = horizon
+    return horizon
 
 
 # ===========================
@@ -3442,9 +3467,17 @@ def _build_blended_softmax_forecast(
         families = sorted(fc_ok["family"].unique())
         vetoed_families = {}
     legacy_bounds = _blend_forecast_bounds(y_history)
+    last_holdout_horizon = max(weights_by_horizon) if weights_by_horizon else None
     for horizon in horizons:
         weights = weights_by_horizon.get(horizon)
         source = "holdout_horizon"
+        if (not weights and last_holdout_horizon is not None
+                and horizon > max(last_holdout_horizon, FORECAST_HORIZON_DEFAULT)):
+            # Only past the production horizon (--forecast-horizon > 12): keep the longest-horizon weights
+            # so the blend does not jump to the all-horizon mix at h13 and step the forecast level. Inside
+            # h1-12 a short holdout window keeps the legacy overall-weight fallback (production unchanged).
+            weights = weights_by_horizon[last_holdout_horizon]
+            source = "holdout_last_horizon"
         if not weights:
             weights = overall_weights
             source = "holdout_overall"
@@ -3661,6 +3694,7 @@ def _training_history_source(
 
 
 def _run_sku_forecast_task(task: dict) -> dict:
+    _apply_forecast_horizon(task.get("forecast_horizon", FORECAST_HORIZON_DEFAULT))
     prod = task["prod"]
     div = task["div"]
     idx = task["idx"]
@@ -3908,6 +3942,9 @@ def main():
     # Tolerate hand-built Namespaces (tests, callers) that predate these flags.
     args.input_model_run_id = getattr(args, "input_model_run_id", None)
     args.as_of_month = getattr(args, "as_of_month", None)
+    forecast_horizon = _apply_forecast_horizon(getattr(args, "forecast_horizon", FORECAST_HORIZON_DEFAULT))
+    if forecast_horizon != FORECAST_HORIZON_DEFAULT:
+        print(f"Forecast horizon override: {forecast_horizon} months (default {FORECAST_HORIZON_DEFAULT}).")
     blend_config = {
         "tau": float(getattr(args, "blend_tau", BLEND_SOFTMAX_TAU) or BLEND_SOFTMAX_TAU),
         "weight_mode": str(getattr(args, "blend_weight_mode", "horizon") or "horizon"),
@@ -4381,6 +4418,7 @@ def main():
                 "enable_ml": enable_ml,
                 "enable_prophet": enable_prophet,
                 "blend_config": blend_config,
+                "forecast_horizon": forecast_horizon,
             }
         )
 
