@@ -1,1 +1,18 @@
 check,target,group_key,bu,member,reason,expires
+fy_complete,actuals,*,*,ST-COMFORT,Comfort Stools launched 2026; no FY22-25 history exists (Cody 2026-11-02: data expected Feb/Mar 2027),2027-03-31
+fy_complete,actuals,*,*,ST-ESSENTIAL,Essential Stools launched 2026; no FY22-25 history exists (Cody 2026-11-02: data expected Feb/Mar 2027),2027-03-31
+member_present,bookings,*,*,ST-COMFORT,Stools not yet a member of the Bookings cube (Cody 2026-11-02: expected Feb/Mar 2027),2027-03-31
+member_present,bookings,*,*,ST-ESSENTIAL,Stools not yet a member of the Bookings cube (Cody 2026-11-02: expected Feb/Mar 2027),2027-03-31
+member_present,shipments,*,*,ST-COMFORT,Stools not yet in Essbase Shipments (Cody 2026-11-02: expected Feb/Mar 2027),2027-03-31
+member_present,shipments,*,*,ST-ESSENTIAL,Stools not yet in Essbase Shipments (Cody 2026-11-02: expected Feb/Mar 2027),2027-03-31
+sql_roster_coverage,sql_roster,*,*,ST-COMFORT,No stool shipments rows until Essbase carries them (Cody 2026-11-02: expected Feb/Mar 2027),2027-03-31
+sql_roster_coverage,sql_roster,*,*,ST-ESSENTIAL,No stool shipments rows until Essbase carries them (Cody 2026-11-02: expected Feb/Mar 2027),2027-03-31
+unmapped_members_with_value,*,*,*,ITEM_M11-04[023],Retired sterilizer codes; history intentionally not mapped (Cody 2026-11-02),2027-12-31
+unmapped_members_with_value,*,*,*,ITEM_M9-04[023],Retired sterilizer codes; history intentionally not mapped (Cody 2026-11-02),2027-12-31
+unmapped_members_with_value,*,*,D200,ITEM_153720-001,Legacy D200 token kept out of the catalog sku_list (blending double-counts); see catalog_sync.yaml preserve_ods_tokens,2027-12-31
+unmapped_members_with_value,*,*,D200,ITEM_153740-00[234],Legacy D200 Asepsis cart tokens kept out of the catalog sku_list; see catalog_sync.yaml preserve_ods_tokens,2027-12-31
+unmapped_members_with_value,*,*,D200,ITEM_153915-002,Legacy D200 LED light token kept out of the catalog sku_list; see catalog_sync.yaml preserve_ods_tokens,2027-12-31
+unmapped_members_with_value,*,*,D200,ITEM_cbml-l,Legacy D200 LED light token kept out of the catalog sku_list; see catalog_sync.yaml preserve_ods_tokens,2027-12-31
+unmapped_members_with_value,*,*,D200,ITEM_ceml-l,Legacy D200 LED light token kept out of the catalog sku_list; see catalog_sync.yaml preserve_ods_tokens,2027-12-31
+unmapped_members_with_value,*,*,D200,ITEM_trml-l,Legacy D200 LED light token kept out of the catalog sku_list; see catalog_sync.yaml preserve_ods_tokens,2027-12-31
+unmapped_members_with_value,*,*,D200,ITEM_waml-l,Legacy D200 LED light token kept out of the catalog sku_list; see catalog_sync.yaml preserve_ods_tokens,2027-12-31

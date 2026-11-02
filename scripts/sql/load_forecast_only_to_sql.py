@@ -20,6 +20,9 @@ SQL_DEFAULTS = load_sql_defaults()
 
 PROD_FORECAST_TABLE = "dbo.fact_forecast_monthly"
 TEST_FORECAST_TABLE = "dbo.fact_forecast_monthly_test"
+# Mirrors scripts/forecast/run_order_selector.MIN_TRAIN_FOR_HOLDOUT: below this a
+# product cannot be holdout-scored, so a missing scoreboard row is expected.
+MIN_TRAIN_FOR_HOLDOUT = 24
 FORECAST_INSERT_COLUMNS = (
     "product_code",
     "bu_code",
@@ -208,6 +211,52 @@ def _fetch_pair_set(cur, table_name: str, run_id: str) -> set[tuple[str, str]]:
     return out
 
 
+def _fetch_failed_model_pairs(cur, run_id: str) -> set[tuple[str, str]]:
+    cur.execute(
+        """
+        SELECT DISTINCT product_code, bu_code
+        FROM dbo.fact_model_summary
+        WHERE run_id = ? AND chosen_model = 'FAILED'
+        """,
+        run_id,
+    )
+    return {(s(r[0]), s(r[1])) for r in cur.fetchall() if s(r[0]) and s(r[1])}
+
+
+def _history_months_by_pair(rows: list[tuple]) -> dict[tuple[str, str], int]:
+    """Longest known training_history_months per pair. A pair with no known value
+    is left out, so its short history is unproven and its gap keeps blocking."""
+    ix = FORECAST_INSERT_COLUMNS.index("training_history_months")
+    out: dict[tuple[str, str], int] = {}
+    for row in rows:
+        months = row[ix]
+        if not isinstance(months, int):
+            continue
+        key = (row[0], row[1])
+        out[key] = max(out.get(key, months), months)
+    return out
+
+
+def _split_holdout_gaps(
+    missing: set[tuple[str, str]],
+    failed_pairs: set[tuple[str, str]],
+    history_by_pair: dict[tuple[str, str], int],
+    min_history: int = MIN_TRAIN_FOR_HOLDOUT,
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Split pairs missing from the holdout scoreboard into (expected, blocking).
+
+    A brand-new product with too little history for a holdout gets
+    chosen_model=FAILED in the model summary and only a fallback forecast, so it
+    can never have scoreboard rows. That gap is expected. Anything else missing
+    from the scoreboard is a real lineage break and still blocks the load.
+    """
+    expected = {
+        p for p in missing
+        if p in failed_pairs and p in history_by_pair and history_by_pair[p] < min_history
+    }
+    return expected, missing - expected
+
+
 def _missing_examples(missing: set[tuple[str, str]], limit: int = 10) -> str:
     sample = sorted(missing)[:limit]
     preview = ", ".join(f"{p}:{u}" for p, u in sample)
@@ -350,6 +399,17 @@ def main() -> int:
             for table_name, label in required_tables.items():
                 lineage_pairs = _fetch_pair_set(cur, table_name, args.run_id)
                 missing = forecast_pairs - lineage_pairs
+                if missing and table_name == "dbo.fact_holdout_forecast_actuals":
+                    expected, missing = _split_holdout_gaps(
+                        missing,
+                        _fetch_failed_model_pairs(cur, args.run_id),
+                        _history_months_by_pair(rows),
+                    )
+                    for p, u in sorted(expected):
+                        print(
+                            f"ADVISORY: {p}:{u} has no holdout scoreboard rows (too little history; "
+                            "model summary FAILED, fallback forecast only). Loading it anyway."
+                        )
                 if missing:
                     raise ValueError(
                         f"Missing {label} lineage for run_id={args.run_id}: "
