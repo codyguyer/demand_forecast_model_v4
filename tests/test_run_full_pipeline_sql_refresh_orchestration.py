@@ -889,5 +889,60 @@ class TestClosedOppsFreshnessStage(unittest.TestCase):
         self.assertEqual(gate_cmd[-2:], ["--policy", "warn"])
 
 
+class TestPipelineFreshnessGate(unittest.TestCase):
+    """input_pipeline_format also requires this cycle month's export (added 2026-11-02)."""
+
+    _run = TestClosedOppsFreshnessStage._run
+
+    def _gate_cmd(self, **overrides) -> list[str]:
+        _, commands = self._run(_args(skip_pipeline_format_check=False, **overrides))
+        return next(c for c in commands if "scripts.preflight.check_pipeline_export_format" in c)
+
+    def _opt(self, cmd: list[str], flag: str) -> str:
+        return cmd[cmd.index(flag) + 1]
+
+    def test_requires_current_month_and_fails_by_default(self) -> None:
+        cmd = self._gate_cmd()
+        self.assertEqual(self._opt(cmd, "--require-period"), "current")
+        self.assertEqual(self._opt(cmd, "--freshness-policy"), "fail")
+        self.assertEqual(self._opt(cmd, "--policy"), "warn")  # identity policy untouched
+
+    def test_explicit_policy_is_forwarded(self) -> None:
+        cmd = self._gate_cmd(pipeline_freshness_policy="warn")
+        self.assertEqual(self._opt(cmd, "--freshness-policy"), "warn")
+
+    def test_as_of_date_pins_the_period(self) -> None:
+        cmd = self._gate_cmd(actuals_as_of_date="2026-10-05")
+        self.assertEqual(self._opt(cmd, "--require-period"), "2610")
+
+    def test_gate_failure_stops_before_salesforce_load(self) -> None:
+        stages: list[str] = []
+        args = _args(skip_pipeline_format_check=False)
+
+        def fake_run(cmd: list[str]) -> None:
+            if "scripts.preflight.check_pipeline_export_format" in cmd:
+                raise subprocess.CalledProcessError(1, cmd)
+
+        def fake_run_stage(_args, _run_id, stage_name, stage_cmd, subset_key_count=0):
+            if stage_name == "scheduled_changes":
+                return
+            stages.append(stage_name)
+            if stage_name.startswith("input_"):
+                stage_cmd()
+
+        with patch.object(pipeline, "parse_args", return_value=args), \
+                patch.object(pipeline, "_run", side_effect=fake_run), \
+                patch.object(pipeline, "_run_stage", side_effect=fake_run_stage), \
+                patch.object(pipeline, "_assert_contract_rows", return_value=None), \
+                patch.object(pipeline, "parse_sku_pairs_count", return_value=0), \
+                patch.object(pipeline, "_query_row_count", return_value=1), \
+                patch.object(pipeline, "write_pipeline_health",
+                             return_value=(Path("h.json"), Path("h.csv"))):
+            with self.assertRaises(subprocess.CalledProcessError):
+                pipeline.main()
+        self.assertEqual(stages[-1], "input_pipeline_format")
+        self.assertNotIn("input_refresh_salesforce", stages)
+
+
 if __name__ == "__main__":
     unittest.main()

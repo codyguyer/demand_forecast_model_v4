@@ -33,6 +33,15 @@ def _run(cmd: list[str]) -> None:
     subprocess.run(cmd, cwd=BASE, check=True)
 
 
+def _pipeline_required_period(args) -> str:
+    """Cycle month whose pipeline export must be filed: the as-of date's month, else today's."""
+    as_of = getattr(args, "actuals_as_of_date", None)
+    if as_of:
+        d = datetime.fromisoformat(str(as_of)[:10]).date()
+        return f"{d.year % 100:02d}{d.month:02d}"
+    return "current"
+
+
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="Run full 3-stage forecast pipeline and load outputs to SQL with one run_id."
@@ -111,6 +120,17 @@ def parse_args() -> argparse.Namespace:
             "input_pipeline_format policy. 'warn' (default) reports a wrong report and "
             "continues; 'fail' stops the run before the Salesforce load. Flip to 'fail' "
             "once a cycle has run clean."
+        ),
+    )
+    ap.add_argument(
+        "--pipeline-freshness-policy",
+        choices=["warn", "fail"],
+        default="fail",
+        help=(
+            "input_pipeline_format freshness policy. 'fail' (default) stops the run before "
+            "the Salesforce load when any BU is missing this cycle month's 'YYMM <BU> "
+            "Pipeline.xlsx' (the month of --actuals-as-of-date, else today); 'warn' reports "
+            "and continues. Added 2026-11-02 after 2610/2611 went unfiled for every BU."
         ),
     )
     ap.add_argument(
@@ -735,6 +755,10 @@ def main() -> int:
             "scripts.preflight.check_pipeline_export_format",
             "--policy",
             args.pipeline_format_policy,
+            "--require-period",
+            _pipeline_required_period(args),
+            "--freshness-policy",
+            getattr(args, "pipeline_freshness_policy", "fail"),
         ])
 
     def _closed_opps_screen() -> None:

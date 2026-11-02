@@ -18,6 +18,15 @@ Run from the repo root::
     python -m scripts.preflight.check_pipeline_export_format --all        # every file
     python -m scripts.preflight.check_pipeline_export_format --month 2609
     python -m scripts.preflight.check_pipeline_export_format --bu Medical
+    python -m scripts.preflight.check_pipeline_export_format --require-period current
+    python -m scripts.preflight.check_pipeline_export_format --require-period 2611
+
+``--require-period`` adds a FRESHNESS check: every BU must have a file for that
+cycle month (YYMM, or ``current`` = this month). The identity check alone passed
+the 2026-11-02 run while the 2610 and 2611 files had never been filed for any BU;
+the run silently trained with October's pipeline features blank for every SKU.
+Prints ``[GATE] pipeline_export_freshness ...``; ``--freshness-policy`` (default
+fail) decides whether a missing month exits 1.
 
 Read-only. It never edits an export; the remediation names the file to re-pull.
 """
@@ -25,6 +34,8 @@ Read-only. It never edits an export; the remediation names the file to re-pull.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import re
 import sys
 from pathlib import Path
 
@@ -68,6 +79,49 @@ def collect(root: Path, bus: list[str], month: str | None, every: bool) -> list[
     return out
 
 
+def resolve_period(value: str, today: dt.date | None = None) -> str:
+    """'current' -> this month's YYMM; a YYMM passes through; anything else raises."""
+    if value.strip().lower() == "current":
+        today = today or dt.date.today()
+        return f"{today.year % 100:02d}{today.month:02d}"
+    period = value.strip()
+    if not re.fullmatch(r"\d{2}(0[1-9]|1[0-2])", period):
+        raise ValueError(f"--require-period must be YYMM or 'current', got {value!r}")
+    return period
+
+
+def missing_for_period(root: Path, bus: list[str], period: str) -> list[str]:
+    """BUs with no '<period> <token> Pipeline.xlsx' in their history folder."""
+    missing: list[str] = []
+    for bu in bus:
+        folder_name, pattern = BU_FOLDERS[bu]
+        folder = root / folder_name
+        files = [f for f in folder.glob(pattern) if f.name.startswith(f"{period} ")] if folder.is_dir() else []
+        if not files:
+            missing.append(bu)
+    return missing
+
+
+def freshness_report(missing: list[str], period: str, policy: str) -> tuple[list[str], int]:
+    """Lines to print and the exit contribution (0/1) for the freshness check."""
+    if not missing:
+        return [f"[GATE] pipeline_export_freshness OK (every BU has {period})"], 0
+    verdict = "FAIL" if policy == "fail" else "WARN"
+    lines = [f"[GATE] pipeline_export_freshness {verdict} "
+             f"({len(missing)} BU(s) missing the {period} export: {', '.join(missing)})"]
+    lines.append("    The run would train on stale pipeline features (blank for the newest "
+                 "month) without any error. File the month first, then rerun:")
+    for bu in missing:
+        lines.append(f"      python -m scripts.salesforce.place_pipeline_export --bu {bu} "
+                     f"--from-mail --period {period}")
+    lines.append("    (or /pipeline-export). The 06:20 SalesOps-OpenPipeArchive task files it "
+                 "automatically; if it did not, check its log.")
+    if policy == "warn":
+        lines.append("    Policy is 'warn', so the run continues.")
+        return lines, 0
+    return lines, 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -79,6 +133,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="check every file in the history, not just the newest")
     ap.add_argument("--policy", choices=["warn", "fail"], default="fail",
                     help="fail (default) exits 1 on a bad file; warn reports and exits 0")
+    ap.add_argument("--require-period",
+                    help="also require every BU to have this cycle month's file "
+                         "(YYMM, or 'current' for this month)")
+    ap.add_argument("--freshness-policy", choices=["warn", "fail"], default="fail",
+                    help="--require-period: fail (default) exits 1 when a BU's month is "
+                         "missing; warn reports and continues")
     args = ap.parse_args(argv)
 
     bus = args.bu or sorted(BU_FOLDERS)
@@ -86,6 +146,22 @@ def main(argv: list[str] | None = None) -> int:
     if not root.is_dir():
         print(f"[GATE] pipeline_export_format ERROR root not found: {root}")
         return 2
+
+    fresh_lines: list[str] = []
+    fresh_exit = 0
+    if args.require_period:
+        try:
+            period = resolve_period(args.require_period)
+        except ValueError as exc:
+            print(f"[GATE] pipeline_export_freshness ERROR {exc}")
+            return 2
+        fresh_lines, fresh_exit = freshness_report(
+            missing_for_period(root, bus, period), period, args.freshness_policy)
+        # Printed first as well as last: the identity listing below is long, and a
+        # missing month is the finding that matters.
+        for line in fresh_lines:
+            print(line)
+        print()
 
     try:
         paths = collect(root, bus, args.month, args.all)
@@ -122,12 +198,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(line)
         if args.policy == "warn":
             print("    Policy is 'warn', so the run continues. Pass --policy fail to stop it.")
-            return 0
-        return 1
+        if fresh_lines:
+            print()
+            print(fresh_lines[0])
+        return max(1 if args.policy == "fail" else 0, fresh_exit)
 
     print()
     print("[GATE] pipeline_export_format OK")
-    return 0
+    if fresh_lines:
+        print(fresh_lines[0])
+    return fresh_exit
 
 
 if __name__ == "__main__":
