@@ -564,6 +564,12 @@ def _build_salesforce_refresh_cmd(args: argparse.Namespace, sql_args: list[str])
         cmd += ["--skip-summary"]
     if args.salesforce_skip_closed_opps_combine:
         cmd += ["--skip-closed-opps-combine"]
+    # The loader enforces the same freshness rule as input_pipeline_format; pass the
+    # run's month and policy so a replay is judged on its own as-of month.
+    cmd += [
+        "--require-period", _pipeline_required_period(args),
+        "--pipeline-freshness-policy", getattr(args, "pipeline_freshness_policy", "fail"),
+    ]
     return cmd
 
 

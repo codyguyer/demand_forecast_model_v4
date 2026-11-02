@@ -340,6 +340,17 @@ def _run_publish(args: argparse.Namespace, passthrough: List[str]) -> int:
 def _run_inputs(args: argparse.Namespace) -> int:
     sql_args: List[str] = []  # server/database/driver use their SQL defaults
     stages: List[tuple] = []
+    pipeline_period = _inputs_pipeline_period(args)
+    if not args.skip_salesforce:
+        # First, before the Essbase refresh: is each BU's monthly Forecasting pipeline export
+        # the right report and filed for this month? Same screen as /v4-full's
+        # input_pipeline_format. A missing month fails here in seconds instead of after the
+        # Excel refresh; the salesforce loader re-checks freshness on its own.
+        screen = _py("-m", "scripts.preflight.check_pipeline_export_format", "--policy", "warn")
+        if args.pipeline_freshness_policy != "off":
+            screen += ["--require-period", pipeline_period,
+                       "--freshness-policy", args.pipeline_freshness_policy]
+        stages.append(("pipeline_format", screen))
     if not args.skip_essbase:
         stages.append(("essbase", _py("-m", "scripts.ingest.refresh_essbase_inputs")))
     coverage_available = (REPO_DIR / "scripts" / "preflight" / "check_essbase_coverage.py").is_file()
@@ -392,7 +403,9 @@ def _run_inputs(args: argparse.Namespace) -> int:
         forecasts += ["--snapshot-month", args.forecasts_snapshot_month]
     stages.append(("forecasts_input", forecasts))
     if not args.skip_salesforce:
-        stages.append(("salesforce", _py("-m", "scripts.sql.refresh_salesforce_pipeline_to_sql")))
+        stages.append(("salesforce", _py("-m", "scripts.sql.refresh_salesforce_pipeline_to_sql",
+                                         "--require-period", pipeline_period,
+                                         "--pipeline-freshness-policy", args.pipeline_freshness_policy)))
     if not args.skip_coverage and coverage_available:
         # Post-load: every active dim_product pair must be present in the loaded
         # fact tables (otherwise the order selector silently drops it).
@@ -432,6 +445,15 @@ def _run_inputs(args: argparse.Namespace) -> int:
                              "seconds": res.seconds, "log": res.log_path})
     _summarize_inputs(results)
     return 0
+
+
+def _inputs_pipeline_period(args: argparse.Namespace) -> str:
+    """Cycle month the pipeline exports must cover: the --actuals-as-of-date month, else this month."""
+    as_of = getattr(args, "actuals_as_of_date", None)
+    if as_of:
+        d = datetime.fromisoformat(str(as_of)[:10]).date()
+        return f"{d.year % 100:02d}{d.month:02d}"
+    return "current"
 
 
 def _summarize_inputs(results: List[tuple]) -> None:
@@ -589,6 +611,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--coverage-policy", choices=["warn", "fail"], default="warn",
                    help="inputs/full: coverage screen policy; 'fail' blocks before any SQL load on a failing check (forwarded to the pipeline in full mode).")
     p.add_argument("--skip-salesforce", action="store_true", help="inputs: skip the Salesforce refresh stage.")
+    p.add_argument("--pipeline-freshness-policy", choices=["fail", "warn", "off"], default="fail",
+                   help="inputs: 'fail' (default) stops when a BU lacks this month's 'YYMM <BU> Pipeline.xlsx' "
+                        "(the --actuals-as-of-date month, else today); 'warn' reports and loads; 'off' skips. "
+                        "Full mode uses run_full_pipeline_sql's own --pipeline-freshness-policy (warn/fail).")
     p.add_argument("--skip-catalog-sync", action="store_true",
                    help="inputs/full: skip publishing product_catalog_master.xlsx to dim_product_bu_attributes.")
     p.add_argument("--skip-fva", action="store_true",

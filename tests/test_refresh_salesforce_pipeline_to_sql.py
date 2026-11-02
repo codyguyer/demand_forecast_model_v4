@@ -78,6 +78,8 @@ class TestRefreshSalesforcePipelineToSql(unittest.TestCase):
                 skip_closed_opps_combine=False,
                 skip_summary=True,
                 merge_years=None,
+                require_period="current",
+                pipeline_freshness_policy="off",
                 dry_run=True,
             )
 

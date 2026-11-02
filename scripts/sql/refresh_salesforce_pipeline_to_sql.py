@@ -314,8 +314,39 @@ def parse_args():
         default=None,
         help="Optional list of 4-digit years to merge only (example: --merge-years 2026).",
     )
+    ap.add_argument(
+        "--require-period",
+        default="current",
+        help="Cycle month (YYMM, or 'current' = this month) every BU's 'YYMM <BU> Pipeline.xlsx' "
+             "must exist for before anything loads. Replays pass the month of their as-of date.",
+    )
+    ap.add_argument(
+        "--pipeline-freshness-policy",
+        choices=["fail", "warn", "off"],
+        default="fail",
+        help="fail (default) stops before loading when a BU lacks --require-period's export; "
+             "warn reports and loads anyway; off skips the check. Added 2026-11-02 after "
+             "2610/2611 went unfiled for every BU and every loader path accepted it.",
+    )
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
+
+
+def pipeline_freshness_gate(pipeline_root: Path, require_period: str, policy: str) -> int:
+    """Every path that loads Salesforce pipeline data (/v4-full, /v4-inputs, the planning-sheet
+    and sterilizer refreshes, manual runs) goes through this loader, so the freshness rule lives
+    here rather than in each caller. Returns 1 when the load must stop."""
+    if policy == "off":
+        print("[GATE] pipeline_export_freshness SKIPPED (--pipeline-freshness-policy off)")
+        return 0
+    from scripts.preflight import check_pipeline_export_format as pef_check
+
+    period = pef_check.resolve_period(require_period)
+    missing = pef_check.missing_for_period(pipeline_root, sorted(pef_check.BU_FOLDERS), period)
+    lines, code = pef_check.freshness_report(missing, period, policy)
+    for line in lines:
+        print(line)
+    return code
 
 
 def main():
@@ -345,6 +376,15 @@ def main():
         raise FileNotFoundError(f"Pipeline root folder not found: {pipeline_root}")
     if not reference_file.exists():
         raise FileNotFoundError(f"Reference file not found: {reference_file}")
+
+    if pipeline_freshness_gate(
+        pipeline_root,
+        getattr(args, "require_period", "current"),
+        getattr(args, "pipeline_freshness_policy", "fail"),
+    ):
+        print("SALESFORCE LOAD STOPPED -- nothing was merged or loaded. File the missing "
+              "month(s) above, then rerun.", file=sys.stderr)
+        raise SystemExit(1)
 
     bu_inputs = discover_bu_inputs(pipeline_root)
     merged_files_before = sorted(pipeline_root.glob(DEFAULT_MERGED_GLOB))
