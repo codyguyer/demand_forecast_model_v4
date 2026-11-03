@@ -722,6 +722,26 @@ def _pipeline_format_measured(run_dir: Optional[Path]) -> tuple[dict, list[str]]
     )
 
 
+def _closed_opps_measured(run_dir: Optional[Path]) -> tuple[dict, list[str]]:
+    """Closed-opportunity freshness verdict from verdict.json (prod-only screen). Clean =
+    exit 0 and exactly '[GATE] closed_opps_freshness OK'; a WARN (policy=warn lets a
+    stale or truncated export through), ERROR or missing verdict is a failed check."""
+    import json
+
+    stage = "input_closed_opps_freshness"
+    if run_dir is None:
+        return {"ran": False}, []
+    try:
+        data = json.loads((run_dir / "verdict.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"ran": True, "verdict": "unreadable"}, [f"{stage}:verdict_unreadable ({exc.__class__.__name__})"]
+    lines = data.get("gate_lines") or []
+    ok = data.get("exit_code") == 0 and lines == ["[GATE] closed_opps_freshness OK"]
+    return {"ran": True, "exit_code": data.get("exit_code"), "gate_lines": lines}, (
+        [] if ok else [f"{stage}:{'; '.join(lines) or 'no verdict line'}"]
+    )
+
+
 def _input_gate_notes(
     args: argparse.Namespace,
     stage_run_dirs: Optional[dict] = None,
@@ -732,7 +752,8 @@ def _input_gate_notes(
     skipping a screen is (the coverage screen, whose near-total-loss hard fail guards
     against a Bookings-wipe-style incident, and the pipeline report-identity screen).
     failed_checks = measured coverage results (_coverage_measured) plus the pipeline
-    report-identity verdict (_pipeline_format_measured)."""
+    report-identity verdict (_pipeline_format_measured) plus, in prod, the
+    closed-opportunity freshness verdict (_closed_opps_measured)."""
     stage_run_dirs = stage_run_dirs or {}
     # Skipping a screen means its failure could not have been seen, so the run cannot
     # vouch for its inputs (neither skip is passed by run_v4 / the /v4-* commands).
@@ -752,6 +773,9 @@ def _input_gate_notes(
         failed_checks += failed
     summary, failed = _pipeline_format_measured(stage_run_dirs.get("input_pipeline_format"))
     measured["input_pipeline_format"] = summary
+    failed_checks += failed
+    summary, failed = _closed_opps_measured(stage_run_dirs.get("input_closed_opps_freshness"))
+    measured["input_closed_opps_freshness"] = summary
     failed_checks += failed
     return {
         "attempt_id": attempt_id,
@@ -969,13 +993,19 @@ def main() -> int:
         )
 
     def _closed_opps_screen() -> None:
-        _run([
-            sys.executable,
-            "-m",
-            "scripts.preflight.check_closed_opps_freshness",
-            "--policy",
-            args.closed_opps_policy,
-        ])
+        # Captured like the pipeline report check: the input_gates record reads the
+        # verdict, so a policy=warn pass on a stale export cannot anchor next cycle.
+        _run_capture_gate(
+            [
+                sys.executable,
+                "-m",
+                "scripts.preflight.check_closed_opps_freshness",
+                "--policy",
+                args.closed_opps_policy,
+            ],
+            BASE / "outputs" / f"{run_id}_input_closed_opps_freshness" / "verdict.json",
+            gate_prefix="[GATE] closed_opps_freshness",
+        )
 
     def _coverage_sql() -> None:
         _run(_build_coverage_screen_cmd(args, sql_args, run_id, "post_load", "input_coverage_sql"))

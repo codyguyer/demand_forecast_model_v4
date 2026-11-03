@@ -947,6 +947,7 @@ class TestPipelineFreshnessGate(unittest.TestCase):
 
         with patch.object(pipeline, "parse_args", return_value=args), \
                 patch.object(pipeline, "_run", side_effect=fake_run), \
+                patch.object(pipeline, "_run_capture_gate", side_effect=lambda cmd, *_a, **_k: fake_run(cmd)), \
                 patch.object(pipeline, "_run_stage", side_effect=fake_run_stage), \
                 patch.object(pipeline, "_assert_contract_rows", return_value=None), \
                 patch.object(pipeline, "parse_sku_pairs_count", return_value=0), \

@@ -268,6 +268,25 @@ class TestOrchestratorRecord(unittest.TestCase):
         self.assertEqual(notes["blocking_overrides"], ["skip_pipeline_format_check"])
         self.assertEqual(ps.classify_anchor_run("R", notes, True, set(), set()), ps.REASON_BAD_PRIOR)
 
+    def test_closed_opps_verdict(self):
+        import tempfile
+
+        from scripts import run_full_pipeline_sql as rf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ok = rf._closed_opps_measured(self._verdict(tmp, 0, ["[GATE] closed_opps_freshness OK"]))
+            warned = rf._closed_opps_measured(self._verdict(
+                tmp, 0, ["[GATE] closed_opps_freshness WARN (1 of 3 BU(s))"]))  # policy=warn: exit 0
+            silent = rf._closed_opps_measured(self._verdict(tmp, 0, []))
+            not_run = rf._closed_opps_measured(None)
+            notes = rf._input_gate_notes(self.ns(), {"input_closed_opps_freshness": self._verdict(
+                tmp, 0, ["[GATE] closed_opps_freshness WARN (1 of 3 BU(s))"])})
+        self.assertEqual(ok[1], [])
+        self.assertEqual(warned[1], ["input_closed_opps_freshness:[GATE] closed_opps_freshness WARN (1 of 3 BU(s))"])
+        self.assertEqual(silent[1], ["input_closed_opps_freshness:no verdict line"])
+        self.assertEqual(not_run, ({"ran": False}, []))
+        self.assertEqual(ps.classify_anchor_run("R", notes, True, set(), set()), ps.REASON_BAD_PRIOR)
+
     def test_skipping_the_closed_opps_screen_is_a_blocking_override(self):
         from scripts import run_full_pipeline_sql as rf
 
