@@ -461,7 +461,39 @@ def export_forecast_upload_csv(
             f"Published {len(df)} rows x {len(df.columns)} cols -> {publish_xlsx_path} "
             f"(sheet {STATS_MODEL_SHEET!r}, table {STATS_MODEL_TABLE!r})"
         )
+        record_published_runs(df, server=server, database=database, driver=driver,
+                              publish_xlsx_path=publish_xlsx_path)
     return len(df)
+
+
+def record_published_runs(df: pd.DataFrame, *, server: str, database: str, driver: str,
+                          publish_xlsx_path: Path) -> None:
+    """Mark every run whose rows the planning workbook now carries as published
+    (fact_pipeline_stage_run 'published_export'). Next cycle's publish stabilizer
+    anchors only on a published run, so a held-and-never-released run cannot
+    become an anchor. Best effort: a failure here leaves next cycle publishing raw
+    for those SKUs (safe), so it warns instead of failing the publish."""
+    if "run_id" not in df.columns:
+        print("[WARN] upload view has no run_id column; published runs not recorded.")
+        return
+    # the view also carries last month's 'prior' rows (Previous Month Forecast); only the
+    # runs behind the 'current' rows were published by THIS export
+    current = df
+    if "forecast_version" in df.columns:
+        current = df[df["forecast_version"].astype(str).str.strip().str.lower() == "current"]
+    run_ids = sorted({str(r).strip() for r in current["run_id"].dropna() if str(r).strip()})
+    try:
+        from scripts.forecast.run_publish_stabilizer import record_published_export
+
+        conn = connect_sql(server, database, driver)
+        try:
+            record_published_export(conn, run_ids, {"workbook": str(publish_xlsx_path)})
+        finally:
+            conn.close()
+        print(f"Recorded published run(s): {', '.join(run_ids)}")
+    except Exception as exc:  # noqa: BLE001 - publish already succeeded; do not undo it
+        print(f"[WARN] could not record published runs {run_ids}: {exc}. Next cycle's publish "
+              "stabilizer will treat them as untrusted anchors (publishes raw).")
 
 
 def _parse_args() -> argparse.Namespace:

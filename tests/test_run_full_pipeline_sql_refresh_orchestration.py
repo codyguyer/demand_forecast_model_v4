@@ -79,9 +79,23 @@ def _args(**overrides) -> Namespace:
         "skip_spike_screen": False,
         "spike_policy": "hold",
         "spike_watchlist": None,
+        "stabilizer": "off",
+        "stabilizer_ignore_prior": False,
     }
     base.update(overrides)
     return Namespace(**base)
+
+
+class TestStabilizerArgs(unittest.TestCase):
+    def test_stabilizer_on_requires_the_validated_model_config(self):
+        with patch.object(pipeline, "parse_args", return_value=_args(stabilizer="on", model_config="legacy")):
+            with self.assertRaises(ValueError):
+                pipeline.main()
+
+    def test_ignore_prior_without_stabilizer_is_refused(self):
+        with patch.object(pipeline, "parse_args", return_value=_args(stabilizer_ignore_prior=True)):
+            with self.assertRaises(ValueError):
+                pipeline.main()
 
 
 class TestRunFullPipelineSqlRefreshOrchestration(unittest.TestCase):
@@ -852,7 +866,8 @@ class TestClosedOppsFreshnessStage(unittest.TestCase):
             if stage_name.startswith("input_"):
                 stage_cmd()
 
-        with patch.object(pipeline, "parse_args", return_value=args),                 patch.object(pipeline, "_run", side_effect=fake_run),                 patch.object(pipeline, "_run_stage", side_effect=fake_run_stage),                 patch.object(pipeline, "_assert_contract_rows", return_value=None),                 patch.object(pipeline, "parse_sku_pairs_count", return_value=0),                 patch.object(pipeline, "_query_row_count", return_value=1),                 patch.object(pipeline, "write_pipeline_health",
+        with patch.object(pipeline, "parse_args", return_value=args),                 patch.object(pipeline, "_run", side_effect=fake_run),                 patch.object(pipeline, "_run_capture_gate",
+                             side_effect=lambda cmd, *_a, **_k: fake_run(cmd)),                 patch.object(pipeline, "_run_stage", side_effect=fake_run_stage),                 patch.object(pipeline, "_assert_contract_rows", return_value=None),                 patch.object(pipeline, "parse_sku_pairs_count", return_value=0),                 patch.object(pipeline, "_query_row_count", return_value=1),                 patch.object(pipeline, "write_pipeline_health",
                              return_value=(Path("h.json"), Path("h.csv"))):
             if fail_gate:
                 with self.assertRaises(subprocess.CalledProcessError):

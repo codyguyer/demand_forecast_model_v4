@@ -14,8 +14,9 @@ Never add abs_error/actual across rows with different ``measure`` values: a BU
 total would add dollars to units. Readers that aggregate across SKUs filter
 ``measure = 'units'`` (or group by it).
 
-* ``stats``     - the published stats forecast: recommended_model rows from
-                  dbo.fact_forecast_monthly, from the latest production run whose run
+* ``stats``     - the published stats forecast: the row vw_forecast_upload_monthly
+                  publishes (BLEND over recommended_model over the rest,
+                  cycle.published_preference_rank) from dbo.fact_forecast_monthly, from the latest production run whose run
                   date falls in calendar month M-L (fallback: latest run before the end
                   of M-L; the chosen run_id is recorded in source_ref either way).
                   Run selection is per SKU so scoped single-SKU hotfix reloads and the
@@ -63,6 +64,7 @@ if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
 from src.demand_forecast.config import load_sql_defaults  # noqa: E402
+from src.demand_forecast.cycle import published_preference_rank  # noqa: E402
 from src.demand_forecast.sql import connect  # noqa: E402
 
 SQL_DEFAULTS = load_sql_defaults()
@@ -454,11 +456,18 @@ def fetch_run_dates(cur) -> dict[str, date]:
 
 
 def fetch_stats_rows(cur, target_month: date) -> list[tuple]:
+    """Every model row for the month (product, bu, run, value, load_dtm, model_type,
+    recommended_model, source_row_number); build_stats_map keeps the published one
+    per (SKU, run).
+    Until 2026-11 this read only recommended_model rows, which graded the
+    recommended constituent instead of the published BLEND for SKUs whose run
+    carried both (22 SKUs in the 2026-10 run)."""
     cur.execute(
-        "SELECT product_code, bu_code, run_id, forecast_value, load_dtm "
-        "FROM dbo.fact_forecast_monthly WHERE forecast_month = ? AND recommended_model = ?",
+        "SELECT product_code, bu_code, run_id, forecast_value, load_dtm, "
+        "COALESCE(NULLIF(model_type, ''), model_label) AS model_type, recommended_model, "
+        "source_row_number "
+        "FROM dbo.fact_forecast_monthly WHERE forecast_month = ?",
         target_month,
-        True,
     )
     return cur.fetchall()
 
@@ -469,10 +478,30 @@ def build_stats_map(
     cutoff_month: date,
     canon_map: dict[str, str],
 ) -> dict[tuple[str, str], tuple[Optional[float], Optional[str]]]:
-    """Per-SKU published-forecast pick from the recommended rows of eligible runs."""
-    per_sku: dict[tuple[str, str], dict[str, tuple[Optional[float], object]]] = {}
+    """Per-SKU published-forecast pick from eligible runs.
+
+    Rows are (product, bu, run, value, load_dtm[, model_type, recommended_model
+    [, source_row_number]]). Within one (SKU, run) the row vw_forecast_upload_monthly
+    publishes wins, with the view's order: preference rank (BLEND < recommended <
+    other; a single row is taken as-is), then source_row_number DESC, then model_type
+    ascending; the freshest load breaks any remaining tie (scoped reload duplicates).
+    5-tuples count as recommended rows.
+    """
+    rows_per_key: dict[tuple[str, str, str], int] = {}
+    for row in stats_rows:
+        k = (normalize_code(row[0]), normalize_bu(row[1]), str(row[2]).strip())
+        rows_per_key[k] = rows_per_key.get(k, 0) + 1
+    per_sku: dict[tuple[str, str], dict[str, tuple[Optional[float], tuple]]] = {}
     per_sku_runs: dict[tuple[str, str], dict[str, date]] = {}
-    for product_code, bu_code, run_id, forecast_value, load_dtm in stats_rows:
+    for row in stats_rows:
+        product_code, bu_code, run_id, forecast_value, load_dtm = row[:5]
+        model_type = str(row[5]) if len(row) >= 6 and row[5] is not None else ""
+        multi = rows_per_key[(normalize_code(product_code), normalize_bu(bu_code), str(run_id).strip())] > 1
+        rank = (published_preference_rank(row[5], row[6]) if multi else 0) if len(row) >= 7 else 1
+        src = _to_float(row[7]) if len(row) >= 8 else None
+        load_ts = pd.Timestamp(load_dtm).value if load_dtm is not None else 0
+        # smaller sorts first: rank asc, source_row_number desc, model_type asc, load desc
+        order = (rank, -(src or 0.0), model_type, -load_ts)
         rid = str(run_id).strip()
         if not is_production_run(rid):
             continue
@@ -486,9 +515,8 @@ def build_stats_map(
         key = (product, bu)
         existing = per_sku.setdefault(key, {})
         value = _to_float(forecast_value)
-        # keep the freshest load per (SKU, run) if a scoped reload duplicated rows
-        if rid not in existing or (load_dtm or datetime.min) >= (existing[rid][1] or datetime.min):
-            existing[rid] = (value, load_dtm)
+        if rid not in existing or order < existing[rid][1]:
+            existing[rid] = (value, order)
         per_sku_runs.setdefault(key, {})[rid] = run_date
     result: dict[tuple[str, str], tuple[Optional[float], Optional[str]]] = {}
     for key, runs in per_sku_runs.items():

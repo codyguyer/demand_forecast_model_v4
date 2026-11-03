@@ -1178,6 +1178,56 @@ BEGIN
 END
 GO
 
+-- ============================================================
+-- fact_forecast_stabilization(+_test): raw-vs-published audit for the whiplash
+-- publish stabilizer. T-SQL twin of
+-- sql_migrations/20261102_fact_forecast_stabilization.sql.
+-- ============================================================
+IF OBJECT_ID(N'dbo.fact_forecast_stabilization', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_forecast_stabilization (
+        run_id NVARCHAR(50) NOT NULL,
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        forecast_month DATE NOT NULL,
+        horizon SMALLINT NULL,
+        model_type NVARCHAR(50) NULL,
+        raw_value FLOAT NULL,
+        prior_value FLOAT NULL,
+        prior_run_id NVARCHAR(50) NULL,
+        d_eff FLOAT NOT NULL,
+        published_value FLOAT NULL,
+        reason NVARCHAR(30) NOT NULL,
+        stabilizer_version NVARCHAR(40) NOT NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_forecast_stabilization_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_fact_forecast_stabilization PRIMARY KEY (run_id, product_code, bu_code, forecast_month)
+    );
+END
+GO
+IF OBJECT_ID(N'dbo.fact_forecast_stabilization_test', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.fact_forecast_stabilization_test (
+        run_id NVARCHAR(50) NOT NULL,
+        product_code NVARCHAR(50) NOT NULL,
+        bu_code NVARCHAR(10) NOT NULL,
+        forecast_month DATE NOT NULL,
+        horizon SMALLINT NULL,
+        model_type NVARCHAR(50) NULL,
+        raw_value FLOAT NULL,
+        prior_value FLOAT NULL,
+        prior_run_id NVARCHAR(50) NULL,
+        d_eff FLOAT NOT NULL,
+        published_value FLOAT NULL,
+        reason NVARCHAR(30) NOT NULL,
+        stabilizer_version NVARCHAR(40) NOT NULL,
+        load_batch_id UNIQUEIDENTIFIER NULL,
+        load_dtm DATETIME2(0) NOT NULL CONSTRAINT DF_fact_forecast_stabilization_test_load_dtm DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_fact_forecast_stabilization_test PRIMARY KEY (run_id, product_code, bu_code, forecast_month)
+    );
+END
+GO
+
 -- 2026-10-01: measure ('units' | 'dollars') so dollar-mode SKUs can be graded without
 -- being added to unit totals. Existing tables get it here; existing rows are units.
 -- Postgres twin: db_architecture/sql_migrations/20261001_fva_measure.sql

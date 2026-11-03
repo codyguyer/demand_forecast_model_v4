@@ -1,0 +1,24 @@
+# Whiplash publish stabilizer (stage publish_stabilizer, run with --stabilizer on).
+# Logic: src/demand_forecast/publish_stabilizer.py; design:
+# docs/projects/active/whiplash_production_design.md.
+#
+# The damping recipe itself (tau 0.30, lin4 d=0.6, trigger 0.5) is hard-coded in
+# the module because it was graded; only the lists below are operational.
+
+# Series that always publish raw. Validated exemption = D200 casework only.
+exempt_file: config/whiplash_damping_exempt_d200_casework.csv
+
+# Manual incident registry: a run listed here never anchors the next cycle
+# (rows that would have anchored on it publish raw, reason bad_prior).
+# Add a run here when it was published and later found to be built on bad inputs.
+incident_runs:
+  - run_id: RUN_20261001_105257Z
+    reason: built on all-zero Bookings (Oct-1 Essbase grid shift); superseded by RUN_20261005_135620Z
+    declared_by: Cody Guyer
+    declared_on: 2026-10-05
+
+# Runs from before this feature shipped have no input_gates / published_export
+# record, so they anchor only after an explicit trust review (incident registry
+# checked, the run's input gates read in its log). Empty = the first live cycle
+# publishes raw and becomes the next cycle's anchor.
+trusted_pre_feature_runs: []

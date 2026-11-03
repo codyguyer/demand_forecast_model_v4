@@ -26,6 +26,10 @@ from src.demand_forecast import forecast_spike_screen as spike_screen
 
 BASE = REPO_ROOT
 SQL_DEFAULTS = load_sql_defaults()
+# Mirrors src.demand_forecast.publish_stabilizer.BLEND_TAU / REQUIRED_MODEL_CONFIG
+# (kept literal so this entry point does not import pandas-heavy modules at parse time).
+STABILIZER_BLEND_TAU = 0.30
+STABILIZER_MODEL_CONFIG = "adaptive_bucket_guarded"
 
 
 def _run(cmd: list[str]) -> None:
@@ -40,6 +44,25 @@ def _pipeline_required_period(args) -> str:
         d = datetime.fromisoformat(str(as_of)[:10]).date()
         return f"{d.year % 100:02d}{d.month:02d}"
     return "current"
+
+
+def _run_capture_gate(cmd: list[str], verdict_file: Path, gate_prefix: str) -> None:
+    """Like _run, but keeps the command's [GATE] lines in verdict_file (JSON) so a
+    later stage can read a check that only prints its verdict. Same failure
+    behaviour as _run: a nonzero exit raises after the verdict is written."""
+    import json
+
+    print(">>", " ".join(cmd))
+    proc = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True)
+    sys.stdout.write(proc.stdout or "")
+    sys.stderr.write(proc.stderr or "")
+    gate_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip().startswith(gate_prefix)]
+    verdict_file.parent.mkdir(parents=True, exist_ok=True)
+    verdict_file.write_text(
+        json.dumps({"exit_code": proc.returncode, "gate_lines": gate_lines}, indent=2), encoding="utf-8"
+    )
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, proc.stdout, proc.stderr)
 
 
 def parse_args() -> argparse.Namespace:
@@ -106,6 +129,24 @@ def parse_args() -> argparse.Namespace:
         choices=["warn", "fail"],
         default="warn",
         help="Essbase coverage screen policy: 'fail' blocks the run before any SQL load on a failing check; 'warn' prints [GATE] lines and continues.",
+    )
+    ap.add_argument(
+        "--stabilizer",
+        choices=["off", "on"],
+        default="off",
+        help=(
+            "Whiplash publish stabilizer (the recipe validated by the 2026-08 whiplash campaign). "
+            "'on' runs stage 3 at blend tau 0.30 and adds stage publish_stabilizer before the "
+            "forecast load: h1-3 of the published series are pulled toward the previous cycle's "
+            "published values (lin4, d=0.6) unless the just-closed month missed by >50%%, the "
+            "series is exempt, or the anchor run is untrusted. 'off' = today's behavior "
+            "(the one-command rollback). Requires --model-config adaptive_bucket_guarded."
+        ),
+    )
+    ap.add_argument(
+        "--stabilizer-ignore-prior",
+        action="store_true",
+        help="With --stabilizer on: publish raw for this run (e.g. last month's run was bad and is not registered yet).",
     )
     ap.add_argument(
         "--skip-pipeline-format-check",
@@ -616,6 +657,153 @@ def _record_stage(
         conn.close()
 
 
+COVERAGE_GATE_STAGES = ("input_coverage_screen", "input_coverage_sql")
+
+
+def _coverage_measured(stage_name: str, run_dir: Optional[Path]) -> tuple[dict, list[str]]:
+    """Measured outcome of one coverage stage from its coverage_report.json:
+    (summary, failed check labels). A check counts as FAILED only when its final
+    status is 'fail' (or the screen errored / its report is unreadable). Checks
+    downgraded fail->warn by policy=warn are recorded but not counted: they are the
+    known recurring gaps (9 per run on both RUN_20261005_135620Z and
+    RUN_20261102_114046Z), and counting them would switch damping off every month."""
+    import json
+
+    if run_dir is None:
+        return {"ran": False}, []
+    report = run_dir / "coverage_report.json"
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"ran": True, "report": "unreadable"}, [f"{stage_name}:report_unreadable ({exc.__class__.__name__})"]
+    checks = data.get("checks") or []
+    failed = [f"{stage_name}:{c.get('target')}:{c.get('check')}" for c in checks if c.get("status") == "fail"]
+    if data.get("errors"):
+        failed.append(f"{stage_name}:errors ({len(data['errors'])})")
+    if data.get("exit_code") not in (0, None):
+        failed.append(f"{stage_name}:exit_code {data.get('exit_code')}")
+    summary = {
+        "ran": True,
+        "policy": data.get("policy"),
+        "exit_code": data.get("exit_code"),
+        "totals": data.get("totals"),
+        "downgraded": sorted(f"{c.get('target')}:{c.get('check')}" for c in checks if c.get("downgraded")),
+    }
+    return summary, failed
+
+
+def _pipeline_format_measured(run_dir: Optional[Path]) -> tuple[dict, list[str]]:
+    """Pipeline report-identity + freshness verdict from verdict.json. Clean = exit 0,
+    a '[GATE] pipeline_export_format OK' line, and otherwise only
+    '[GATE] pipeline_export_freshness OK (...)' lines (the check prints that one
+    first and last). Any other gate line (wrong report, MISSING_FOLDER, NO_FILES,
+    ERROR, a freshness WARN/FAIL = trained on an unfiled pipeline month) or a
+    missing verdict counts as a failed check, also under policy=warn."""
+    import json
+
+    stage = "input_pipeline_format"
+    if run_dir is None:
+        return {"ran": False}, []
+    try:
+        data = json.loads((run_dir / "verdict.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"ran": True, "verdict": "unreadable"}, [f"{stage}:verdict_unreadable ({exc.__class__.__name__})"]
+    lines = data.get("gate_lines") or []
+    format_ok = "[GATE] pipeline_export_format OK"
+    others = [ln for ln in lines if ln != format_ok]
+    ok = (
+        data.get("exit_code") == 0
+        and format_ok in lines
+        and all(ln.startswith("[GATE] pipeline_export_freshness OK") for ln in others)
+    )
+    bad = [ln for ln in others if not ln.startswith("[GATE] pipeline_export_freshness OK")]
+    return {"ran": True, "exit_code": data.get("exit_code"), "gate_lines": lines}, (
+        [] if ok else [f"{stage}:{'; '.join(bad or lines) or 'no verdict line'}"]
+    )
+
+
+def _input_gate_notes(
+    args: argparse.Namespace,
+    stage_run_dirs: Optional[dict] = None,
+    attempt_id: Optional[str] = None,
+) -> dict:
+    """This run's input-gate record (read next cycle by the publish stabilizer's
+    bad-prior escape). A configured 'warn' policy is recorded but is NOT an override;
+    skipping a screen is (the coverage screen, whose near-total-loss hard fail guards
+    against a Bookings-wipe-style incident, and the pipeline report-identity screen).
+    failed_checks = measured coverage results (_coverage_measured) plus the pipeline
+    report-identity verdict (_pipeline_format_measured)."""
+    stage_run_dirs = stage_run_dirs or {}
+    # Skipping a screen means its failure could not have been seen, so the run cannot
+    # vouch for its inputs (neither skip is passed by run_v4 / the /v4-* commands).
+    blocking_overrides = []
+    if args.skip_coverage_screen:
+        blocking_overrides.append("skip_coverage_screen")
+    if args.skip_pipeline_format_check:
+        blocking_overrides.append("skip_pipeline_format_check")
+    if getattr(args, "skip_closed_opps_check", False):
+        # prod-only screen (input_closed_opps_freshness, policy fail by default)
+        blocking_overrides.append("skip_closed_opps_check")
+    measured: dict = {}
+    failed_checks: list[str] = []
+    for stage in COVERAGE_GATE_STAGES:
+        summary, failed = _coverage_measured(stage, stage_run_dirs.get(stage))
+        measured[stage] = summary
+        failed_checks += failed
+    summary, failed = _pipeline_format_measured(stage_run_dirs.get("input_pipeline_format"))
+    measured["input_pipeline_format"] = summary
+    failed_checks += failed
+    return {
+        "attempt_id": attempt_id,
+        "failed_checks": failed_checks,
+        "measured": measured,
+        "blocking_overrides": blocking_overrides,
+        "policies": {
+            "coverage_policy": args.coverage_policy,
+            "pipeline_format_policy": args.pipeline_format_policy,
+            "closed_opps_policy": getattr(args, "closed_opps_policy", None),
+            "spike_policy": args.spike_policy,
+            "gate_policy": args.gate_policy,
+        },
+        "skipped": {
+            "input_refresh": bool(args.skip_input_refresh),
+            "spike_screen": bool(args.skip_spike_screen),
+            "pipeline_format_check": bool(args.skip_pipeline_format_check),
+        },
+        "data_source": args.data_source,
+        "forecast_target_table": args.forecast_target_table,
+        "model_config": args.model_config,
+        "stabilizer": args.stabilizer,
+        "sku_subset": bool(args.sku_pairs),
+    }
+
+
+def _input_gates_stage_name(args: argparse.Namespace) -> str:
+    # A test-target run that reuses a production run_id must never overwrite the
+    # production run's record (Codex diff review 2026-11-02 #2).
+    return "input_gates" if args.forecast_target_table == "prod" else "input_gates_test"
+
+
+def _record_input_gates(args: argparse.Namespace, run_id: str, status: str, notes: dict) -> None:
+    """status RUNNING before the forecast load, SUCCESS only after it landed. A
+    re-attempt under the same run_id that fails before loading leaves RUNNING, so
+    the stabilizer treats the run as untrusted instead of letting a newer attempt's
+    record vouch for rows an older attempt loaded."""
+    import json
+
+    conn = connect_sql(args.server, args.database, args.driver)
+    try:
+        record_stage_run(
+            conn=conn,
+            run_id=run_id,
+            stage_name=_input_gates_stage_name(args),
+            stage_status=status,
+            notes=json.dumps(notes, sort_keys=True, default=str),
+        )
+    finally:
+        conn.close()
+
+
 def _run_stage(
     args: argparse.Namespace,
     run_id: str,
@@ -717,6 +905,13 @@ def main() -> int:
         raise ValueError("--max-skip-rate must be between 0 and 1.")
     if args.max_stage_runtime_seconds is not None and args.max_stage_runtime_seconds < 0:
         raise ValueError("--max-stage-runtime-seconds must be >= 0.")
+    if args.stabilizer == "on" and args.model_config != STABILIZER_MODEL_CONFIG:
+        raise ValueError(
+            f"--stabilizer on was validated on --model-config {STABILIZER_MODEL_CONFIG}; "
+            f"got {args.model_config!r}."
+        )
+    if args.stabilizer_ignore_prior and args.stabilizer != "on":
+        raise ValueError("--stabilizer-ignore-prior only applies with --stabilizer on.")
     run_id = args.run_id or generate_run_id()
     print(f"Pipeline run_id: {run_id}")
     subset_count = parse_sku_pairs_count(args.sku_pairs)
@@ -755,17 +950,23 @@ def main() -> int:
         _run(_build_coverage_screen_cmd(args, sql_args, run_id, "pre_load", "input_coverage_screen"))
 
     def _pipeline_format_screen() -> None:
-        _run([
-            sys.executable,
-            "-m",
-            "scripts.preflight.check_pipeline_export_format",
-            "--policy",
-            args.pipeline_format_policy,
-            "--require-period",
-            _pipeline_required_period(args),
-            "--freshness-policy",
-            getattr(args, "pipeline_freshness_policy", "fail"),
-        ])
+        # Output is captured so the verdict lands in verdict.json, which the
+        # input_gates record reads (the check itself only prints).
+        _run_capture_gate(
+            [
+                sys.executable,
+                "-m",
+                "scripts.preflight.check_pipeline_export_format",
+                "--policy",
+                args.pipeline_format_policy,
+                "--require-period",
+                _pipeline_required_period(args),
+                "--freshness-policy",
+                getattr(args, "pipeline_freshness_policy", "fail"),
+            ],
+            BASE / "outputs" / f"{run_id}_input_pipeline_format" / "verdict.json",
+            gate_prefix="[GATE] pipeline_export_",
+        )
 
     def _closed_opps_screen() -> None:
         _run([
@@ -926,10 +1127,48 @@ def main() -> int:
         cmd_fc += _campaign_stage_flags(args.model_config, "run_forecasts")
         if args.forecast_horizon != 12:
             cmd_fc += ["--forecast-horizon", str(args.forecast_horizon)]
+        if args.stabilizer == "on":
+            cmd_fc += ["--blend-tau", str(STABILIZER_BLEND_TAU)]
         _run(cmd_fc)
         forecast_run_dir = _latest_stage_run_dir("run_forecasts")
         stage_run_dirs["run_forecasts"] = forecast_run_dir
         forecast_parquet = forecast_run_dir / "forecast_library.parquet"
+        # Every run leaves an input-gate record; next cycle's stabilizer reads it to
+        # decide whether this run may anchor (bad-prior escape). RUNNING before the
+        # load, SUCCESS right after it, so the record always describes the attempt
+        # whose rows are in fact_forecast_monthly.
+        import uuid
+
+        gate_notes = _input_gate_notes(args, stage_run_dirs, attempt_id=str(uuid.uuid4()))
+        _record_input_gates(args, run_id, "RUNNING", gate_notes)
+        stabilizer_audit = None
+        if args.stabilizer == "on":
+            stab_dir = BASE / "outputs" / f"{run_id}_publish_stabilizer"
+            stabilized = forecast_run_dir / "forecast_library_stabilized.parquet"
+            cmd_stab = [
+                sys.executable,
+                "-m",
+                "scripts.forecast.run_publish_stabilizer",
+                "--run-id",
+                run_id,
+                "--target-table",
+                args.forecast_target_table,
+                "--model-config",
+                args.model_config,
+                "--forecast-parquet-in",
+                str(forecast_parquet),
+                "--forecast-parquet-out",
+                str(stabilized),
+                "--out-dir",
+                str(stab_dir),
+                *sql_args,
+            ]
+            if args.stabilizer_ignore_prior:
+                cmd_stab.append("--ignore-prior")
+            _run(cmd_stab)
+            stage_run_dirs["publish_stabilizer"] = stab_dir
+            forecast_parquet = stabilized
+            stabilizer_audit = stab_dir / "stabilization_audit.parquet"
         _run(
             [
                 sys.executable,
@@ -944,6 +1183,23 @@ def main() -> int:
                 *sql_args,
             ]
         )
+        _record_input_gates(args, run_id, "SUCCESS", gate_notes)
+        if stabilizer_audit is not None:
+            # after the forecast load succeeded: the audit never describes rows that did not land
+            _run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.forecast.run_publish_stabilizer",
+                    "--run-id",
+                    run_id,
+                    "--target-table",
+                    args.forecast_target_table,
+                    "--persist-audit",
+                    str(stabilizer_audit),
+                    *sql_args,
+                ]
+            )
         forecast_table = (
             "dbo.fact_forecast_monthly"
             if args.forecast_target_table == "prod"
