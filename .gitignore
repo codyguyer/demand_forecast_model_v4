@@ -29,3 +29,6 @@ diagnostics/*/data/*.parquet
 !config/essbase_coverage_allowlist.csv
 # Monthly Salesforce closed-opportunity exports: saved fresh each month, not versioned
 data/raw/salesforce/Closed Opportunities/
+
+# 0+12 planning-sheet workbook backups stay local
+data/processed/planning_0p12_backups/
