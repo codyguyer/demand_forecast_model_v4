@@ -11,7 +11,6 @@ from src.demand_forecast.discontinued import (
     load_discontinued_sku_map,
     normalize_catalog_forecast_status,
 )
-import scripts.sql.load_product_catalog_bu_to_sql as load_product_catalog_bu_to_sql
 import scripts.sql.load_to_sql_server as load_to_sql_server
 
 
@@ -58,7 +57,7 @@ class TestArchiveStatusControls(unittest.TestCase):
         self.assertEqual(archived[("A-095-12-930-166", "D100")], "archived")
         self.assertEqual(archived[("225", "D100")], "legacy-discontinued")
 
-    def test_bu_catalog_loader_defaults_blank_status_to_active(self) -> None:
+    def test_catalog_defaults_blank_status_to_active(self) -> None:
         raw = pd.DataFrame(
             [
                 {
@@ -84,7 +83,7 @@ class TestArchiveStatusControls(unittest.TestCase):
             ]
         )
 
-        normalized = load_product_catalog_bu_to_sql.normalize(raw)
+        normalized = normalize_catalog_forecast_status(raw)
 
         self.assertEqual(
             normalized["forecast_status"].tolist(),
