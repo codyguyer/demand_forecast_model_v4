@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, Optional
 
 import pandas as pd
 import yaml
+
+from ..pipeline_zero_line import POLICY_EXCLUDE, frame_zero_line_mask, resolve_policy
 
 LOGGER = logging.getLogger(__name__)
 
@@ -89,7 +91,24 @@ def rename_columns(df: pd.DataFrame, config: Dict[str, object]) -> pd.DataFrame:
     return df
 
 
-def clean_snapshots(df: pd.DataFrame, config_path: Path | str) -> pd.DataFrame:
+def apply_zero_line_rule(df: pd.DataFrame, zero_line_policy: Optional[str] = None) -> pd.DataFrame:
+    """0%/$0 rule (2026-11-23): such a line contributes 0 units.
+
+    The row is kept (it still counts as an opportunity line and keeps its stage,
+    dates and labels); only ``quantity`` is set to 0 so every unit sum and the
+    expected-units scoring downstream see 0. ``zero_prob_zero_price`` flags it.
+    """
+    mask = frame_zero_line_mask(df, probability_col="probability", total_price_col="total_price")
+    df["zero_prob_zero_price"] = mask
+    if mask.any() and resolve_policy(zero_line_policy) == POLICY_EXCLUDE and "quantity" in df.columns:
+        df.loc[mask, "quantity"] = 0.0
+        LOGGER.info("Zero-line rule: %d line(s) with 0%% probability and $0 price set to 0 units", int(mask.sum()))
+    return df
+
+
+def clean_snapshots(
+    df: pd.DataFrame, config_path: Path | str, zero_line_policy: Optional[str] = None
+) -> pd.DataFrame:
     config = load_columns_config(config_path)
     df = df.copy()
     df = rename_columns(df, config)
@@ -124,6 +143,7 @@ def clean_snapshots(df: pd.DataFrame, config_path: Path | str) -> pd.DataFrame:
 
     df = _coerce_dates(df, [col for col in DATE_COLUMNS if col != "month"])
     df = _coerce_numeric(df, NUMERIC_COLUMNS)
+    df = apply_zero_line_rule(df, zero_line_policy)
 
     if "month" in df.columns:
         snapshot_month = pd.to_datetime(df["month"], errors="coerce")
