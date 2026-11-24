@@ -162,6 +162,22 @@ class TestStageTotals(unittest.TestCase):
         for col in ("sum_total_price", "sum_factored_revenue", "sum_factored_quantity"):
             self.assertAlmostEqual(float(new[col].iloc[0]), float(old[col].iloc[0]))
 
+    def test_missing_probability_column_keeps_every_line(self) -> None:
+        # An export without a Probability column must not crash the loader; every
+        # line counts (blank probability keeps the line), same as the old sums.
+        pipeline = pd.DataFrame(
+            [
+                {"Month": "2026-03", "Business Unit": "D100", "Current OSC Product Name": "224",
+                 "Product Code": "224", "Stage": "5 - Negotiate", "Quantity": 7,
+                 "Total Price": 0, "Factored Revenue": 0, "Factored Quantity": 0},
+            ]
+        )
+        ref = pd.DataFrame(
+            [{"business_unit_code": "D100", "salesforce_product_name": "224", "group_key": "224"}]
+        )
+        out = build_stage_4_7_monthly_totals(pipeline, ref, zero_line_policy=POLICY_EXCLUDE)
+        self.assertAlmostEqual(float(out["sum_quantity"].iloc[0]), 7.0)
+
 
 class TestSummaryReport(unittest.TestCase):
     def test_prepare_numeric_zeroes_quantity_before_fill(self) -> None:
