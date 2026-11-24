@@ -9,6 +9,8 @@ import pandas as pd
 
 from .data_prep import normalize_code
 from .metrics import month_diff, safe_nanmean
+from .pipeline_zero_line import apply_to_quantity as _zero_line_quantity
+from .pipeline_zero_line import resolve_policy as _resolve_zero_line_policy
 from .probability_scale import FRACTION_MAX as PROBABILITY_FRACTION_MAX
 from .probability_scale import normalize_to_fraction
 
@@ -188,7 +190,17 @@ def load_pipeline_history(
     pipeline_all: Optional[pd.DataFrame] = None,
     pipeline_preprocessed: bool = False,
     pipeline_files: Optional[List[Path]] = None,
+    zero_line_policy: Optional[str] = None,
 ) -> pd.DataFrame:
+    """Per (snapshot_month, target_month) pipeline aggregates for one product.
+
+    ``pipeline_qty`` is the UNFACTORED unit sum. Under the default
+    ``zero_line_policy='exclude'`` a line with Probability == 0 AND Total Price == 0
+    contributes 0 to it (business rule 2026-11-23, see
+    :mod:`demand_forecast.pipeline_zero_line`); the factored / stage-weighted
+    columns are unchanged either way.
+    """
+    zero_line_policy = _resolve_zero_line_policy(zero_line_policy)
     frames = []
     slip_frames = []
 
@@ -242,6 +254,14 @@ def load_pipeline_history(
         else:
             quantity_col = "Quantity" if "Quantity" in df.columns else "Quantity W/ Decimal"
 
+        if "Probability" in df.columns and "Total Price" in df.columns:
+            # Raw Probability (0 is 0 on any scale), before normalization.
+            df["unfactored_qty"] = _zero_line_quantity(
+                df[quantity_col], df["Probability"], df["Total Price"], zero_line_policy
+            )
+        else:
+            df["unfactored_qty"] = df[quantity_col]
+
         if "Probability" in df.columns:
             prob = normalize_probability_fraction(
                 df["Probability"],
@@ -261,7 +281,7 @@ def load_pipeline_history(
         agg = (
             df.groupby(["snapshot_month", "target_month"], dropna=False)
             .agg(
-                pipeline_qty=(quantity_col, "sum"),
+                pipeline_qty=("unfactored_qty", "sum"),
                 pipeline_factored_qty=("Factored Quantity", "sum"),
                 pipeline_factored_revenue=("Factored Revenue", "sum"),
                 pipeline_stage_weighted_qty=("stage_weighted_qty", "sum"),

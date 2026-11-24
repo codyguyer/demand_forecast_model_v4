@@ -13,6 +13,8 @@ from typing import Optional
 import pandas as pd
 
 from src.demand_forecast.config import load_sql_defaults
+from src.demand_forecast.pipeline_zero_line import add_policy_argument as add_zero_line_policy_argument
+from src.demand_forecast.pipeline_zero_line import resolve_policy as resolve_zero_line_policy
 from src.demand_forecast.runtime_paths import resolve_input_file
 from src.demand_forecast.salesforce_stage_totals import build_stage_4_7_monthly_totals
 from src.demand_forecast.sql import connect
@@ -269,9 +271,13 @@ def build_closed_rows(closed_df: pd.DataFrame, source_file: str, batch_id: uuid.
     return rows
 
 
-def build_stage_4_7_total_rows(pipeline_by_file, ref_df: pd.DataFrame, batch_id: uuid.UUID):
+def build_stage_4_7_total_rows(
+    pipeline_by_file, ref_df: pd.DataFrame, batch_id: uuid.UUID, zero_line_policy: Optional[str] = None
+):
     pipeline_df = pd.concat([df.copy() for df in pipeline_by_file.values()], ignore_index=True) if pipeline_by_file else pd.DataFrame()
-    totals_df = build_stage_4_7_monthly_totals(pipeline_df, ref_df, normalize_value=s)
+    totals_df = build_stage_4_7_monthly_totals(
+        pipeline_df, ref_df, normalize_value=s, zero_line_policy=zero_line_policy
+    )
     rows = []
     for _, r in totals_df.iterrows():
         rows.append(
@@ -328,6 +334,7 @@ def parse_args():
              "warn reports and loads anyway; off skips the check. Added 2026-11-02 after "
              "2610/2611 went unfiled for every BU and every loader path accepted it.",
     )
+    add_zero_line_policy_argument(ap)
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args()
 
@@ -441,6 +448,8 @@ def main():
                 str(closed_opps_file),
                 "--data-source",
                 "excel",
+                "--pipeline-zero-line-policy",
+                resolve_zero_line_policy(args.pipeline_zero_line_policy),
             ],
         )
 
@@ -537,7 +546,9 @@ def main():
             "INSERT INTO dbo.fact_sf_product_reference_raw (source_file,source_row_number,business_unit_code,salesforce_product_name,group_key,units,load_batch_id) VALUES (?,?,?,?,?,?,?)",
         )
 
-        stage_4_7_rows = build_stage_4_7_total_rows(pipeline_by_file, ref_df, batch_id)
+        stage_4_7_rows = build_stage_4_7_total_rows(
+            pipeline_by_file, ref_df, batch_id, zero_line_policy=args.pipeline_zero_line_policy
+        )
         cur.execute("DELETE FROM dbo.fact_salesforce_monthly_totals_stage_4_7")
         many(
             cur,

@@ -22,6 +22,8 @@ import pandas as pd
 
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast.paths import REPO_ROOT
+from src.demand_forecast.pipeline_zero_line import add_policy_argument as add_zero_line_policy_argument
+from src.demand_forecast.pipeline_zero_line import apply_to_quantity as zero_line_quantity
 from src.demand_forecast.sql import connect
 
 DEFAULT_OUTPUT_NAME = "Salesforce Pipeline Monthly Summary.xlsx"
@@ -75,6 +77,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--reference", type=Path, default=DEFAULT_REFERENCE)
     parser.add_argument("--closed-opps", type=Path, default=DEFAULT_ROOT / CLOSED_OPPS_NAME)
+    add_zero_line_policy_argument(parser)
     return parser.parse_args()
 
 
@@ -232,9 +235,15 @@ def compute_flags(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def prepare_numeric(df: pd.DataFrame) -> pd.DataFrame:
+def prepare_numeric(df: pd.DataFrame, zero_line_policy: Optional[str] = None) -> pd.DataFrame:
+    # 0%/$0 rule (2026-11-23): judged on the RAW values, before blanks are filled with
+    # 0, so a blank price or probability keeps the line. Only Sum_Quantity changes;
+    # the line stays in the frame and in every opportunity/line count.
+    quantity = pd.to_numeric(df.get("Quantity"), errors="coerce")
+    if "Probability" in df.columns and "Total Price" in df.columns:
+        quantity = zero_line_quantity(quantity, df["Probability"], df["Total Price"], zero_line_policy)
     df["Total Price"] = pd.to_numeric(df.get("Total Price"), errors="coerce").fillna(0)
-    df["Quantity"] = pd.to_numeric(df.get("Quantity"), errors="coerce").fillna(0)
+    df["Quantity"] = quantity.fillna(0)
     return df
 
 
@@ -342,7 +351,9 @@ def build_closed_window_features(closed_df: pd.DataFrame, months: Iterable[pd.Ti
     return pd.concat(records, ignore_index=True)
 
 
-def _load_pipeline_excel(root: Path, reference: Dict[str, Dict[str, str]]) -> pd.DataFrame:
+def _load_pipeline_excel(
+    root: Path, reference: Dict[str, Dict[str, str]], zero_line_policy: Optional[str] = None
+) -> pd.DataFrame:
     files = list(discover_merged_files(root))
     if not files:
         raise RuntimeError(f"No merged pipeline files found in {root} matching '{MERGED_PATTERN}'.")
@@ -355,7 +366,7 @@ def _load_pipeline_excel(root: Path, reference: Dict[str, Dict[str, str]]) -> pd
             continue
         df = attach_group_keys(df, reference)
         df = df.dropna(subset=["group_key"])
-        df = prepare_numeric(df)
+        df = prepare_numeric(df, zero_line_policy)
         df = compute_flags(df)
         df = compute_top_decile_flags(df)
         df["Month"] = pd.to_datetime(df["Month"], format="%Y-%m", errors="coerce")
@@ -368,7 +379,9 @@ def _load_pipeline_excel(root: Path, reference: Dict[str, Dict[str, str]]) -> pd
     return all_data
 
 
-def _load_pipeline_sql(conn, reference: Dict[str, Dict[str, str]]) -> pd.DataFrame:
+def _load_pipeline_sql(
+    conn, reference: Dict[str, Dict[str, str]], zero_line_policy: Optional[str] = None
+) -> pd.DataFrame:
     sql = "SELECT row_payload_json FROM dbo.fact_salesforce_pipeline_snapshot_raw"
     raw = pd.read_sql_query(sql, conn)
     if raw.empty:
@@ -382,7 +395,7 @@ def _load_pipeline_sql(conn, reference: Dict[str, Dict[str, str]]) -> pd.DataFra
     all_data = all_data.dropna(subset=["Month"])
     all_data = attach_group_keys(all_data, reference)
     all_data = all_data.dropna(subset=["group_key"])
-    all_data = prepare_numeric(all_data)
+    all_data = prepare_numeric(all_data, zero_line_policy)
     all_data = compute_flags(all_data)
     all_data = compute_top_decile_flags(all_data)
     all_data["Month"] = all_data["Month"].dt.to_period("M").dt.to_timestamp()
@@ -427,6 +440,7 @@ def build_report(
     database: str,
     driver: str,
     fallback_to_excel: bool,
+    zero_line_policy: Optional[str] = None,
 ) -> Path:
     all_data = pd.DataFrame()
     grouped = pd.DataFrame()
@@ -440,7 +454,7 @@ def build_report(
                     reference = load_reference_map_sql(conn)
                     if not reference:
                         raise RuntimeError("No rows found in dbo.fact_sf_product_reference_raw.")
-                    all_data = _load_pipeline_sql(conn, reference)
+                    all_data = _load_pipeline_sql(conn, reference, zero_line_policy)
                     grouped = _aggregate_base(all_data)
                     max_month = all_data["Month"].max()
                     closed_df = load_closed_opportunities_sql(conn, reference, max_month)
@@ -452,7 +466,7 @@ def build_report(
 
     if grouped.empty:
         reference = load_reference_map(reference_path)
-        all_data = _load_pipeline_excel(root, reference)
+        all_data = _load_pipeline_excel(root, reference, zero_line_policy)
         grouped = _aggregate_base(all_data)
         max_month = all_data["Month"].max()
         if closed_opps_path.exists():
@@ -489,6 +503,7 @@ def main() -> None:
         database=args.database,
         driver=args.driver,
         fallback_to_excel=args.fallback_to_excel,
+        zero_line_policy=args.pipeline_zero_line_policy,
     )
     print(f"Wrote summary report to {result}")
 

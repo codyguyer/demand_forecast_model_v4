@@ -22,6 +22,8 @@ from src.demand_forecast.observability import (
 from src.demand_forecast.sql import connect_sql, parse_sku_pairs_count, record_stage_run
 from src.demand_forecast.config import load_sql_defaults
 from src.demand_forecast import forecast_spike_screen as spike_screen
+from src.demand_forecast.pipeline_zero_line import add_policy_argument as add_zero_line_policy_argument
+from src.demand_forecast.pipeline_zero_line import resolve_policy as resolve_zero_line_policy
 
 
 BASE = REPO_ROOT
@@ -148,6 +150,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="With --stabilizer on: publish raw for this run (e.g. last month's run was bad and is not registered yet).",
     )
+    add_zero_line_policy_argument(ap)
     ap.add_argument(
         "--skip-pipeline-format-check",
         action="store_true",
@@ -611,7 +614,16 @@ def _build_salesforce_refresh_cmd(args: argparse.Namespace, sql_args: list[str])
         "--require-period", _pipeline_required_period(args),
         "--pipeline-freshness-policy", getattr(args, "pipeline_freshness_policy", "fail"),
     ]
+    cmd += _zero_line_policy_flags(args)
     return cmd
+
+
+def _zero_line_policy_flags(args: argparse.Namespace) -> list[str]:
+    """Forward the resolved 0%/$0 pipeline-line policy to the stages that sum units."""
+    return [
+        "--pipeline-zero-line-policy",
+        resolve_zero_line_policy(getattr(args, "pipeline_zero_line_policy", None)),
+    ]
 
 
 def _build_forecasts_refresh_cmd(args: argparse.Namespace, sql_args: list[str]) -> list[str]:
@@ -1102,6 +1114,7 @@ def main() -> int:
         if args.max_workers is not None:
             cmd_multi += ["--max-workers", str(args.max_workers)]
         cmd_multi += _campaign_stage_flags(args.model_config, "multi_sku_engine")
+        cmd_multi += _zero_line_policy_flags(args)
         _run(cmd_multi)
         multi_run_dir = _latest_stage_run_dir("run_multi_sku_engine")
         stage_run_dirs["multi_sku_engine"] = multi_run_dir
@@ -1155,6 +1168,7 @@ def main() -> int:
         if args.max_workers is not None:
             cmd_fc += ["--max-workers", str(args.max_workers)]
         cmd_fc += _campaign_stage_flags(args.model_config, "run_forecasts")
+        cmd_fc += _zero_line_policy_flags(args)
         if args.forecast_horizon != 12:
             cmd_fc += ["--forecast-horizon", str(args.forecast_horizon)]
         if args.stabilizer == "on":

@@ -5,6 +5,8 @@ from typing import Callable
 
 import pandas as pd
 
+from .pipeline_zero_line import apply_to_quantity as _zero_line_quantity
+
 CANONICAL_RENAMES = [
     (re.compile(r"folding kennels", flags=re.IGNORECASE), "Space Savers"),
     (re.compile(r"artisan casework", flags=re.IGNORECASE), "Artizan Casework"),
@@ -51,6 +53,7 @@ def build_stage_4_7_monthly_totals(
     pipeline_df: pd.DataFrame,
     reference_df: pd.DataFrame,
     normalize_value: Callable[[object], str | None] | None = None,
+    zero_line_policy: str | None = None,
 ) -> pd.DataFrame:
     if pipeline_df.empty:
         return pd.DataFrame(
@@ -86,6 +89,7 @@ def build_stage_4_7_monthly_totals(
         "Product Code",
         "Current OSC Product Name",
         "Stage",
+        "Probability",
         "Quantity",
         "Total Price",
         "Factored Revenue",
@@ -99,7 +103,10 @@ def build_stage_4_7_monthly_totals(
     frame["stage_num"] = frame["Stage"].map(_parse_stage_number)
     frame["current_osc_product_name_norm"] = frame["Current OSC Product Name"].map(_normalize_lookup_key)
     frame["product_code_norm"] = frame["Product Code"].map(_normalize_lookup_key)
-    frame["quantity_value"] = _numeric(frame["Quantity"])
+    # 0%/$0 rule (2026-11-23): such a line adds 0 to the unfactored quantity.
+    frame["quantity_value"] = _zero_line_quantity(
+        _numeric(frame["Quantity"]), frame["Probability"], frame["Total Price"], zero_line_policy
+    )
     frame["total_price_value"] = _numeric(frame["Total Price"])
     frame["factored_revenue_value"] = _numeric(frame["Factored Revenue"])
     frame["factored_quantity_value"] = _numeric(frame["Factored Quantity"])

@@ -86,6 +86,9 @@ from src.demand_forecast.probability_scale import (
     add_policy_argument as add_probability_scale_policy_argument,
     enforce_probability_scale,
 )
+from src.demand_forecast.pipeline_zero_line import (
+    add_policy_argument as add_pipeline_zero_line_policy_argument,
+)
 from src.demand_forecast.transition import apply_product_transitions
 from src.demand_forecast.contracts import (
     CONTRACT_SCHEMA_VERSION,
@@ -238,6 +241,7 @@ def _parse_args():
         help="Disable Salesforce summary/pipeline influence for counterfactual experiments.",
     )
     add_probability_scale_policy_argument(parser)
+    add_pipeline_zero_line_policy_argument(parser)
     parser.add_argument(
         "--compare-model-selection",
         action="store_true",
@@ -651,6 +655,7 @@ def load_pipeline_history(
     sf_codes: Optional[List[str]] = None,
     pipeline_all: Optional[pd.DataFrame] = None,
     pipeline_preprocessed: bool = False,
+    zero_line_policy: Optional[str] = None,
 ) -> pd.DataFrame:
     return _load_pipeline_history_shared(
         product_id=product_id,
@@ -659,6 +664,7 @@ def load_pipeline_history(
         pipeline_all=pipeline_all,
         pipeline_preprocessed=pipeline_preprocessed,
         pipeline_files=PIPELINE_FILES,
+        zero_line_policy=zero_line_policy,
     )
 
 
@@ -4582,6 +4588,7 @@ def main():
                     sf_codes=sf_codes,
                     pipeline_all=pipeline_all,
                     pipeline_preprocessed=pipeline_preprocessed,
+                    zero_line_policy=getattr(args, "pipeline_zero_line_policy", None),
                 )
             else:
                 pipeline_skip_reason = pipeline_skip_reason or "No pipeline files available."
