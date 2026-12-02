@@ -26,10 +26,10 @@ defaults:
 
 products:
   - {product_code: "626", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 7292.98, rank: 1, reason: "Medical; 8.3% of Jan-Aug 2026 stats $ error; stats WAPE 40%"}
-  - {product_code: "224", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 4584.98, rank: 2, reason: "Medical; 6.9% of Jan-Aug 2026 stats $ error; stats WAPE 27%"}
+  - {product_code: "228", bu_code: D100, reference_codes: ["224"], family: "Medical Tables", planned_in: quantity, unit_price_usd: 4584.98, rank: 2, reason: "Medical; 6.9% of Jan-Aug 2026 stats $ error; stats WAPE 27%"}
   - {product_code: "M11-050", bu_code: D200, family: "Sterilizers", planned_in: quantity, unit_price_usd: 2889.97, rank: 3, reason: "Dental; 5.1% of Jan-Aug 2026 stats $ error; stats WAPE 29%"}
   - {product_code: "626_S_WD", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 9369.87, rank: 4, reason: "Medical; 4.7% of Jan-Aug 2026 stats $ error; stats WAPE 38%"}
-  - {product_code: "225", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 6171.91, rank: 5, reason: "Medical; 4.0% of Jan-Aug 2026 stats $ error; stats WAPE 27%"}
+  - {product_code: "229", bu_code: D100, reference_codes: ["225"], family: "Medical Tables", planned_in: quantity, unit_price_usd: 6171.91, rank: 5, reason: "Medical; 4.0% of Jan-Aug 2026 stats $ error; stats WAPE 27%"}
   - {product_code: "Preva", bu_code: D200, family: "Imaging", planned_in: quantity, unit_price_usd: 3781.51, rank: 6, reason: "Dental; 3.2% of Jan-Aug 2026 stats $ error; stats WAPE 43%"}
   - {product_code: "Casework", bu_code: D300, family: "Cabinetry", planned_in: dollars, unit_price_usd: 1.00, rank: 7, reason: "Animal Health; 2.8% of Jan-Aug 2026 stats $ error; stats WAPE 57%"}
   - {product_code: "626_S_WS", bu_code: D100, family: "Medical Tables", planned_in: quantity, unit_price_usd: 9571.87, rank: 8, reason: "Medical; 2.7% of Jan-Aug 2026 stats $ error; stats WAPE 40%"}
