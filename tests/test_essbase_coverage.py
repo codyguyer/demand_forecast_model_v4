@@ -243,6 +243,25 @@ class TestRowGridChecks(_Base):
         self.assertEqual(self.screen(t_plain)[0][0].status, "fail")
         self.assertEqual(self.screen(t_alias)[0][0].status, "pass")
 
+    def test_grid_bu_alias_folds_division_grid_rows_to_d200(self) -> None:
+        """All-BU Division grid rows satisfy the roster whether the catalog says Division or D200."""
+        path = self.dir / "division_like.xlsx"
+        _write_row_grid(path, {"Essbase_raw_data_qty (Division)": _rows_for("ITEM_9A599001", "Division")})
+        sheets = [("Essbase_raw_data_qty (Division)", {"skiprows": 5}, "quantity")]
+        for catalog_bu in ("Division", "D200"):
+            with self.subTest(catalog_bu=catalog_bu):
+                cat = self.dir / f"cat_{catalog_bu}.xlsx"
+                _write_catalog(cat, [{"group_key": "9A599001", "business_unit_code": catalog_bu, "sku_list": "ITEM_9A599001", "salesforce_feature_mode": "quantity", "forecast_status": "active", "is_active": True}])
+                self.roster = cov.roster_from_catalog(cat)
+                self.resolver = cov.catalog_resolver(cov.build_catalog_maps_compat(cat))
+                target = _target(path, sheets, [("member_present", "fail", {})], grid_bu_alias={"DIVISION": "D200"})
+                frame, _ = cov.read_target_frame(target)
+                self.assertEqual(set(frame["bu_norm"]), {"D200"})
+                self.assertEqual(self.screen(target)[0][0].status, "pass")
+        # Without the alias a D200 catalog row finds no grid member (the Division rows don't count).
+        plain = _target(path, sheets, [("member_present", "fail", {})])
+        self.assertEqual(self.screen(plain)[0][0].status, "fail")
+
     def test_missing_optional_sheet_is_skipped_required_sheet_raises(self) -> None:
         path = self.dir / "one.xlsx"
         _write_row_grid(path, {"Essbase_raw_data_qty": _rows_for("Prod_204", "D100")})
@@ -491,6 +510,8 @@ class TestConfigLoading(unittest.TestCase):
         self.assertEqual(specs(keys["bookings"]), list(BOOKINGS_SHEETS))
         self.assertEqual(keys["sql_roster"].phase, "post_load")
         self.assertEqual(keys["shipments"].bu_alias, {"DIVISION": "D200"})
+        for key in ("actuals", "bookings", "budget", "forecasts"):
+            self.assertEqual(keys[key].grid_bu_alias, {"DIVISION": "D200"}, key)
         self.assertTrue(cfg.allowlist and cfg.allowlist.exists())
 
 

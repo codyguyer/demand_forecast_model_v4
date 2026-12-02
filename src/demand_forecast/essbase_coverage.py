@@ -220,6 +220,10 @@ class CoverageTarget:
     # Roster BU literal -> grid BU literal (e.g. catalog 'Division' rows sit under
     # D200 in the shipments hierarchy). Applied to the roster before workbook checks.
     bu_alias: Mapping[str, str] = field(default_factory=dict)
+    # Grid BU literal -> roster BU literal, applied to the parsed grid frame before
+    # members are resolved (e.g. the actuals/bookings "(Division)" sheets hold the
+    # all-BU Division member, which the catalog labels D200).
+    grid_bu_alias: Mapping[str, str] = field(default_factory=dict)
     description: str = ""
 
 
@@ -331,6 +335,7 @@ def load_coverage_config(path: Path, base_dir: Optional[Path] = None, path_vars:
                 required=bool(raw.get("required", True)),
                 bu_default=raw.get("bu_default"),
                 bu_alias={str(k).upper(): str(v).upper() for k, v in (raw.get("bu_alias") or {}).items()},
+                grid_bu_alias={str(k).upper(): str(v).upper() for k, v in (raw.get("grid_bu_alias") or {}).items()},
                 description=str(raw.get("description", "")),
             )
         )
@@ -694,6 +699,8 @@ def read_target_frame(target: CoverageTarget) -> tuple[pd.DataFrame, list[dict[s
         infos.append(info)
         frames.append(df)
     frame = pd.concat(frames, ignore_index=True) if frames else _empty_frame()
+    if target.grid_bu_alias and not frame.empty:
+        frame["bu_norm"] = frame["bu_norm"].map(lambda b: target.grid_bu_alias.get(b, b))
     return frame, infos
 
 
@@ -1348,6 +1355,9 @@ def alias_roster(roster: Roster, bu_alias: Mapping[str, str]) -> Roster:
 def run_workbook_checks(frame: pd.DataFrame, roster: Roster, target: CoverageTarget, ctx: CheckContext) -> list[CheckResult]:
     results: list[CheckResult] = []
     roster = alias_roster(roster, target.bu_alias)
+    # The same fold on the catalog side, so a catalog row still labelled
+    # 'Division' and a grid row folded to D200 agree (either order of rollout).
+    roster = alias_roster(roster, target.grid_bu_alias)
     for spec in target.checks:
         fn = CHECKS.get(spec.name)
         if fn is None:

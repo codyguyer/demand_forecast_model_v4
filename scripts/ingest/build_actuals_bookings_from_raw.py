@@ -4,7 +4,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Dict, Iterable, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -28,6 +28,62 @@ BOOKINGS_SHEETS = (
     ("Essbase_raw_data", 3),
     ("Essbase_raw_data (division)", 3),
 )
+
+# Essbase BU member "Division" = the sum of D100 + D200 + D300. Two Dental
+# products (9A599001, 9A682001) are planned by Dental as one all-BU number, so
+# their grid rows sit under "Division". The DATA stays that all-BU total; it is
+# LABELLED D200 everywhere downstream (catalog, fact tables, forecasts), the same
+# fold the budget / forecast-input / shipments loaders and FVA already apply.
+DIVISION_BU = "DIVISION"
+DIVISION_TARGET_BU = "D200"
+
+
+def fold_division_bu(bu: object) -> str:
+    """Normalize a BU code and relabel the all-BU ``Division`` member as D200."""
+    code = normalize_code(bu)
+    return DIVISION_TARGET_BU if code == DIVISION_BU else code
+
+
+class DivisionBuCollisionError(RuntimeError):
+    """A product-month has rows under both ``Division`` and D200.
+
+    Folding Division into D200 would then ADD the all-BU total to the D200 slice
+    (double count), so the combined file must not be rebuilt.
+    """
+
+
+def check_division_collisions(
+    df: pd.DataFrame,
+    label: str,
+    key_cols: Sequence[str] = ("Product", "Month"),
+    source_col: str = "source_bu",
+) -> None:
+    """Fail closed if any key (e.g. Product+Month) has both a Division and a D200 source row.
+
+    ``source_col`` holds the BU exactly as the grid wrote it (before the fold).
+    Shared with the budget / forecast-input loaders, which apply the same fold.
+    """
+    if df.empty or source_col not in df.columns:
+        return
+    source = df[source_col].map(normalize_code)
+    flags = df[list(key_cols)].assign(
+        _from_division=source.eq(DIVISION_BU).to_numpy(),
+        _from_target=source.eq(DIVISION_TARGET_BU).to_numpy(),
+    )
+    both = (
+        flags.groupby(list(key_cols), dropna=False)[["_from_division", "_from_target"]]
+        .any()
+        .query("_from_division and _from_target")
+    )
+    if not both.empty:
+        products = sorted({str(idx[0] if isinstance(idx, tuple) else idx) for idx in both.index})
+        raise DivisionBuCollisionError(
+            f"{label}: {len(both)} product-month(s) have rows under both Division and "
+            f"{DIVISION_TARGET_BU} for {products}. Relabelling Division as {DIVISION_TARGET_BU} "
+            "would double count them. Remove the duplicate member block from the grid "
+            "(keep the Division row for all-BU products) and rebuild."
+        )
+
 
 MONTH_MAP = {
     "JAN": 1,
@@ -115,7 +171,7 @@ def build_catalog_maps(path: Path) -> CatalogMaps:
     by_sku: Dict[str, str] = {}
     by_group: Dict[str, str] = {}
     for _, row in catalog.iterrows():
-        bu = normalize_code(row.get("business_unit_code"))
+        bu = fold_division_bu(row.get("business_unit_code"))
         group = normalize_code(row.get("group_key"))
         raw_sku_list = row.get("sku_list")
         if isinstance(raw_sku_list, str) and raw_sku_list.strip():
@@ -125,6 +181,16 @@ def build_catalog_maps(path: Path) -> CatalogMaps:
 
         for sku in sku_items:
             if sku and bu and group:
+                existing = by_sku_bu.get((sku, bu))
+                if existing is not None and existing != group:
+                    # e.g. one SKU listed under a 'Division' row and a D200 row for
+                    # different products: after the Division->D200 fold the map would
+                    # silently keep whichever row came last.
+                    raise ValueError(
+                        f"product_catalog_master.xlsx maps {sku} under BU {bu} to both "
+                        f"{existing!r} and {group!r} (Division rows count as D200). "
+                        "Fix the catalog so each SKU+BU belongs to one product."
+                    )
                 by_sku_bu[(sku, bu)] = group
             if sku and group and sku not in by_sku:
                 by_sku[sku] = group
@@ -138,7 +204,7 @@ def map_group_key(
     raw_code: object, raw_bu: object, catalog_maps: CatalogMaps
 ) -> Optional[str]:
     code_norm = normalize_code(raw_code)
-    bu_norm = normalize_code(raw_bu)
+    bu_norm = fold_division_bu(raw_bu)
     if (code_norm, bu_norm) in catalog_maps.by_sku_bu:
         return catalog_maps.by_sku_bu[(code_norm, bu_norm)]
     if code_norm in catalog_maps.by_sku:
@@ -231,13 +297,17 @@ def load_raw_sheet(
     for line in dedup_report.lines():
         print(line)
 
+    # Keep the grid's own BU for the collision check, then label Division as D200.
+    df["source_bu"] = [normalize_code(bu) for bu in df["Division"]]
+    df["Division"] = [fold_division_bu(bu) for bu in df["Division"]]
+
     df["Product"] = [
         map_group_key(code, bu, catalog_maps) for code, bu in zip(df["raw_product"], df["Division"])
     ]
 
     invalid = df[df["Product"].isna()].copy()
     df = df.dropna(subset=["Product", "Month"])
-    df = df[["Product", "Division", "Month", value_name]]
+    df = df[["Product", "Division", "Month", value_name, "source_bu"]]
     return df, invalid
 
 
@@ -264,6 +334,9 @@ def load_raw_sheets(
             invalid_frames.append(invalid)
 
     combined = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    if not combined.empty:
+        check_division_collisions(combined, f"{path.name} ({value_name})")
+        combined = combined.drop(columns=["source_bu"])
     invalid_combined = (
         pd.concat(invalid_frames, ignore_index=True) if invalid_frames else pd.DataFrame()
     )

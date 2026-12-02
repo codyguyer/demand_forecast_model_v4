@@ -17,6 +17,7 @@ from src.demand_forecast.grid_dedup import collapse_duplicate_grid_rows
 from scripts.ingest.build_actuals_bookings_from_raw import (
     PRODUCT_CATALOG_PATH,
     build_catalog_maps,
+    check_division_collisions,
     map_group_key,
     normalize_code,
     parse_month_year,
@@ -103,6 +104,11 @@ def load_forecast_sheet(
 
     valid = raw.dropna(subset=["product_code", "forecast_month"]).copy()
     valid = valid[valid["bu_code"].ne("")].copy()
+    # Division rows are relabelled D200 above; refuse a product-month that also has a D200 row.
+    check_division_collisions(
+        valid, f"{path.name}:{sheet_name}",
+        key_cols=("product_code", "forecast_month", "forecast_measure"), source_col="raw_bu_code",
+    )
     valid = valid.sort_values(
         ["product_code", "bu_code", "forecast_month", "forecast_measure", "raw_product_code", "raw_bu_code"]
     )
@@ -162,6 +168,11 @@ def load_forecast_sheets(path: Path, catalog_path: Path) -> tuple[pd.DataFrame, 
             invalid_frames.append(invalid)
 
     valid = pd.concat(valid_frames, ignore_index=True) if valid_frames else pd.DataFrame()
+    # Same check across sheets: the "(Division)" sheet vs the D200 qty/dollars sheets.
+    check_division_collisions(
+        valid, path.name,
+        key_cols=("product_code", "forecast_month", "forecast_measure"), source_col="raw_bu_code",
+    )
     invalid = pd.concat(invalid_frames, ignore_index=True) if invalid_frames else pd.DataFrame()
     return valid, invalid, source_row_counts, invalid_row_counts
 

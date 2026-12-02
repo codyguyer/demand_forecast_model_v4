@@ -38,6 +38,8 @@ targets:
       - {name: "Essbase_raw_data_qty (Division)", skiprows: 5, measure: quantity}
       - {name: Essbase_raw_data_dollars, skiprows: 5, measure: dollars}
     roster: {source: catalog}
+    # the "(Division)" sheets hold the all-BU Division member, labelled D200 in the catalog
+    grid_bu_alias: {DIVISION: D200}
     fy_rule: {kind: last_n_fy, n: 5}
     checks:
       # >= half the roster missing = a broken grid, not a known gap: hard fail even
@@ -58,6 +60,8 @@ targets:
       - {name: Essbase_raw_data, skiprows: 3, measure: dollars}
       - {name: "Essbase_raw_data (division)", skiprows: 3, measure: dollars}
     roster: {source: catalog}
+    # the "(Division)" sheets hold the all-BU Division member, labelled D200 in the catalog
+    grid_bu_alias: {DIVISION: D200}
     fy_rule: {kind: last_n_fy, n: 5}
     checks:
       # >= half the roster missing = a broken grid (the 2026-10-01 column shift left
@@ -79,6 +83,8 @@ targets:
       - {name: "Essbase_raw_data_qty (Division)", skiprows: 4, measure: quantity}
       - {name: Essbase_raw_data_dollars, skiprows: 4, measure: dollars}
     roster: {source: catalog}
+    # the "(Division)" sheets hold the all-BU Division member, labelled D200 in the catalog
+    grid_bu_alias: {DIVISION: D200}
     # next FY rows must exist in the grid from October so the new budget lands.
     fy_rule: {kind: last_n_fy, n: 5, next_fy_from_month: 10}
     checks:
@@ -99,6 +105,8 @@ targets:
       - {name: "Essbase_raw_data_qty (Division)", skiprows: 4, measure: quantity}
       - {name: Essbase_raw_data_dollars, skiprows: 4, measure: dollars}
     roster: {source: catalog}
+    # the "(Division)" sheets hold the all-BU Division member, labelled D200 in the catalog
+    grid_bu_alias: {DIVISION: D200}
     # Same window as budget: the grid holds FY22 onward for every member, and the
     # ODS Essbase job pulls the same years, so a missing past FY is a real gap.
     fy_rule: {kind: last_n_fy, n: 5, next_fy_from_month: 10}
