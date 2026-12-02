@@ -26,7 +26,7 @@ class TestMultiSkuSubsetFilter(unittest.TestCase):
             }
         )
         filtered = multi._filter_to_sku_pairs(df, {("224", "D100"), ("842", "D200")})
-        keys = set(zip(filtered["Product"], filtered["Division"]))
+        keys = set(zip(filtered["Product"], filtered["Division"], strict=False))
         self.assertEqual(keys, {("224", "D100"), ("842", "D200")})
 
 

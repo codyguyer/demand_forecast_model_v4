@@ -12,7 +12,7 @@ import pandas as pd
 
 LOGGER = logging.getLogger(__name__)
 
-from .push_redistribution import (
+from .push_redistribution import (  # noqa: E402
     apply_push_redistribution,
     compute_push_pmf,
 )

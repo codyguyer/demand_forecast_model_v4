@@ -18,8 +18,10 @@ def _write_html_xls(path: Path, bu: str, product_code: str) -> None:
     html = (
         "<head><META http-equiv=\"Content-Type\" content=\"text/html; charset=ISO-8859-1\"></head>"
         "<table>"
-        "<tr><th>Opportunity ID</th><th>Product Code</th><th>Business Unit</th><th>Close Date</th></tr>"
-        f"<tr><td>OPP-{bu}-1</td><td>{product_code}</td><td>{bu}</td><td>2026-01-15</td></tr>"
+        "<tr><th>Opportunity ID</th><th>Product Code</th><th>Business Unit</th><th>Stage</th>"
+        "<th>Created Date</th><th>Close Date</th></tr>"
+        f"<tr><td>OPP-{bu}-1</td><td>{product_code}</td><td>{bu}</td><td>Closed Won</td>"
+        "<td>2025-11-03</td><td>2026-01-15</td></tr>"
         "</table>"
     )
     path.write_text(html, encoding="latin-1")

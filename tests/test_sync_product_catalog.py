@@ -153,6 +153,10 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(len(cfg["preserve"]), 9)
         if not str(sync.BASE).lower().startswith("c:\\users\\cguyer\\"):
             self.skipTest("not Cody's prod checkout")
+        if sync.BASE.name != "demand_forecast_model_v4":
+            # v4_dev, worktrees and replicas must be refused; only the prod checkout is named.
+            self.assertIsNotNone(sync.publisher_refusal(sync.BASE, sync.DEFAULT_SHEET, cfg["authorized_publisher"]))
+            return
         self.assertIsNone(sync.publisher_refusal(sync.BASE, sync.DEFAULT_SHEET, cfg["authorized_publisher"]))
 
 

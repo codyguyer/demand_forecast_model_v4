@@ -7,7 +7,6 @@ import pandas as pd
 
 from .data_prep import normalize_code
 
-
 DEFAULT_RELATIVE_PATH = Path("config") / "discontinued_sku_pairs.csv"
 DEFAULT_CATALOG_PATH = Path("data") / "raw" / "product_catalog_master.xlsx"
 
@@ -113,7 +112,7 @@ def exclude_discontinued_rows(
     out = df.copy()
     out["_prod_norm"] = out[product_col].apply(normalize_code)
     out["_div_norm"] = out[division_col].astype(str).apply(normalize_code)
-    keys = list(zip(out["_prod_norm"], out["_div_norm"]))
+    keys = list(zip(out["_prod_norm"], out["_div_norm"], strict=False))
     excluded_mask = pd.Series([key in discontinued_map for key in keys], index=out.index)
     excluded_df = out.loc[excluded_mask, [product_col, division_col, "_prod_norm", "_div_norm"]].copy()
     kept = out.loc[~excluded_mask].drop(columns=["_prod_norm", "_div_norm"])

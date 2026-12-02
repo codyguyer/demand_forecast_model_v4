@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import unittest
-from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,12 +9,12 @@ import numpy as np
 import pandas as pd
 
 from src.demand_forecast.transition import (
-    blend_legacy_history,
-    evaluate_cutover,
-    _strip_prelaunch_zeros,
-    _naive_seasonal_mae,
     _build_raw_product_lookup,
     _build_sku_to_group_key_map,
+    _naive_seasonal_mae,
+    _strip_prelaunch_zeros,
+    blend_legacy_history,
+    evaluate_cutover,
     load_transition_map,
 )
 

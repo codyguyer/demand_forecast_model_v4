@@ -9,14 +9,14 @@ from typing import Dict, Iterable, Tuple
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.compose import ColumnTransformer
 from sklearn.calibration import CalibratedClassifierCV
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
-from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
-from sklearn.ensemble import HistGradientBoostingClassifier
 
 LOGGER = logging.getLogger(__name__)
 
@@ -221,7 +221,7 @@ def train_hazard_model(
     y_val = df_val_split["y"].astype(int)
     LOGGER.info("X_train shape: %s", X_train.shape)
     LOGGER.info("X_val shape: %s", X_val.shape)
-    y_prob = pipeline.predict_proba(X_val)[:, 1]
+    y_prob = pipeline.predict_proba(X_val)[:, 1]  # noqa: F841
     calibrator = _fit_calibrator(pipeline, X_val, y_val)
     y_prob_cal = calibrator.predict_proba(X_val)[:, 1]
 
@@ -325,7 +325,7 @@ def train_lightgbm(
         verbose=50,
     )
 
-    y_prob = model.predict_proba(X_val)[:, 1]
+    y_prob = model.predict_proba(X_val)[:, 1]  # noqa: F841
     calibrator = _fit_calibrator(model, X_val, y_val)
     y_prob_cal = calibrator.predict_proba(X_val)[:, 1]
     auc = roc_auc_score(y_val, y_prob_cal)

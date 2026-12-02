@@ -7,11 +7,11 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
+import scripts.sql.load_to_sql_server as load_to_sql_server
 from src.demand_forecast.discontinued import (
     load_discontinued_sku_map,
     normalize_catalog_forecast_status,
 )
-import scripts.sql.load_to_sql_server as load_to_sql_server
 
 
 class TestArchiveStatusControls(unittest.TestCase):
@@ -125,7 +125,9 @@ class TestArchiveStatusControls(unittest.TestCase):
         def capture_upsert(cur, table, key_cols, value_cols, rows):
             captured[table] = {"key_cols": key_cols, "value_cols": value_cols, "rows": rows}
 
-        with patch.object(load_to_sql_server, "upsert", side_effect=capture_upsert):
+        with patch.object(load_to_sql_server, "upsert", side_effect=capture_upsert), patch(
+            "src.demand_forecast.scheduled_changes.catalog_reload_guard", return_value=set()
+        ):
             load_to_sql_server.load_dimensions(cur=MagicMock(), data=data)
 
         prod = captured["dim_product"]

@@ -74,7 +74,9 @@ class FakeCursor:
         elif s.startswith("SELECT LOAD_BATCH_ID, LOAD_STARTED_AT_UTC, SOURCE_MANIFEST FROM DBO.ETL_LOAD_AUDIT"):
             self._rows = [(a[0], a[1], a[3]) for a in db.audit if a[2] == p[0] and a[4] == p[1]]
         elif s.startswith("INSERT INTO DBO.ETL_LOAD_AUDIT"):
-            db.begin(); db.audit.append([p[0], p[1], p[3], p[5], p[6]]); self.rowcount = 1
+            db.begin()
+            db.audit.append([p[0], p[1], p[3], p[5], p[6]])
+            self.rowcount = 1
         elif s.startswith("SELECT 1 FROM INFORMATION_SCHEMA.VIEWS"):
             self._rows = [(1,)] if db.history_view else []
         elif s.startswith("SELECT COUNT(*) FROM DBO.VW_FORECAST_UPLOAD_MONTHLY_HISTORY"):
@@ -89,18 +91,23 @@ class FakeCursor:
             v = db.bu.get((p[0], p[1]))
             self._rows = [(v,)] if v else []
         elif s.startswith("INSERT INTO DBO.PRODUCT_TRANSITION_MAP"):
-            db.begin(); db.transitions.append([p[0], p[1], p[2], p[3], "blending", p[4], p[5], None, p[6]])
+            db.begin()
+            db.transitions.append([p[0], p[1], p[2], p[3], "blending", p[4], p[5], None, p[6]])
             self.rowcount = 1
         elif s.startswith("UPDATE DBO.DIM_PRODUCT SET"):
-            db.begin(); key = (p[2], p[3])
+            db.begin()
+            key = (p[2], p[3])
             if key in db.dim and db.archive_rowcount == 1:
-                db.dim[key] = [False, "archived"]; self.rowcount = 1
+                db.dim[key] = [False, "archived"]
+                self.rowcount = 1
             else:
                 self.rowcount = 0
         elif s.startswith("UPDATE DBO.DIM_PRODUCT_BU_ATTRIBUTES"):
-            db.begin(); key = (p[0], p[1])
+            db.begin()
+            key = (p[0], p[1])
             if key in db.bu:
-                db.bu[key] = "archived"; self.rowcount = 1
+                db.bu[key] = "archived"
+                self.rowcount = 1
             else:
                 self.rowcount = 0
         else:
@@ -127,7 +134,8 @@ def make_repo(root: Path, catalog_dup=False):
         b"defaults:\r\n  horizon_months: 12\r\nproducts:\r\n"
         b'  - {product_code: "224", bu_code: D100, family: "Medical Tables", rank: 2}\r\n'
         b'  - {product_code: "626", bu_code: D100, family: "Medical Tables", rank: 1}\r\n')
-    wb = Workbook(); ws = wb.active
+    wb = Workbook()
+    ws = wb.active
     ws.append(["group_key", "business_unit_code", "product_family", "marketing_manager",
                "salesforce_feature_mode", "sku_list", "is_active", "forecast_status"])
     ws.append(["224", "D100", "Medical Tables", "x", "quantity", "Prod_224", True, "active"])
@@ -223,7 +231,9 @@ class ScheduledChangeTests(unittest.TestCase):
             shutil.rmtree(scratch, ignore_errors=True)
 
     def test_duplicate_catalog_rows_refuse(self):
-        shutil.rmtree(self.tmp); self.tmp.mkdir(); make_repo(self.tmp, catalog_dup=True)
+        shutil.rmtree(self.tmp)
+        self.tmp.mkdir()
+        make_repo(self.tmp, catalog_dup=True)
         db = FakeDB()
         with self.assertRaises(sc.ScheduledChangeError):
             self.run_mode(db, "apply", date(2026, 12, 1))
@@ -232,7 +242,8 @@ class ScheduledChangeTests(unittest.TestCase):
         db.transitions.append(["PROD_224", "D100", "PROD_228", "D100", status, "replacement", weight, None, notes])
 
     def test_held_existing_transition_blocks_archive(self):
-        db = FakeDB(); self._seed(db, "manual_hold")
+        db = FakeDB()
+        self._seed(db, "manual_hold")
         with self.assertRaises(sc.ScheduledChangeError):
             self.run_mode(db, "apply", date(2026, 12, 1))
         self.assertEqual(db.dim[("224", "D100")], [True, "active"])
@@ -241,13 +252,15 @@ class ScheduledChangeTests(unittest.TestCase):
         self.assertTrue(sc.unapplied_due([rep]))
 
     def test_mismatched_weight_blocks(self):
-        db = FakeDB(); self._seed(db, "blending", weight=0.5)
+        db = FakeDB()
+        self._seed(db, "blending", weight=0.5)
         with self.assertRaises(sc.ScheduledChangeError):
             self.run_mode(db, "apply", date(2026, 12, 1))
         self.assertEqual(db.dim[("224", "D100")], [True, "active"])
 
     def test_preexisting_matching_blending_row_is_accepted(self):
-        db = FakeDB(); self._seed(db, "blending")
+        db = FakeDB()
+        self._seed(db, "blending")
         rep = self.run_mode(db, "apply", date(2026, 12, 1))[0]
         self.assertTrue(rep.applied)
         self.assertEqual(len(db.transitions), 1)
@@ -262,7 +275,8 @@ class ScheduledChangeTests(unittest.TestCase):
         self.assertEqual(sc.applied_signature(boom, self.tmp, today=date(2026, 11, 1)), [])
 
     def test_marker_alone_does_not_make_graduated_legal(self):
-        db = FakeDB(); self._seed(db, "graduated", notes="[scheduled:test_cutover] forged")
+        db = FakeDB()
+        self._seed(db, "graduated", notes="[scheduled:test_cutover] forged")
         with self.assertRaises(sc.ScheduledChangeError):
             self.run_mode(db, "apply", date(2026, 12, 1))
         self.assertTrue(db.dim.get(("224", "D100"), [True])[0])   # 224 NOT archived
@@ -270,8 +284,10 @@ class ScheduledChangeTests(unittest.TestCase):
     def test_applied_graduated_row_still_reconciles_archive_drift(self):
         db = FakeDB()
         self.run_mode(db, "apply", date(2026, 12, 1))
-        db.transitions[0][4] = "graduated"; db.transitions[0][8] = ""      # notes wiped by a CSV reload
-        db.dim[("224", "D100")] = [True, "active"]; db.bu[("224", "D100")] = "active"   # drift
+        db.transitions[0][4] = "graduated"
+        db.transitions[0][8] = ""      # notes wiped by a CSV reload
+        db.dim[("224", "D100")] = [True, "active"]
+        db.bu[("224", "D100")] = "active"   # drift
         self.run_mode(db, "apply", date(2026, 12, 2))
         self.assertEqual(db.dim[("224", "D100")][0], False)
 
@@ -279,11 +295,14 @@ class ScheduledChangeTests(unittest.TestCase):
         # applied (record exists) + graduated + notes wiped by a CSV reload -> still applied
         ours = FakeDB()
         self.run_mode(ours, "apply", date(2026, 12, 1))
-        ours.transitions[0][4] = "graduated"; ours.transitions[0][8] = "csv reload wiped the notes"
+        ours.transitions[0][4] = "graduated"
+        ours.transitions[0][8] = "csv reload wiped the notes"
         self.assertTrue(sc.db_state(ours, sc.load_changes(self.tmp / sc.DEFAULT_CONFIG)[0])["applied"])
-        theirs = FakeDB(); self._seed(theirs, "graduated", notes="loaded from csv")
+        theirs = FakeDB()
+        self._seed(theirs, "graduated", notes="loaded from csv")
         st = sc.db_state(theirs, sc.load_changes(self.tmp / sc.DEFAULT_CONFIG)[0])
-        self.assertFalse(st["applied"]); self.assertTrue(st["blocked"])
+        self.assertFalse(st["applied"])
+        self.assertTrue(st["blocked"])
 
     def test_missing_history_view_refuses_to_archive(self):
         db = FakeDB(history_view=False)
@@ -317,7 +336,8 @@ class ScheduledChangeTests(unittest.TestCase):
         self.assertEqual(sc.catalog_reload_guard(db, self.tmp, today=date(2026, 12, 2)), {("224", "D100")})
 
     def test_reload_guard_refuses_when_held_row_blocked_the_change(self):
-        db = FakeDB(); self._seed(db, "manual_hold")
+        db = FakeDB()
+        self._seed(db, "manual_hold")
         with self.assertRaises(sc.ScheduledChangeError):
             self.run_mode(db, "apply", date(2026, 12, 1))
         with self.assertRaises(sc.ScheduledChangeError):
@@ -348,7 +368,8 @@ class ScheduledChangeTests(unittest.TestCase):
 
     def test_concurrent_apply_is_refused(self):
         lock = self.tmp / sc.LOCK_FILE
-        lock.parent.mkdir(parents=True, exist_ok=True); lock.write_text("other")
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("other")
         with self.assertRaises(sc.ScheduledChangeError):
             self.run_mode(FakeDB(), "apply", date(2026, 12, 1))
         self.assertTrue(lock.exists())  # the other holder's lock is left alone

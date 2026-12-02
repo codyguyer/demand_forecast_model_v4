@@ -8,15 +8,19 @@ They should FAIL until the SQL migration is applied.
 """
 from __future__ import annotations
 
-import unittest
 import sys
+import unittest
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from src.demand_forecast.config import load_sql_defaults
+if not (BASE / ".local" / "sql_connection.json").exists():
+    # Live-database integration test: needs this checkout's SQL connection file.
+    raise unittest.SkipTest("live-database test: no .local/sql_connection.json in this checkout")
+
+from src.demand_forecast.config import load_sql_defaults  # noqa: E402
 
 
 def _connect():

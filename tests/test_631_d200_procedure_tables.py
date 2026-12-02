@@ -21,6 +21,10 @@ BASE = Path(__file__).resolve().parents[1]
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
+if not (BASE / ".local" / "sql_connection.json").exists():
+    # Live-database integration test: needs this checkout's SQL connection file.
+    raise unittest.SkipTest("live-database test: no .local/sql_connection.json in this checkout")
+
 
 def _connect():
     cfg = json.loads((BASE / ".local" / "sql_connection.json").read_text(encoding="utf-8"))

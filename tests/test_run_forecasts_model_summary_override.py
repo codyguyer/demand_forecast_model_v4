@@ -12,6 +12,11 @@ import scripts.forecast.run_forecasts as rf
 
 
 class TestRunForecastsModelSummaryOverride(unittest.TestCase):
+    # Decorators, not more `with` items: the block below is at Python's nesting limit.
+    # Transitions and the archive screen are out of scope here (the SQL connection is a Mock,
+    # and with Salesforce disabled no catalog is loaded).
+    @patch.object(rf, "apply_product_transitions", new=lambda df, *_args, **_kwargs: (df, {}))
+    @patch.object(rf, "load_discontinued_sku_map", new=lambda *_args, **_kwargs: {})
     def test_model_summary_file_takes_precedence_over_sql_model_summary(self) -> None:
         df_actuals = pd.DataFrame(
             {

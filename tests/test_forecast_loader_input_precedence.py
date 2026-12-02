@@ -29,6 +29,7 @@ class TestForecastLoaderInputPrecedence(unittest.TestCase):
             run_id="TEST_RUN",
             forecast_file="explicit.xlsx",
             forecast_parquet_file=None,
+            target_table="test",
             dry_run=True,
         )
         with tempfile.TemporaryDirectory() as td:
