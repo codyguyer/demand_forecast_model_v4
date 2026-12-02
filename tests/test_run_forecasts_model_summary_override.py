@@ -16,7 +16,11 @@ class TestRunForecastsModelSummaryOverride(unittest.TestCase):
     # Transitions and the archive screen are out of scope here (the SQL connection is a Mock,
     # and with Salesforce disabled no catalog is loaded).
     @patch.object(rf, "apply_product_transitions", new=lambda df, *_args, **_kwargs: (df, {}))
-    @patch.object(rf, "load_discontinued_sku_map", new=lambda *_args, **_kwargs: {})
+    @patch.object(
+        rf,
+        "_load_product_catalog_sql",
+        new=lambda _conn: pd.DataFrame(columns=["group_key", "business_unit_code", "forecast_status"]),
+    )
     def test_model_summary_file_takes_precedence_over_sql_model_summary(self) -> None:
         df_actuals = pd.DataFrame(
             {

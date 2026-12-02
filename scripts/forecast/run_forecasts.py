@@ -4181,8 +4181,9 @@ def main():
                 overrides_path=notes_file,
                 apply_overrides=not getattr(args, "ignore_manual_overrides", False),
             )
+            # The catalog also drives the archive screen, so it loads with Salesforce off too.
+            catalog = _load_product_catalog_sql(sql_conn)
             if not args.disable_salesforce:
-                catalog = _load_product_catalog_sql(sql_conn)
                 pipeline_all = _load_pipeline_snapshots_sql(sql_conn, as_of_month=args.as_of_month)
                 sf_reference = _load_sf_product_reference_sql(sql_conn)
             source_used = "sql"

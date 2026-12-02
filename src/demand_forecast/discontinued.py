@@ -71,6 +71,10 @@ def load_discontinued_sku_map(
 ) -> Dict[Tuple[str, str], str]:
     out: Dict[Tuple[str, str], str] = {}
     catalog_controlled_keys: set[Tuple[str, str]] = set()
+    # A frame with no columns means "no catalog was loaded" (the callers' placeholder when
+    # Salesforce inputs are off), so read the catalog workbook like catalog_df=None does.
+    if catalog_df is not None and len(catalog_df.columns) == 0:
+        catalog_df = None
     if catalog_df is not None:
         catalog_controlled_keys = _catalog_controlled_keys(catalog_df)
         out.update(_catalog_archive_map(catalog_df))

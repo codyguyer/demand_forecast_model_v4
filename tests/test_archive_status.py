@@ -31,6 +31,31 @@ class TestArchiveStatusControls(unittest.TestCase):
 
         self.assertEqual(archived, {("A-095-12-930-166", "D100"): "archived"})
 
+    def test_placeholder_catalog_frame_falls_back_to_the_workbook(self) -> None:
+        """--disable-salesforce left the callers' empty placeholder frame in place and the
+        archive screen raised on it; a column-less frame now means 'read the workbook'."""
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            catalog_dir = base / "data" / "raw"
+            catalog_dir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame(
+                [
+                    {"group_key": "A-095-12-930-166", "business_unit_code": "D100", "forecast_status": "archived"},
+                    {"group_key": "204", "business_unit_code": "D100", "forecast_status": ""},
+                ]
+            ).to_excel(catalog_dir / "product_catalog_master.xlsx", index=False)
+
+            archived = load_discontinued_sku_map(base, catalog_df=pd.DataFrame())
+            no_workbook = load_discontinued_sku_map(base / "missing", catalog_df=pd.DataFrame())
+
+        self.assertEqual(archived, {("A-095-12-930-166", "D100"): "archived"})
+        self.assertEqual(no_workbook, {})
+
+    def test_loaded_catalog_with_no_rows_is_still_used(self) -> None:
+        empty_but_loaded = pd.DataFrame(columns=["group_key", "business_unit_code", "forecast_status"])
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(load_discontinued_sku_map(Path(td), catalog_df=empty_but_loaded), {})
+
     def test_catalog_status_overrides_legacy_csv(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
