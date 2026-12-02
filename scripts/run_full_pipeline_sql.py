@@ -150,6 +150,19 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="With --stabilizer on: publish raw for this run (e.g. last month's run was bad and is not registered yet).",
     )
+    ap.add_argument(
+        "--ensemble-blend",
+        choices=["off", "on"],
+        default="off",
+        help=(
+            "Ensemble blend (accuracy review 2026-11). 'on' adds stage ensemble_blend between stage 3 "
+            "and the publish stabilizer: the published value of each product-month becomes the "
+            "equal-weight mean of (stage-3 published, pooled cross-series model, mean of five simple "
+            "methods), and that blended library is what the stabilizer reads and the forecast load "
+            "writes. 12-month runs only: a run with --forecast-horizon other than 12 skips the stage "
+            "and says so. 'off' = today's behavior (the one-command rollback)."
+        ),
+    )
     add_zero_line_policy_argument(ap)
     ap.add_argument(
         "--skip-pipeline-format-check",
@@ -375,6 +388,53 @@ def parse_args() -> argparse.Namespace:
     if args.forecast_horizon != 12 and args.forecast_target_table == "prod":
         ap.error("--forecast-horizon other than 12 is for planning runs only; pass --forecast-target-table test")
     return args
+
+
+ENSEMBLE_BLEND_HORIZON = 12  # mirrors src.demand_forecast.ensemble_blend.HMAX
+ENSEMBLE_BLEND_LIBRARY = "forecast_library_ensemble.parquet"
+
+
+def _ensemble_blend_mode(args: argparse.Namespace) -> str:
+    """'off', 'on', or 'skipped_non_12_month' (flag on, but a planning run with a longer horizon:
+    the pooled model covers leads 1-12 only and the 24-month run stays on the stage-3 method)."""
+    if getattr(args, "ensemble_blend", "off") != "on":
+        return "off"
+    if getattr(args, "forecast_horizon", ENSEMBLE_BLEND_HORIZON) != ENSEMBLE_BLEND_HORIZON:
+        return "skipped_non_12_month"
+    return "on"
+
+
+def _validate_ensemble_blend(args: argparse.Namespace) -> None:
+    """Fail before any stage runs, not ninety minutes in at stage 3."""
+    if _ensemble_blend_mode(args) != "on":
+        return
+    import importlib.util
+
+    if importlib.util.find_spec("lightgbm") is None:
+        raise ValueError(
+            "--ensemble-blend on needs the lightgbm package (pip install -r requirements.txt). "
+            "Install it, or run with --ensemble-blend off."
+        )
+
+
+def _build_ensemble_blend_cmd(forecast_run_dir: Path, blend_dir: Path) -> list[str]:
+    """Ensemble-blend stage on stage 3's own outputs: its library and the stitched, completed-month
+    history it wrote beside it (so a successor product carries its legacy history). The blended
+    library lands in the stage-3 run folder; the audit and metrics in the stage's own folder.
+    No --long-horizon: a library with leads beyond 12 must stop the run, not be half-blended."""
+    return [
+        sys.executable,
+        "-m",
+        "scripts.forecast.run_ensemble_blend",
+        "--forecast-library",
+        str(forecast_run_dir / "forecast_library.parquet"),
+        "--actuals",
+        str(forecast_run_dir / "all_products_actuals_and_bookings_revised.xlsx"),
+        "--out-dir",
+        str(blend_dir),
+        "--library-out",
+        str(forecast_run_dir / ENSEMBLE_BLEND_LIBRARY),
+    ]
 
 
 def _campaign_stage_flags(model_config: str, stage: str) -> list[str]:
@@ -810,6 +870,7 @@ def _input_gate_notes(
         "forecast_target_table": args.forecast_target_table,
         "model_config": args.model_config,
         "stabilizer": args.stabilizer,
+        "ensemble_blend": _ensemble_blend_mode(args),
         "sku_subset": bool(args.sku_pairs),
     }
 
@@ -948,6 +1009,12 @@ def main() -> int:
         )
     if args.stabilizer_ignore_prior and args.stabilizer != "on":
         raise ValueError("--stabilizer-ignore-prior only applies with --stabilizer on.")
+    _validate_ensemble_blend(args)
+    if _ensemble_blend_mode(args) == "skipped_non_12_month":
+        print(
+            f"[ensemble] --ensemble-blend on is SKIPPED for this run: --forecast-horizon "
+            f"{args.forecast_horizon} (the blend covers 12-month runs only)."
+        )
     run_id = args.run_id or generate_run_id()
     print(f"Pipeline run_id: {run_id}")
     subset_count = parse_sku_pairs_count(args.sku_pairs)
@@ -1177,6 +1244,15 @@ def main() -> int:
         forecast_run_dir = _latest_stage_run_dir("run_forecasts")
         stage_run_dirs["run_forecasts"] = forecast_run_dir
         forecast_parquet = forecast_run_dir / "forecast_library.parquet"
+        if _ensemble_blend_mode(args) == "on":
+            # Before the stabilizer: it damps whatever is about to be published, so it must
+            # read the blended library. forecast_library.parquet stays untouched beside it.
+            blend_dir = BASE / "outputs" / f"{run_id}_ensemble_blend"
+            _run(_build_ensemble_blend_cmd(forecast_run_dir, blend_dir))
+            forecast_parquet = forecast_run_dir / ENSEMBLE_BLEND_LIBRARY
+            if not forecast_parquet.exists():
+                raise RuntimeError(f"--ensemble-blend on was requested but no {forecast_parquet} was written")
+            stage_run_dirs["ensemble_blend"] = blend_dir
         # Every run leaves an input-gate record; next cycle's stabilizer reads it to
         # decide whether this run may anchor (bad-prior escape). RUNNING before the
         # load, SUCCESS right after it, so the record always describes the attempt

@@ -238,6 +238,10 @@ def _run_full(args: argparse.Namespace, passthrough: List[str]) -> int:
         forwarded.append("--skip-catalog-sync")
     if "--coverage-policy" not in forwarded and not any(t.startswith("--coverage-policy=") for t in forwarded):
         forwarded += ["--coverage-policy", args.coverage_policy]
+    # --ensemble-blend is a wrapper arg too (phase3 needs it), so argparse takes it out of
+    # the passthrough; hand it back to the pipeline.
+    if args.ensemble_blend == "on":
+        forwarded += ["--ensemble-blend", "on"]
     cmd = _py("scripts/run_full_pipeline_sql.py", *forwarded)
     res = _run_stage(cmd, "v4_full", args.dry_run)
     if res is None:
@@ -505,6 +509,20 @@ _PHASE_SPEC = {
 }
 
 
+ENSEMBLE_BLEND_LIBRARY = "forecast_library_ensemble.parquet"
+REVISED_ACTUALS_NAME = "all_products_actuals_and_bookings_revised.xlsx"
+
+
+def _passthrough_value(passthrough: List[str], flag: str) -> Optional[str]:
+    """Value of `flag` in the passthrough, in either `--flag value` or `--flag=value` form."""
+    for i, tok in enumerate(passthrough):
+        if tok == flag and i + 1 < len(passthrough):
+            return passthrough[i + 1]
+        if tok.startswith(flag + "="):
+            return tok.split("=", 1)[1]
+    return None
+
+
 def _run_phase(mode: str, args: argparse.Namespace, passthrough: List[str]) -> int:
     spec = _PHASE_SPEC[mode]
     run_id = args.run_id
@@ -552,6 +570,30 @@ def _run_phase(mode: str, args: argparse.Namespace, passthrough: List[str]) -> i
             return 1
         parquet = str(out_dir / spec["parquet"])
         print(f"Latest output: {out_dir.name} -> {spec['parquet']}", flush=True)
+
+    # Stage B2 (phase3, --ensemble-blend on): blend the published values and load THAT file.
+    if mode == "phase3" and args.ensemble_blend == "on":
+        horizon = _passthrough_value(passthrough, "--forecast-horizon")
+        if horizon is not None and horizon != "12":
+            print(f"[ensemble] --ensemble-blend on is SKIPPED: --forecast-horizon {horizon} "
+                  "(the blend covers 12-month runs only).", flush=True)
+        else:
+            run_dir = (f"outputs/<latest{spec['out_suffix']}>" if args.dry_run else str(out_dir))
+            blended = f"{run_dir}/{ENSEMBLE_BLEND_LIBRARY}" if args.dry_run else str(out_dir / ENSEMBLE_BLEND_LIBRARY)
+            blend = _py("-m", "scripts.forecast.run_ensemble_blend",
+                        "--forecast-library", parquet,
+                        "--actuals", (f"{run_dir}/{REVISED_ACTUALS_NAME}" if args.dry_run
+                                      else str(out_dir / REVISED_ACTUALS_NAME)),
+                        "--out-dir", str(OUTPUTS_DIR / f"{run_id}_ensemble_blend"),
+                        "--library-out", blended)
+            resb = _run_stage(blend, f"v4_{mode}_ensemble_blend", args.dry_run)
+            if resb is not None and (resb.returncode != 0 or not Path(blended).exists()):
+                ops_lib.emit_status({"mode": mode, "stage": "ensemble_blend", "ok": False,
+                                     "run_id": run_id, "returncode": resb.returncode, "log": resb.log_path})
+                _report_fail(f"{mode}::ensemble_blend", resb)
+                return 1
+            parquet = blended
+            print(f"Ensemble blend applied -> loading {ENSEMBLE_BLEND_LIBRARY}", flush=True)
 
     # Stage C: SQL load with the run_id contract.
     loader = _py("-m", spec["loader"], spec["loader_runid_flag"], run_id,
@@ -604,6 +646,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--forecast-target-table", choices=["prod", "test"],
                    help="phase3: forecast load target (test -> fact_forecast_monthly_test). phase1: pass prod "
                         "to let it apply a due scheduled change (config/scheduled_changes.yaml).")
+    p.add_argument("--ensemble-blend", choices=["off", "on"], default="off",
+                   help="full/phase3: 'on' blends the published values (stage-3 published, pooled cross-series "
+                        "model, mean of five simple methods) and loads the blended library. full: forwarded to "
+                        "the pipeline, which runs it before the publish stabilizer. phase3: runs it between the "
+                        "engine and the load (phase3 has no stabilizer step). 12-month runs only. Default off.")
     # inputs knobs
     p.add_argument("--skip-essbase", action="store_true", help="inputs: skip the Essbase refresh stage.")
     p.add_argument("--skip-coverage", action="store_true",

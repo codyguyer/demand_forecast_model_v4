@@ -70,7 +70,58 @@ def parse_args() -> argparse.Namespace:
         help="Which fact table to load. Defaults to 'test'; pass 'prod' explicitly to patch dbo.fact_forecast_monthly.",
     )
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--allow-unblended",
+        action="store_true",
+        help=(
+            "The run was loaded with --ensemble-blend on, and you mean to reload this SKU from a file "
+            "that was NOT blended (its published value will then differ in method from every other SKU)."
+        ),
+    )
     return ap.parse_args()
+
+
+BLENDED_PAYLOAD_NAMES = ("forecast_library_ensemble.parquet", "forecast_library_stabilized.parquet")
+BLEND_MARKER = "ENSEMBLE_BLEND_APPLIED.txt"
+
+
+def run_blend_mode(cur, run_id: str, target_mode: str) -> Optional[str]:
+    """'on' / 'off' / ... as recorded in the run's input-gate record by the full pipeline;
+    None when the run has no readable record (e.g. it was loaded phase by phase)."""
+    stage = "input_gates" if target_mode == "prod" else "input_gates_test"
+    cur.execute(
+        "SELECT notes FROM dbo.fact_pipeline_stage_run WHERE run_id = ? AND stage_name = ?",
+        run_id,
+        stage,
+    )
+    row = cur.fetchone()
+    if not row or not row[0]:
+        return None
+    try:
+        return json.loads(row[0]).get("ensemble_blend")
+    except (TypeError, ValueError):
+        return None
+
+
+def blend_refusal(blend_mode: Optional[str], payload_path, allow_unblended: bool) -> Optional[str]:
+    """Why this reload must not proceed, or None. A run loaded with the ensemble blend on may only
+    be patched from a blended library: the blend stage's output (or the stabilizer's output of it),
+    sitting beside the marker file the blend stage writes."""
+    if blend_mode != "on" or allow_unblended:
+        return None
+    from pathlib import Path
+
+    p = Path(payload_path)
+    if p.name in BLENDED_PAYLOAD_NAMES and (p.parent / BLEND_MARKER).exists():
+        return None
+    return (
+        f"Run was loaded with --ensemble-blend on, but {p.name} is not a blended library. "
+        "Reloading it would put an unblended value back for this SKU. Run the blend on the fix run first:\n"
+        "  python -m scripts.forecast.run_ensemble_blend --forecast-library <fix run>/forecast_library.parquet "
+        "--actuals <fix run>/all_products_actuals_and_bookings_revised.xlsx --out-dir <fix run>\n"
+        "then pass --forecast-parquet-file <fix run>/forecast_library_ensemble.parquet "
+        "(or --allow-unblended to load the unblended value on purpose)."
+    )
 
 
 def _matches(value, target: str) -> bool:
@@ -79,7 +130,7 @@ def _matches(value, target: str) -> bool:
     return str(value).strip().casefold() == target.strip().casefold()
 
 
-def _load_payload(args: argparse.Namespace) -> tuple[pd.DataFrame, str]:
+def _load_payload(args: argparse.Namespace) -> tuple[pd.DataFrame, str, object]:
     forecast_parquet = None
     if args.forecast_parquet_file:
         forecast_parquet = resolve_forecast_parquet(args.forecast_parquet_file)
@@ -87,9 +138,9 @@ def _load_payload(args: argparse.Namespace) -> tuple[pd.DataFrame, str]:
         forecast_parquet = resolve_forecast_parquet(None)
     forecast_file = resolve_forecast_file(args.forecast_file) if forecast_parquet is None else None
     if forecast_parquet is not None and forecast_parquet.exists():
-        return pd.read_parquet(forecast_parquet), forecast_parquet.name
+        return pd.read_parquet(forecast_parquet), forecast_parquet.name, forecast_parquet
     df = pd.read_excel(forecast_file, sheet_name="Forecast_Library")
-    return df, forecast_file.name
+    return df, forecast_file.name, forecast_file
 
 
 def main() -> int:
@@ -97,7 +148,7 @@ def main() -> int:
     if not args.server:
         raise ValueError("--server is required")
 
-    df, source_name = _load_payload(args)
+    df, source_name, source_path = _load_payload(args)
     if df.empty:
         raise ValueError(f"No rows in forecast payload: {source_name}")
 
@@ -141,6 +192,14 @@ def main() -> int:
     conn = connect(args.server, args.database, args.driver)
     try:
         cur = conn.cursor()
+        refusal = blend_refusal(run_blend_mode(cur, args.run_id, args.target_table), source_path, args.allow_unblended)
+    except Exception:
+        conn.close()
+        raise
+    if refusal:
+        conn.close()
+        raise ValueError(refusal)
+    try:
         cur.execute(
             "INSERT INTO dbo.etl_load_audit (load_batch_id,load_status,initiated_by,source_manifest) VALUES (?,'RUNNING',SUSER_SNAME(),?)",
             batch_id,
