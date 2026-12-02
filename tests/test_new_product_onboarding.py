@@ -13,7 +13,6 @@ only runs once a run-id artifact file exists; it goes GREEN after the scoped
 """
 from __future__ import annotations
 
-import os
 import sys
 import unittest
 from pathlib import Path
@@ -22,8 +21,11 @@ BASE = Path(__file__).resolve().parents[1]
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from src.demand_forecast.config import load_sql_defaults
+if not (BASE / ".local" / "sql_connection.json").exists():
+    # Live-database integration test: needs this checkout's SQL connection file.
+    raise unittest.SkipTest("live-database test: no .local/sql_connection.json in this checkout")
 
+from src.demand_forecast.config import load_sql_defaults  # noqa: E402
 
 NEW_PRODUCTS = {
     "18606": {

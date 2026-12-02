@@ -7,7 +7,6 @@ from typing import Optional, Union
 import numpy as np
 import pandas as pd
 
-
 HOLDOUT_TS_SHEET = "Holdout_Forecast_Actuals"
 HOLDOUT_TS_DETAIL_SHEET = "Holdout_Forecast_Actuals_Detail"
 FORECAST_LIBRARY_SHEET = "Forecast_Library"

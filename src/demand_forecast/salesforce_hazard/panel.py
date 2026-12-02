@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import logging
 from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 import pandas as pd
@@ -276,7 +275,7 @@ def _compute_push_features(df: pd.DataFrame) -> pd.DataFrame:
         pushed_flags = pushed.fillna(False).astype(int)
         push_last_3 = []
         push_last_6 = []
-        for idx, current in enumerate(month_idx):
+        for idx, current in enumerate(month_idx):  # noqa: B007
             if pd.isna(current):
                 push_last_3.append(0)
                 push_last_6.append(0)

@@ -118,7 +118,7 @@ def _load_raw_essbase_series(
         df.columns = ["raw_product", "Division", "raw_month", "raw_fy", value_name]
         df["Month"] = [
             _parse_month_year(m, fy)
-            for m, fy in zip(df["raw_month"], df["raw_fy"])
+            for m, fy in zip(df["raw_month"], df["raw_fy"], strict=False)
         ]
         df[value_name] = pd.to_numeric(df[value_name], errors="coerce")
         df["raw_product"] = df["raw_product"].astype(str).str.strip().str.upper()
@@ -354,7 +354,7 @@ def load_transition_map(conn, extra_rows: Optional[List[dict]] = None) -> pd.Dat
     df = pd.DataFrame.from_records([tuple(r) for r in rows], columns=columns)
     if extra_rows:
         have = {tuple(normalize_code(v) for v in k)
-                for k in zip(df["legacy_product_code"], df["legacy_bu_code"], df["new_product_code"], df["new_bu_code"])}
+                for k in zip(df["legacy_product_code"], df["legacy_bu_code"], df["new_product_code"], df["new_bu_code"], strict=False)}
         add = []
         for i, r in enumerate(extra_rows, start=1):
             key = tuple(normalize_code(r[c]) for c in ("legacy_product_code", "legacy_bu_code",
@@ -769,7 +769,7 @@ def evaluate_cutover(
         else:
             # Use the same holdout window: the last holdout_months of each series
             own_train, own_test = own_arr[:-holdout_months], own_arr[-holdout_months:]
-            blended_train, blended_test = blended_arr[:-holdout_months], blended_arr[-holdout_months:]
+            blended_train, blended_test = blended_arr[:-holdout_months], blended_arr[-holdout_months:]  # noqa: F841
 
             # Both test windows should cover the same real-world period,
             # so we use own_test as the ground truth for both comparisons
@@ -919,7 +919,7 @@ def _transition_match_counts(
     input_pairs = set(
         zip(
             df[product_col].apply(normalize_code),
-            df[division_col].astype(str).apply(normalize_code),
+            df[division_col].astype(str).apply(normalize_code), strict=False,
         )
     )
     gk_col = "new_group_key_norm" if "new_group_key_norm" in transitions.columns else "new_product_norm"

@@ -151,7 +151,7 @@ def _compare_tabular_excel(
         cb = f"{col}_b"
         sa = compared[ca]
         sb = compared[cb]
-        if np.issubdtype(sa.dtype, np.number) or np.issubdtype(sb.dtype, np.number):
+        if pd.api.types.is_numeric_dtype(sa) or pd.api.types.is_numeric_dtype(sb):
             sa_num = pd.to_numeric(sa, errors="coerce")
             sb_num = pd.to_numeric(sb, errors="coerce")
             diff = (sa_num - sb_num).abs()

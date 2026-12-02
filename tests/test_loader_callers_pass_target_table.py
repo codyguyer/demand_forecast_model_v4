@@ -13,7 +13,6 @@ import ast
 import unittest
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOADER_TOKENS = (
     "scripts.sql.load_forecast_only_to_sql",
@@ -54,6 +53,18 @@ def _find_loader_invocation_lists(tree: ast.AST) -> list[ast.List]:
     return matches
 
 
+def _target_value_is_explicit(list_node: ast.List) -> bool:
+    """The element after '--target-table' is the literal 'prod', or the run's own
+    args.forecast_target_table (prod or test, validated by argparse choices)."""
+    for i, elt in enumerate(list_node.elts[:-1]):
+        if isinstance(elt, ast.Constant) and elt.value == "--target-table":
+            nxt = list_node.elts[i + 1]
+            if isinstance(nxt, ast.Constant):
+                return nxt.value == "prod"
+            return isinstance(nxt, ast.Attribute) and nxt.attr == "forecast_target_table"
+    return False
+
+
 class TestLoaderCallersPassTargetTable(unittest.TestCase):
     def test_every_loader_invocation_passes_target_table_prod(self) -> None:
         total_invocations = 0
@@ -77,10 +88,10 @@ class TestLoaderCallersPassTargetTable(unittest.TestCase):
                     strings,
                     f"Loader invocation in {caller_path} (line {list_node.lineno}) is missing '--target-table'.",
                 )
-                self.assertIn(
-                    "prod",
-                    strings,
-                    f"Loader invocation in {caller_path} (line {list_node.lineno}) is missing 'prod' value.",
+                self.assertTrue(
+                    _target_value_is_explicit(list_node),
+                    f"Loader invocation in {caller_path} (line {list_node.lineno}) does not pass an explicit "
+                    "target after --target-table ('prod', or the run's args.forecast_target_table).",
                 )
         # Sanity: we expect to have inspected exactly 4 invocation sites
         # (1 in run_full_pipeline_sql.py, 1 in _phase23_finish.py, 2 in phase5_handoff_benchmark.py).

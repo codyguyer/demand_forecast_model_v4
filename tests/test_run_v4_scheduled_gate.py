@@ -53,7 +53,8 @@ class GateTests(unittest.TestCase):
 
     def test_phase1_without_prod_target_only_checks(self):
         self.assertEqual(self._gate("phase1", 0, SIG_A, target=None), 0)
-        self.assertIn("--check", self.calls[0]); self.assertNotIn("--apply", self.calls[0])
+        self.assertIn("--check", self.calls[0])
+        self.assertNotIn("--apply", self.calls[0])
         self.assertEqual(self._gate("phase1", 0, SIG_A, target="test"), 0)
         self.assertNotIn("--apply", self.calls[1])
 
@@ -129,7 +130,8 @@ class RunPhaseTests(unittest.TestCase):
         rc, calls = self._main(["--mode", "phase1", "--run-id", "RUN_T", "--forecast-target-table", "test"])
         self.assertEqual(rc, 0)
         self.assertIn("scripts.ops.apply_scheduled_changes", calls[0])
-        self.assertIn("--check", calls[0]); self.assertNotIn("--apply", calls[0])
+        self.assertIn("--check", calls[0])
+        self.assertNotIn("--apply", calls[0])
         self.assertTrue(any("run_order_selector" in " ".join(c) for c in calls[1:]))
 
     def test_phase1_prod_replay_does_not_apply(self):

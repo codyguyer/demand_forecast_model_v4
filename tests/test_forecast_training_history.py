@@ -140,7 +140,7 @@ class TestForecastLoaderTrainingHistoryContract(unittest.TestCase):
             run_id="RUN_TEST",
             source_name="forecast_library.parquet",
         )
-        mapped = dict(zip(loader.FORECAST_INSERT_COLUMNS, row))
+        mapped = dict(zip(loader.FORECAST_INSERT_COLUMNS, row, strict=False))
 
         self.assertEqual(mapped["training_history_months"], 46)
         self.assertEqual(mapped["training_history_source"], "transition_blended_history")

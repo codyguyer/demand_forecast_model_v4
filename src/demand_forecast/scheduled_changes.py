@@ -20,13 +20,12 @@ import json
 import os
 import re
 import shutil
+import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
-
-import uuid
 
 import yaml
 
@@ -440,7 +439,8 @@ def apply_files(base: Path, change: ScheduledChange) -> List[str]:
                     ws.cell(r, hdr["is_active"]).value = False
                 changed.append(f"{key[0]}/{key[1]} (row {r})")
         if changed:
-            buf = io.BytesIO(); wb.save(buf)
+            buf = io.BytesIO()
+            wb.save(buf)
             _atomic_write_bytes(path, buf.getvalue())
             check = load_workbook(path, read_only=True).worksheets[0]
             for key, (r,) in rows.items():
@@ -534,7 +534,7 @@ class _FileLock:
                 if age > LOCK_STALE_SECONDS:
                     self.path.unlink(missing_ok=True)
                     continue
-                raise ScheduledChangeError(f"another scheduled-change apply holds {self.path} (age {age:.0f}s)")
+                raise ScheduledChangeError(f"another scheduled-change apply holds {self.path} (age {age:.0f}s)")  # noqa: B904
         raise ScheduledChangeError(f"could not take {self.path}")
 
     def __exit__(self, *exc):

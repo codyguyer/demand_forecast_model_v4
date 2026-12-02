@@ -4,11 +4,9 @@ import sys
 import uuid
 from pathlib import Path
 
-import pyodbc
 import pytest
 
 from src.demand_forecast.sql import connect_sql, record_stage_run
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SQL_CFG_PATH = REPO_ROOT / ".local" / "sql_connection.json"
