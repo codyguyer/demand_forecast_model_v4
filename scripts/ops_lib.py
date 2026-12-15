@@ -179,6 +179,11 @@ _PUBLISH_HELD_RE = re.compile(r"Completed pipeline run_id=RUN_\S+ -- PUBLISH HEL
 _NOT_PUBLISHED_RE = re.compile(r"Completed pipeline run_id=RUN_\S+ -- NOT PUBLISHED")
 # Any skipped publish (test target, spike hold, unscreened run) logs this line.
 _EXPORT_SKIPPED_RE = re.compile(r"SKIPPING export_forecast_upload_csv")
+# Flag-only stats-vs-marketing gap review (never a gate): its one summary line.
+_GAP_REVIEW_RE = re.compile(
+    r"\[gap-review\] SUMMARY run_id=(\S+) flagged=(\d+) compared=(\d+) snapshot=(\S+) "
+    r"covered_months=(\d+)/(\d+) review=(.*)"
+)
 
 
 def scrape_pipeline_signals(lines: Sequence[str]) -> dict:
@@ -196,6 +201,17 @@ def scrape_pipeline_signals(lines: Sequence[str]) -> dict:
         for (s, o, rid, n) in _CONTRACT_RE.findall(text)
     ]
     gates = [g.strip() for g in _GATE_RE.findall(text)]
+    gap = None
+    gm = _GAP_REVIEW_RE.search(text)
+    if gm:
+        gap = {
+            "flagged": int(gm.group(2)),
+            "compared": int(gm.group(3)),
+            "snapshot": None if gm.group(4) == "none" else gm.group(4),
+            "covered_months": int(gm.group(5)),
+            "forecast_months": int(gm.group(6)),
+            "review": gm.group(7).strip(),
+        }
     return {
         "run_id": run_id,
         "completed": completed,
@@ -204,4 +220,5 @@ def scrape_pipeline_signals(lines: Sequence[str]) -> dict:
         "publish_held": bool(_PUBLISH_HELD_RE.search(text)),
         "not_published": bool(_NOT_PUBLISHED_RE.search(text)),
         "export_skipped": bool(_EXPORT_SKIPPED_RE.search(text)),
+        "gap_review": gap,
     }

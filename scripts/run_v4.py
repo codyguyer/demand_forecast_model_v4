@@ -255,6 +255,7 @@ def _run_full(args: argparse.Namespace, passthrough: List[str]) -> int:
             "products_flagged": hold.get("products_flagged", []), "hold_error": hold.get("error"),
             "review": hold.get("review"), "release_command": _release_command(run_id),
             "gate_breaches": sig["gate_breaches"], "contracts": sig["contracts"], "log": res.log_path,
+            "gap_review": sig.get("gap_review"),
         })
         _banner(
             f"v4 FULL: forecast LOADED, PUBLISH HELD for review  run_id={run_id}\n"
@@ -269,13 +270,15 @@ def _run_full(args: argparse.Namespace, passthrough: List[str]) -> int:
         "published": (res.returncode == 0 and sig["completed"]
                       and not sig["not_published"] and not sig["export_skipped"]),
         "gate_breaches": sig["gate_breaches"], "contracts": sig["contracts"],
-        "log": res.log_path,
+        "log": res.log_path, "gap_review": sig.get("gap_review"),
     })
     if not ok:
         _report_fail("full", res)
         return 1
+    gap = sig.get("gap_review")
     _banner(f"v4 FULL complete  run_id={sig['run_id']}  ({res.seconds}s)"
-            + ("  NOT PUBLISHED: the spike screen did not run" if sig["not_published"] else ""))
+            + ("  NOT PUBLISHED: the spike screen did not run" if sig["not_published"] else "")
+            + (f"\nStats vs marketing: {gap['flagged']} products flagged. Review: {gap['review']}" if gap else ""))
     return 0
 
 

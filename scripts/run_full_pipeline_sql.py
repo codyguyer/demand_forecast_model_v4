@@ -211,6 +211,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     ap.add_argument(
+        "--skip-gap-review",
+        action="store_true",
+        help=(
+            "Skip the stats-vs-marketing gap review (stats_marketing_gap_review), the flag-only "
+            "stage before the publish that lists products far from the marketing plan. It never "
+            "holds the publish."
+        ),
+    )
+    ap.add_argument(
         "--spike-watchlist",
         default=None,
         help="Override config/forecast_watchlist.yaml for the spike screen.",
@@ -534,6 +543,40 @@ def _resolved_shipments_snapshot_month(args: argparse.Namespace) -> str:
     return f"{now.year:04d}-{now.month:02d}-01"
 
 
+def _build_gap_review_cmd(args: argparse.Namespace, run_id: str) -> list[str]:
+    """Stats-vs-marketing gap review (read-only, flag only). Reads the run's rows from
+    the table it was loaded to."""
+    return [
+        sys.executable,
+        "-m",
+        "scripts.preflight.check_stats_marketing_gap",
+        "--run-id",
+        run_id,
+        "--forecast-table",
+        "prod" if args.forecast_target_table == "prod" else "test",
+        "--output-dir",
+        str(BASE / "outputs" / f"{run_id}_stats_marketing_gap"),
+    ]
+
+
+def _run_gap_review(args: argparse.Namespace, run_id: str, subset_key_count: int = 0) -> None:
+    """Runs after the forecast load and the spike screen, BEFORE the publish (also when the
+    spike screen holds it), and can never change the run's outcome -- any error (its own
+    exit code, a stage-record failure) prints a [WARN] and is swallowed."""
+
+    def _review() -> None:
+        try:
+            _run(_build_gap_review_cmd(args, run_id))
+        except subprocess.CalledProcessError as exc:
+            print(f"[WARN] stats_marketing_gap_review could not run (exit {exc.returncode}); "
+                  "the forecast and publish are unaffected")
+
+    try:
+        _run_stage(args, run_id, "stats_marketing_gap_review", _review, subset_key_count=subset_key_count)
+    except Exception as exc:  # noqa: BLE001 - flag-only stage, never fatal
+        print(f"[WARN] stats_marketing_gap_review skipped: {type(exc).__name__}: {exc}")
+
+
 def _build_spike_screen_cmd(args: argparse.Namespace, run_id: str) -> list[str]:
     """Pre-publish watch-list spike screen (read-only). Runs after the forecast load
     and before export_forecast_upload_csv, so --spike-policy hold keeps a flagged
@@ -804,6 +847,7 @@ def _input_gate_notes(
         "skipped": {
             "input_refresh": bool(args.skip_input_refresh),
             "spike_screen": bool(args.skip_spike_screen),
+            "gap_review": bool(getattr(args, "skip_gap_review", False)),
             "pipeline_format_check": bool(args.skip_pipeline_format_check),
         },
         "data_source": args.data_source,
@@ -1542,6 +1586,10 @@ def main() -> int:
             _run_stage(args, run_id, "forecast_spike_screen", _spike_screen, subset_key_count=subset_count)
             stage_run_dirs["forecast_spike_screen"] = BASE / "outputs" / f"{run_id}_forecast_spike_screen"
             spike_screened = True
+        if not getattr(args, "skip_gap_review", False) and args.data_source in {"sql", "auto"}:
+            # Stats-vs-marketing gap list, printed before the publish so a person sees it
+            # while there is still time to act. Flag only: never holds, never fatal.
+            _run_gap_review(args, run_id, subset_key_count=subset_count)
         publishing = args.forecast_target_table == "prod" and not args.skip_upload_csv_export
         if publish_held:
             logging.warning(
