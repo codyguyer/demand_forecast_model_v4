@@ -77,6 +77,9 @@ def _args(**overrides) -> Namespace:
         # above predate it, so it is off by default and TestCatalogSyncStage switches it on.
         "skip_catalog_sync": True,
         "skip_spike_screen": False,
+        # stats_marketing_gap_review (2026-12-15) runs after the publish; off here so the
+        # stage-order tests keep their sequences. tests/test_stats_marketing_gap.py covers it.
+        "skip_gap_review": True,
         "spike_policy": "hold",
         "spike_watchlist": None,
         "stabilizer": "off",
