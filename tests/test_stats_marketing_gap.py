@@ -106,6 +106,29 @@ class TestReviewLogic(unittest.TestCase):
         self.assertIn('--sheet "2027 Data"', md)
         self.assertIn("flagged=0", r.summary_line("x"))
 
+    def test_missing_marketing_months_are_coverage_not_zero(self):
+        # Stats $40K/mo Jan-Mar; marketing has $40K in Jan and NO rows for Feb/Mar, while another
+        # product makes Feb/Mar covered. Only January is comparable, and it agrees.
+        stats = _flat_stats("A", "D100", 40_000, M[:3]) + _flat_stats("B", "D100", 10, M[:3])
+        mkt = [("A", "D100", M[0], 0, 40_000)] + _flat_mkt("B", "D100", 10, 1_000, M[:3])
+        r = _review(stats, mkt, measure={("A", "D100"): "dollars"}, covered=M[:3])
+        a = next(f for f in r.findings if f.product_code == "A")
+        self.assertNotIn(3, a.windows)  # the 3-month window needs all three months
+        self.assertEqual(a.windows[12].months, [M[0]])
+        self.assertAlmostEqual(a.windows[12].gap, 0.0)
+        self.assertFalse(a.flagged)
+        self.assertEqual(r.partial_coverage, {("A", "D100"): [M[1], M[2]]})
+        self.assertIn("A D100 missing Feb 2027, Mar 2027", smg.review_markdown(r))
+
+    def test_explicit_marketing_zeros_still_flag(self):
+        stats = _flat_stats("A", "D100", 40_000, M[:3])
+        mkt = [("A", "D100", M[0], 0, 40_000), ("A", "D100", M[1], 0, 0), ("A", "D100", M[2], 0, 0)]
+        r = _review(stats, mkt, measure={("A", "D100"): "dollars"}, covered=M[:3])
+        w3 = r.findings[0].windows[3]
+        self.assertAlmostEqual(w3.gap_dollars, 80_000)
+        self.assertTrue(w3.flagged)
+        self.assertEqual(r.partial_coverage, {})
+
     def test_division_folds_to_d200(self):
         r = _review(_flat_stats("9A599001", "DIVISION", 100), _flat_mkt("9A599001", "D200", 50, 500_000))
         self.assertEqual(r.compared, 1)
