@@ -15,7 +15,10 @@ Rules (constants below, printed on the review page):
   (catalog ``salesforce_feature_mode = dollars``) stats dollars vs marketing
   ``forecast_dollars``; all others units vs ``forecast_quantity``.
 * Windows: the next 3 forecast months, and the next 12 limited to the months marketing
-  has a plan for (marketing usually covers only the current plan year).
+  has a plan for (marketing usually covers only the current plan year). Coverage is per
+  product: a month where the snapshot has plan rows for other products but none for this
+  one is left out of this product's windows (listed under Coverage), never read as a
+  marketing 0. An explicitly entered 0 is a plan and is compared.
 * Dollar size of a unit gap = each month's unit gap x that month's marketing $/unit
   (marketing dollars / marketing units), else the window's average; with no marketing
   price at all the product is listed under "could not size" instead of being flagged.
@@ -110,6 +113,8 @@ class GapReport:
     names: Dict[Key, str] = field(default_factory=dict)
     stats_only: List[Key] = field(default_factory=list)
     marketing_only: List[Key] = field(default_factory=list)
+    # Products with marketing rows for some covered months but not all: key -> missing months.
+    partial_coverage: Dict[Key, List[date]] = field(default_factory=dict)
     compared: int = 0
 
     @property
@@ -258,8 +263,14 @@ def review(
     mkt_keys = set(q_by) | set(d_by)
     report.stats_only = sorted(k for k in s_by if k not in mkt_keys) if covered else []
     report.marketing_only = sorted(k for k in mkt_keys if k not in s_by)
-    windows = {n: _window_months(forecast_months, covered, n) for n in WINDOWS}
     for k in sorted(set(s_by) & mkt_keys):
+        # Per-product coverage: a month with no marketing row for this product is not a 0.
+        planned = set(q_by.get(k, {})) | set(d_by.get(k, {}))
+        own = [m for m in covered if m in planned]
+        missing = [m for m in covered if m not in planned]
+        if missing:
+            report.partial_coverage[k] = missing
+        windows = {n: _window_months(forecast_months, own, n) for n in WINDOWS}
         measure = "dollars" if measure_map.get(k) == "dollars" else "units"
         mkt_value = d_by.get(k, {}) if measure == "dollars" else q_by.get(k, {})
         gaps = {n: _window_gap(n, months, s_by[k], mkt_value, q_by.get(k, {}), d_by.get(k, {}), measure)
@@ -344,10 +355,19 @@ def review_markdown(report: GapReport) -> str:
           f"- In the marketing plan but not forecast by this run: {len(report.marketing_only)}"
           + (f" ({', '.join(f'{report.names.get((p, b), p)} {b}' for p, b in report.marketing_only[:25])}{' ...' if len(report.marketing_only) > 25 else ''})"
              if report.marketing_only else ""),
+          f"- In the marketing plan for only some of the covered months (missing months left out of the "
+          f"comparison, not read as 0): {len(report.partial_coverage)}"
+          + (" (" + "; ".join(
+              f"{report.names.get(k, k[0])} {k[1]} missing {', '.join(f'{m:%b %Y}' for m in ms)}"
+              for k, ms in sorted(report.partial_coverage.items())[:25])
+             + (" ..." if len(report.partial_coverage) > 25 else "") + ")"
+             if report.partial_coverage else ""),
           "", "## Rules", "",
           f"- Flag when |gap %| >= {GAP_PCT:.0%} and |gap $| >= ${FLOOR_DOLLARS[3]:,.0f} (next 3 months) "
           f"or ${FLOOR_DOLLARS[12]:,.0f} (next 12, limited to months marketing has planned).",
           "- Dollar products compare dollars; unit products compare units, sized with marketing's own $/unit by month.",
+          "- A month with no marketing row for a product is left out of that product's comparison; "
+          "an entered 0 is compared.",
           f"- Closer lately = lag-1 forecast accuracy (FVA), last {TRACK_MONTHS} graded months.",
           "- Constants live at the top of `src/demand_forecast/stats_marketing_gap.py`.", ""]
     return "\n".join(L)
