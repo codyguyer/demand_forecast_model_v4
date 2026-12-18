@@ -5,6 +5,30 @@ import subprocess
 import sys
 from pathlib import Path
 
+# --- #210908: the landed check, behind a switch ------------------------------
+LANDED_CHECK = Path.home() / ".dataloads" / "venv" / "Scripts" / "dataloads-landed-check.exe"
+
+
+def use_function_inputs(feeds: str) -> bool:
+    """True when SALESOPS_INPUTS_SOURCE=function: run the landed check instead of refreshing.
+
+    Stops the script when the inputs have not landed (or the check cannot run).
+    Returns False (refresh Smart View as today) when the switch is off, the default.
+    """
+    if os.getenv("SALESOPS_INPUTS_SOURCE", "smartview").strip().lower() != "function":
+        return False
+    env = os.getenv("SALESOPS_INPUTS_ENV", "dev").strip().lower()
+    if not LANDED_CHECK.is_file():
+        raise SystemExit(f"Landed check not installed at {LANDED_CHECK} (see docs/laptop-landed-check.md).")
+    done = subprocess.run([str(LANDED_CHECK), "--feeds", feeds, "--env", env])
+    if done.returncode != 0:
+        raise SystemExit(
+            f"This month's Essbase input has not landed in the {env} ODS; not running from a workbook."
+        )
+    print(f"Landed check passed ({env}): {feeds}. Skipping the Smart View refresh.")
+    return True
+# ------------------------------------------------------------------------------
+
 BASE_DIR = Path(__file__).resolve().parents[2]
 ESSBASE_DIR = BASE_DIR / "data" / "raw" / "essbase"
 REFRESH_SCRIPT = ESSBASE_DIR / "refresh_essbase_workbook.py"
@@ -67,6 +91,8 @@ def refresh_workbook(workbook_name: str, username: str, password: str, verify: b
 
 
 def main() -> int:
+    if use_function_inputs("bookings,actuals,budget,forecast_input,shipments"):
+        return 0
     args = parse_args()
     local_creds = load_local_credentials()
     username = args.username or local_creds.get("username") or os.getenv("ESSBASE_USERNAME") or "cguyer"
