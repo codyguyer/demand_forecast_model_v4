@@ -24,3 +24,35 @@ changes:
     watchlist_swaps:
       - {old_product_code: "224", bu_code: D100, new_product_code: "228"}
       - {old_product_code: "225", bu_code: D100, new_product_code: "229"}
+
+  - id: 2027-01_heine_discontinue
+    effective_on: 2027-01-01
+    description: >-
+      All Heine and Heine Kits products (D100 Medical only) are discontinued from 2027-01-01, with no
+      sales after that (Cody, 2026-12-09). From the first prod run on/after 2027-01-01 they stop being
+      forecast; no replacement product. Past forecasts stay in vw_forecast_upload_monthly_history for
+      accuracy reporting. 002-11177-02 never sold and was never forecast, so it is flagged no_history
+      (the rehearsal then accepts 0 history-view rows for it).
+    archive:
+      - {group_key: "002-11176-00", bu_code: D100}
+      - {group_key: "002-11176-01", bu_code: D100}
+      - {group_key: "002-11176-02", bu_code: D100}
+      - {group_key: "002-11176-03", bu_code: D100}
+      - {group_key: "002-11177-00", bu_code: D100}
+      - {group_key: "002-11177-01", bu_code: D100}
+      - {group_key: "002-11177-02", bu_code: D100, no_history: true}   # never sold, never forecast
+      - {group_key: "002-11177-03", bu_code: D100}
+      - {group_key: "002-11178-00", bu_code: D100}
+      - {group_key: "002-11178-01", bu_code: D100}
+      - {group_key: "002-11178-02", bu_code: D100}
+      - {group_key: "002-11178-03", bu_code: D100}
+      - {group_key: "13300", bu_code: D100}
+      - {group_key: "A-095-12-208-166", bu_code: D100}
+      - {group_key: "A-095-12-209-166", bu_code: D100}
+      - {group_key: "A-095-12-210-166", bu_code: D100}
+      - {group_key: "A-095-12-931-166", bu_code: D100}
+      - {group_key: "A-832-24-420-166", bu_code: D100}
+      - {group_key: "A-853-24-420-166", bu_code: D100}
+      - {group_key: "A-879-24-420-166", bu_code: D100}
+      - {group_key: "M-000-09-230-166", bu_code: D100}
+      - {group_key: "M-000-09-323-166", bu_code: D100}

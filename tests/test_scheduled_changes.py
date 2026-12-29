@@ -36,6 +36,7 @@ class FakeDB:
         self.archive_rowcount = archive_rowcount
         self._snapshot = None
         self.backend = "sqlserver"
+        self.history_counts = {}       # (product, bu) -> rows in the history view (default 12)
 
     def begin(self):
         if self._snapshot is None:
@@ -80,7 +81,7 @@ class FakeCursor:
         elif s.startswith("SELECT 1 FROM INFORMATION_SCHEMA.VIEWS"):
             self._rows = [(1,)] if db.history_view else []
         elif s.startswith("SELECT COUNT(*) FROM DBO.VW_FORECAST_UPLOAD_MONTHLY_HISTORY"):
-            self._rows = [(12,)]
+            self._rows = [(db.history_counts.get((p[0], p[1]), 12),)]
         elif s.startswith("SELECT COUNT(*) FROM DBO.VW_FORECAST_UPLOAD_MONTHLY"):
             archived = db.dim.get((p[0], p[1]), [True, "active"])[1] == "archived"
             self._rows = [(0 if archived else 12,)]
@@ -379,6 +380,65 @@ class ScheduledChangeTests(unittest.TestCase):
         self.run_mode(db, "apply", date(2026, 12, 1))
         snap = self.tmp / sc.SNAPSHOT_DIR / "test_cutover" / sc.CATALOG_PATH
         self.assertEqual(load_workbook(snap).active.cell(2, 8).value, "active")  # the TRUE original
+
+    def _scratch_copy(self):
+        scratch = Path(tempfile.mkdtemp())
+        for rel in (sc.CATALOG_PATH, sc.TRANSITIONS_CSV, sc.WATCHLIST_YAML):
+            (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.tmp / rel, scratch / rel)
+        return scratch
+
+    def test_rehearse_refuses_zero_history_without_flag(self):
+        db = FakeDB()
+        db.history_counts[("224", "D100")] = 0
+        scratch = self._scratch_copy()
+        try:
+            with self.assertRaises(sc.ScheduledChangeError):
+                self.run_mode(db, "rehearse", date(2026, 12, 1), file_base=scratch)
+            self.assertEqual(db.committed, 0)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_no_history_flag_lets_never_forecast_product_rehearse(self):
+        cfg = self.tmp / sc.DEFAULT_CONFIG
+        cfg.write_text(CONFIG.replace('- {group_key: "224", bu_code: D100}',
+                                      '- {group_key: "224", bu_code: D100, no_history: true}'), encoding="utf-8")
+        change = sc.load_changes(cfg)[0]
+        self.assertEqual(change.archive, (("224", "D100"),))
+        self.assertEqual(change.archive_no_history, (("224", "D100"),))
+        db = FakeDB()
+        db.history_counts[("224", "D100")] = 0
+        scratch = self._scratch_copy()
+        try:
+            rep = self.run_mode(db, "rehearse", date(2026, 12, 1), file_base=scratch)[0]
+            self.assertTrue(any("in history view = 0" in a for a in rep.actions))
+            self.assertEqual(db.dim[("224", "D100")], [True, "active"])   # rolled back
+            self.assertEqual(db.committed, 0)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_spec_hash_unchanged_when_no_history_unused(self):
+        import hashlib
+        import json
+        change = sc.load_changes(self.tmp / sc.DEFAULT_CONFIG)[0]
+        # the payload exactly as it was before the no_history flag existed (applied changes keep their hash)
+        legacy = json.dumps({"id": change.change_id, "effective_on": change.effective_on.isoformat(),
+                             "transitions": [list(t.key) + [t.relationship_type, float(t.blend_weight)]
+                                             for t in change.transitions],
+                             "archive": [[sc.normalize_code(g), sc.normalize_code(b)] for g, b in change.archive],
+                             "watchlist": [[w.old_product_code, w.bu_code, w.new_product_code]
+                                           for w in change.watchlist_swaps]}, sort_keys=True)
+        self.assertEqual(sc.spec_hash(change), hashlib.sha256(legacy.encode()).hexdigest()[:16])
+        flagged = sc.ScheduledChange(change.change_id, change.effective_on, "", change.transitions,
+                                     change.archive, change.watchlist_swaps, change.archive)
+        self.assertNotEqual(sc.spec_hash(flagged), sc.spec_hash(change))
+
+    def test_no_history_must_be_boolean(self):
+        bad = self.tmp / "bad_flag.yaml"
+        bad.write_text('changes:\n  - {id: a, effective_on: 2026-12-01, archive: '
+                       '[{group_key: "224", bu_code: D100, no_history: "yes"}]}\n', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            sc.load_changes(bad)
 
     def test_config_validation(self):
         bad = self.tmp / "bad.yaml"
