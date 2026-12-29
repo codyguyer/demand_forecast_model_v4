@@ -78,6 +78,9 @@ class ScheduledChange:
     transitions: Tuple[Transition, ...] = ()
     archive: Tuple[Tuple[str, str], ...] = ()          # (group_key, bu_code)
     watchlist_swaps: Tuple[WatchlistSwap, ...] = ()
+    # archive keys flagged ``no_history: true``: products that never had a published forecast, so the
+    # rehearsal accepts 0 rows for them in the history view (they still must leave the upload view).
+    archive_no_history: Tuple[Tuple[str, str], ...] = ()
 
     def is_due(self, today: date) -> bool:
         return today >= self.effective_on
@@ -123,10 +126,17 @@ def load_changes(path: Path) -> List[ScheduledChange]:
                 raise ValueError(f"{cid}: bad relationship_type {t.relationship_type!r}")
             if not (0 < float(t.blend_weight) <= 1):
                 raise ValueError(f"{cid}: blend_weight must be in (0, 1]")
-        archive = tuple((str(a["group_key"]).strip(), str(a["bu_code"]).strip()) for a in item.get("archive") or [])
+        archive_items = item.get("archive") or []
+        archive = tuple((str(a["group_key"]).strip(), str(a["bu_code"]).strip()) for a in archive_items)
+        for a in archive_items:
+            if not isinstance(a.get("no_history", False), bool):
+                raise ValueError(f"{cid}: archive no_history must be true or false, got {a.get('no_history')!r}")
+        no_history = tuple((str(a["group_key"]).strip(), str(a["bu_code"]).strip())
+                           for a in archive_items if a.get("no_history") is True)
         swaps = tuple(WatchlistSwap(str(s["old_product_code"]), str(s["bu_code"]), str(s["new_product_code"]))
                       for s in item.get("watchlist_swaps") or [])
-        out.append(ScheduledChange(cid, eff, str(item.get("description") or ""), trans, archive, swaps))
+        out.append(ScheduledChange(cid, eff, str(item.get("description") or ""), trans, archive, swaps,
+                                   no_history))
     return out
 
 
@@ -154,12 +164,16 @@ def marker(change: ScheduledChange) -> str:
 def spec_hash(change: ScheduledChange) -> str:
     """Stable hash of what the change does (ids, transitions, archive, watch-list swaps)."""
     import hashlib
-    payload = json.dumps({"id": change.change_id, "effective_on": change.effective_on.isoformat(),
-                          "transitions": [list(t.key) + [t.relationship_type, float(t.blend_weight)]
-                                          for t in change.transitions],
-                          "archive": [[normalize_code(g), normalize_code(b)] for g, b in change.archive],
-                          "watchlist": [[s.old_product_code, s.bu_code, s.new_product_code]
-                                        for s in change.watchlist_swaps]}, sort_keys=True)
+    spec = {"id": change.change_id, "effective_on": change.effective_on.isoformat(),
+            "transitions": [list(t.key) + [t.relationship_type, float(t.blend_weight)]
+                            for t in change.transitions],
+            "archive": [[normalize_code(g), normalize_code(b)] for g, b in change.archive],
+            "watchlist": [[s.old_product_code, s.bu_code, s.new_product_code]
+                          for s in change.watchlist_swaps]}
+    if change.archive_no_history:
+        # only when used, so the hash of every change without the flag (incl. applied ones) is unchanged
+        spec["archive_no_history"] = [[normalize_code(g), normalize_code(b)] for g, b in change.archive_no_history]
+    payload = json.dumps(spec, sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
@@ -300,14 +314,17 @@ def apply_db(conn, change: ScheduledChange, *, rehearse: bool = False) -> List[s
             raise ScheduledChangeError(f"{change.change_id}: post-apply verification failed: {state}")
         if rehearse and change.archive:
             # Downstream effect inside the same transaction: the published upload view drops the archived
-            # products, the history view (accuracy) keeps them.
+            # products, the history view (accuracy) keeps them. A product flagged no_history never had a
+            # published forecast, so 0 history rows is expected for it.
+            no_hist = {(normalize_code(g), normalize_code(b)) for g, b in change.archive_no_history}
             for gk, bu in change.archive:
                 counts = {}
                 for view in ("vw_forecast_upload_monthly", HISTORY_VIEW):
                     rows = _fetch(cur, f"SELECT COUNT(*) FROM dbo.{view} WHERE lower(product_code)=lower(?) "
                                        "AND lower(bu_code)=lower(?)", gk, bu)
                     counts[view] = int(rows[0][0]) if rows else -1
-                if counts["vw_forecast_upload_monthly"] != 0 or counts[HISTORY_VIEW] <= 0:
+                min_history = 0 if (normalize_code(gk), normalize_code(bu)) in no_hist else 1
+                if counts["vw_forecast_upload_monthly"] != 0 or counts[HISTORY_VIEW] < min_history:
                     raise ScheduledChangeError(f"{change.change_id}: rehearsal view check failed for {gk}/{bu}: {counts}")
                 actions.append(f"REHEARSAL: {gk}/{bu} rows in upload view = 0, in history view = {counts[HISTORY_VIEW]}")
         if rehearse:
